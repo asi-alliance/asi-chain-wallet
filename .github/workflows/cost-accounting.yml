@@ -1,0 +1,37 @@
+name: Cost-accounting compatibility
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wallet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: asi-chain-wallet
+          persist-credentials: false
+      - id: sdk
+        run: echo "commit=$(jq -r .commit asi-chain-wallet/sdk-source.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: asi-alliance/asi-chain-wallet-sdk
+          ref: ${{ steps.sdk.outputs.commit }}
+          path: asi-chain-wallet-sdk
+          token: ${{ secrets.ASI_REPOSITORIES_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - working-directory: asi-chain-wallet
+        run: |
+          npm run prepare:sdk
+          npm install --legacy-peer-deps
+          npm run type-check
+          npm run test:cost-accounting
+          npm run build
+        env:
+          CI: 'false'
+          NETWORKS: '{"Local":{"name":"Local","ValidatorURL":"http://127.0.0.1:40403","ReadOnlyURL":"http://127.0.0.1:40453","IndexerURL":"http://127.0.0.1:8080/v1/graphql","nodeApiProfile":"rust"}}'

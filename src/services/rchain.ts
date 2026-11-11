@@ -1,12 +1,14 @@
 import axios, { AxiosInstance } from "axios";
-import { signDeploy } from "utils/crypto";
 import {
     ASI_RESOURCE_POLICY_HEX,
     createOwnerDirectOffer,
     decodeResourcePolicyHex,
+    DEFAULT_PHLO_LIMIT,
+    FIXED_FEE_REV,
+    SignedResult,
 } from "@asichain/asi-wallet-sdk";
-import { blake2b } from "blakejs";
 import { ec as EC } from "elliptic";
+import { blake2b } from "blakejs";
 import { keccak256 } from "js-sha3";
 
 // Global balance cache to prevent excessive API calls
@@ -28,6 +30,58 @@ export interface SignedDeploy extends Deploy {
     sig: string;
     sigAlgorithm: string;
 }
+
+export type IDeploySignature = SignedResult;
+
+export type TDeploySigner = (deployData: Deploy) => Promise<IDeploySignature>;
+
+export interface IPreparedDeploy {
+    deployId: string;
+    term: string;
+    webDeploy: SignedResult;
+}
+
+export const createPrivateKeySigner =
+    (privateKey: string): TDeploySigner =>
+    async (deployData: Deploy): Promise<IDeploySignature> => {
+        const keyPair = new EC("secp256k1").keyFromPrivate(privateKey, "hex");
+        const offer = await createOwnerDirectOffer(
+            {
+                body: {
+                    term: deployData.term,
+                    timestamp: deployData.timestamp,
+                    validAfterBlockNumber: deployData.validAfterBlockNumber,
+                    shardId: deployData.shardId ?? "root",
+                },
+                phloLimit: deployData.phloLimit,
+                phloPrice: deployData.phloPrice,
+                genesisSchedule: decodeResourcePolicyHex(ASI_RESOURCE_POLICY_HEX).schedule,
+            },
+            {
+                publicKey: new Uint8Array(keyPair.getPublic("array")),
+                sign: (hash: Uint8Array) =>
+                    new Uint8Array(keyPair.sign(Array.from(hash), { canonical: true }).toDER()),
+            },
+            {
+                blake2b256: (data: Uint8Array) => blake2b(data, undefined, 32),
+                keccak256: (data: Uint8Array) => new Uint8Array(keccak256.arrayBuffer(data)),
+            },
+        );
+
+        return {
+            data: deployData,
+            deployer: keyPair.getPublic("hex"),
+            signature: Array.from(offer.signature, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+            sigAlgorithm: "secp256k1",
+            deployId: offer.deployIdHex,
+            deployDataProtoBase64: offer.deployDataProtoBase64,
+        };
+    };
+
+export const BRIDGE_LOCK_PHLO_LIMIT: number = 5_000_000_000;
+export const BRIDGE_LOCK_PHLO_PRICE: number = 1;
+export const BRIDGE_LOCK_MAX_GAS_COST: bigint =
+    BigInt(BRIDGE_LOCK_PHLO_LIMIT) * BigInt(BRIDGE_LOCK_PHLO_PRICE) + BigInt(FIXED_FEE_REV);
 
 export class RChainService {
     private validatorClient: AxiosInstance;
@@ -99,7 +153,6 @@ export class RChainService {
         const postMethods = [
             "prepare-deploy",
             "deploy",
-            "deploy/offered",
             "data-at-name",
             "explore-deploy",
             "propose",
@@ -194,7 +247,7 @@ export class RChainService {
 
         const checkBalanceRho = `
       new return, rl(\`rho:registry:lookup\`), ASIVaultCh, vaultCh in {
-        rl!(\`rho:vault:system\`, *ASIVaultCh) |
+        rl!(\`rho:rchain:asiVault\`, *ASIVaultCh) |
         for (@(_, ASIVault) <- ASIVaultCh) {
           @ASIVault!("findOrCreate", "${revAddress}", *vaultCh) |
           for (@maybeVault <- vaultCh) {
@@ -211,6 +264,7 @@ export class RChainService {
             const result = await this.exploreDeployData(checkBalanceRho);
 
             if (result && result.length > 0) {
+                // F1R3wallet expects the balance to be directly in expr[0].ExprInt.data
                 const firstExpr = result[0];
 
                 // Check if it's a direct integer (balance)
@@ -266,7 +320,7 @@ export class RChainService {
         asiVaultkeyCh,
         resultCh
       in {
-        rl!(\`rho:vault:system\`, *ASIVaultCh) |
+        rl!(\`rho:rchain:asiVault\`, *ASIVaultCh) |
         for (@(_, ASIVault) <- ASIVaultCh) {
           @ASIVault!("findOrCreate", "${fromAddress}", *vaultCh) |
           @ASIVault!("findOrCreate", "${toAddress}", *toVaultCh) |
@@ -294,80 +348,91 @@ export class RChainService {
       }
     `;
 
-        return await this.sendDeploy(transferRho, privateKey);
+        return await this.sendDeploy(
+            transferRho,
+            createPrivateKeySigner(privateKey),
+        );
+    }
+
+    // Lock tokens on the ASI bridge for cross-chain transfer.
+    // fromAddr is derived on-chain from the signed deploy's deployer.
+    buildBridgeLockTerm(
+        amountBaseUnits: string,
+        recipient: string,
+        destChainId: number,
+        bridgeUri: string,
+    ): string {
+        return `
+      new deployId(\`rho:system:deployId\`),
+          deployerId(\`rho:system:deployerId\`),
+          rl(\`rho:registry:lookup\`),
+          VaultAddress(\`rho:vault:address\`),
+          SystemVaultCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
+        rl!(\`rho:vault:system\`, *SystemVaultCh) |
+        rl!(\`${bridgeUri}\`, *bridgeCh) |
+        for (@(_, SystemVault) <- SystemVaultCh; bridge <- bridgeCh) {
+          VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
+          @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
+          for (@fromAddr <- fromAddrCh; fromAuthKey <- fromAuthKeyCh) {
+            bridge!("lock", (fromAddr, ${amountBaseUnits}, "${recipient}", ${destChainId}), *fromAuthKey, *ret) |
+            for (@result <- ret) { deployId!(result) }
+          }
+        }
+      }
+    `;
+    }
+
+    async prepareDeploy(
+        rholangCode: string,
+        sign: TDeploySigner,
+        phloLimit: number = DEFAULT_PHLO_LIMIT,
+    ): Promise<IPreparedDeploy> {
+        // Get latest block number
+        const blocks = await this.rnodeHttp("blocks/1");
+        const blockNumber =
+            blocks && blocks.length > 0
+                ? blocks[0].blockNumber ?? blocks[0].blockInfo?.blockNumber ?? 0
+                : 0;
+
+        // Create deploy data
+        const deployData: Deploy = {
+            term: rholangCode,
+            phloLimit,
+            phloPrice: 1,
+            validAfterBlockNumber: blockNumber,
+            timestamp: Date.now(),
+            shardId: this.shardId,
+        };
+
+        const signature = await sign(deployData);
+
+        return {
+            deployId: signature.deployId,
+            term: rholangCode,
+            // Format for Web API (like f1r3wallet)
+            webDeploy: signature,
+        };
     }
 
     // Send deploy (like F1R3FLY wallet)
     async sendDeploy(
         rholangCode: string,
-        privateKey: string,
-        phloLimit: number = 765000,
+        sign: TDeploySigner,
+        phloLimit: number = DEFAULT_PHLO_LIMIT,
     ): Promise<string> {
+        const prepared = await this.prepareDeploy(rholangCode, sign, phloLimit);
+
+        await this.submitDeploy(prepared.webDeploy);
+
+        return prepared.deployId;
+    }
+
+    async submitDeploy(signedDeploy: SignedResult): Promise<void> {
         try {
-            // Get latest block number
-            const blocks = await this.rnodeHttp("blocks/1");
-            const blockNumber =
-                blocks && blocks.length > 0 ? blocks[0].blockInfo.blockNumber : 0;
-
-            // Create deploy data
-            const deployData: Deploy = {
-                term: rholangCode,
-                phloLimit,
-                phloPrice: 1,
-                validAfterBlockNumber: blockNumber,
-                timestamp: Date.now(),
-                shardId: this.shardId,
-            };
-
-            // Commented out for the cost-accounted F1r3node: the node refuses
-            // this body-only deploy. The deploy is an owner-direct offer of the
-            // ASI policy, built by the SDK and posted to /api/deploy/offered.
-            // // Sign the deploy
-            // const signedDeploy = signDeploy(deployData, privateKey);
-            //
-            // // Format for Web API (like f1r3wallet)
-            // const webDeploy = {
-            //     data: {
-            //         term: deployData.term,
-            //         timestamp: deployData.timestamp,
-            //         phloPrice: deployData.phloPrice,
-            //         phloLimit: deployData.phloLimit,
-            //         validAfterBlockNumber: deployData.validAfterBlockNumber,
-            //         shardId: deployData.shardId,
-            //     },
-            //     sigAlgorithm: signedDeploy.sigAlgorithm,
-            //     signature: signedDeploy.sig,
-            //     deployer: signedDeploy.deployer,
-            // };
-            const keyPair = new EC("secp256k1").keyFromPrivate(privateKey, "hex");
-            const offer = await createOwnerDirectOffer(
-                {
-                    body: {
-                        term: deployData.term,
-                        timestamp: deployData.timestamp,
-                        validAfterBlockNumber: deployData.validAfterBlockNumber,
-                        shardId: this.shardId,
-                    },
-                    phloLimit: deployData.phloLimit,
-                    phloPrice: deployData.phloPrice,
-                    genesisSchedule: decodeResourcePolicyHex(ASI_RESOURCE_POLICY_HEX).schedule,
-                },
-                {
-                    publicKey: new Uint8Array(keyPair.getPublic("array")),
-                    sign: (signingHash: Uint8Array) =>
-                        new Uint8Array(keyPair.sign(Array.from(signingHash), { canonical: true }).toDER()),
-                },
-                {
-                    blake2b256: (data: Uint8Array) => blake2b(data, undefined, 32),
-                    keccak256: (data: Uint8Array) => new Uint8Array(keccak256.arrayBuffer(data)),
-                },
-            );
-
             let result;
             try {
-                // result = await this.rnodeHttp("deploy", webDeploy);
                 result = await this.rnodeHttp("deploy/offered", {
-                    deployDataProtoBase64: offer.deployDataProtoBase64,
+                    deployDataProtoBase64: signedDeploy.deployDataProtoBase64,
                 });
             } catch (error: any) {
                 console.error("Deploy failed to send:", error);
@@ -392,31 +457,21 @@ export class RChainService {
 
             // The deploy result should contain a signature which is the deploy ID
             // The Web API returns the signature string, sometimes with a prefix
-            if (typeof result === "string") {
-                // Extract just the deploy ID if it has the "Success! DeployId is: " prefix
-                const deployIdMatch = result.match(
-                    /DeployId is:\s*([a-fA-F0-9]+)/,
-                );
-                if (deployIdMatch) {
-                    return deployIdMatch[1];
-                }
-                // If no prefix, assume the whole string is the deploy ID
-                return result;
-            }
+            const acknowledgedDeployId =
+                typeof result === "string"
+                    ? result
+                    : result?.signature || result?.deployId || result;
 
-            const deployId = result.signature || result.deployId || result;
-
-            // Validate that we got a valid deployId
+            // Validate that the node acknowledged the deploy
             if (
-                !deployId ||
-                (typeof deployId === "string" && deployId.trim().length === 0)
+                !acknowledgedDeployId ||
+                (typeof acknowledgedDeployId === "string" &&
+                    acknowledgedDeployId.trim().length === 0)
             ) {
                 throw new Error(
                     "Deploy failed: Server did not return a valid deploy ID. The deploy may not have been sent.",
                 );
             }
-
-            return deployId;
         } catch (error: any) {
             console.error("Deploy failed:", error);
             // Re-throw the error (it's already formatted above)
@@ -428,7 +483,7 @@ export class RChainService {
     async exploreDeployData(rholangCode: string): Promise<any> {
         try {
             // F1R3wallet sends the Rholang code directly as a string, not as a deploy object
-            const result = await this.rnodeHttp("explore-deploy", { term: rholangCode });
+            const result = await this.rnodeHttp("explore-deploy", rholangCode);
 
             return result.expr;
         } catch (error: any) {
@@ -636,7 +691,6 @@ export class RChainService {
                         transfers: deploy.transfers,
                     };
                 }
-
             } catch (error: any) {
                 console.error(
                     `[GraphQL] Error checking indexer for deploy ${deployId}:`,
@@ -661,7 +715,6 @@ export class RChainService {
 
     // Fallback method using read-only node API (doesn't require GraphQL)
     private async waitForDeployResultFallback(deployId: string): Promise<any> {
-
         try {
             const blocksResult = await this.readOnlyClient.get(
                 "/api/blocks/10",
@@ -713,253 +766,6 @@ export class RChainService {
                     "Deploy submitted successfully. Status check services are unavailable, but the deploy was sent to the network. Status will be checked automatically when services are available.",
                 deployId: deployId,
             };
-        }
-    }
-
-    async fetchTransactionHistory(
-        address: string,
-        publicKey: string,
-        limit: number = 50,
-    ): Promise<any[]> {
-        const graphqlEndpoint = this.graphqlUrl;
-
-        if (!address || !address.trim()) {
-            console.error("[GraphQL] Invalid address provided:", address);
-            throw new Error("Address is required for transaction history");
-        }
-
-        if (!publicKey || !publicKey.trim()) {
-            console.error("[GraphQL] Invalid publicKey provided:", publicKey);
-            throw new Error("Public key is required for transaction history");
-        }
-
-        if (!graphqlEndpoint) {
-            console.error(
-                "[GraphQL] No GraphQL endpoint configured. Current value:",
-                graphqlEndpoint,
-            );
-            throw new Error("GraphQL endpoint is not configured");
-        }
-
-        try {
-            const graphqlQuery = {
-                query: `
-          query GetTransactionHistory($address: String!, $publicKey: String!, $limit: Int!) {
-            transfers(
-              where: {
-                _or: [
-                  {from_public_key: {_eq: $publicKey}},
-                  {to_address: {_eq: $address}}
-                ]
-              },
-              order_by: {block_number: desc},
-              limit: $limit
-            ) {
-              deploy_id
-              block_number
-              from_address
-              to_address
-              amount_asi
-              timestamp
-              from_public_key
-            }
-            deployments(
-              where: {
-                deployer: {_eq: $publicKey}
-              },
-              order_by: {block_number: desc},
-              limit: $limit
-            ) {
-              deploy_id
-              block_number
-              deployer
-              timestamp
-              block {
-                block_hash
-              }
-            }
-          }
-        `,
-                variables: {
-                    address: address.trim(),
-                    publicKey: publicKey.trim(),
-                    limit: limit,
-                },
-            };
-
-            const isTestQuery = address === "test" && publicKey === "test";
-
-            if (!isTestQuery && (!address || !publicKey)) {
-                return [];
-            }
-
-            if (isTestQuery) {
-                return [];
-            }
-
-            let response;
-            try {
-                response = await axios.post(graphqlEndpoint, graphqlQuery, {
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                });
-
-                if (response.data?.errors) {
-                    console.error(
-                        "[GraphQL] GraphQL errors:",
-                        response.data.errors,
-                    );
-                }
-            } catch (error: any) {
-                console.error("[GraphQL] Request failed:", {
-                    message: error.message,
-                    code: error.code,
-                    response: error.response?.status,
-                    responseData: error.response?.data,
-                    config: {
-                        url: error.config?.url,
-                        method: error.config?.method,
-                    },
-                });
-
-                if (
-                    error.code === "ERR_NETWORK" ||
-                    error.message.includes("CORS") ||
-                    error.message.includes("ERR_FAILED")
-                ) {
-                    console.warn(
-                        "[GraphQL] CORS or network error detected. Transaction history will be empty until API is configured properly.",
-                    );
-                    return [];
-                }
-
-                throw error;
-            }
-
-            const transfers = response.data?.data?.transfers || [];
-            const deployments = response.data?.data?.deployments || [];
-
-            const deployTimestampMap = new Map();
-            deployments.forEach((deploy: any) => {
-                deployTimestampMap.set(deploy.deploy_id, deploy.timestamp);
-            });
-
-            const transferTxs = transfers.map((tx: any) => {
-                const normalizedAddress = address?.toLowerCase().trim();
-                const normalizedToAddress = tx.to_address?.toLowerCase().trim();
-                const normalizedFromAddress = tx.from_address
-                    ?.toLowerCase()
-                    .trim();
-
-                const isReceive =
-                    normalizedToAddress &&
-                    normalizedToAddress === normalizedAddress;
-                const isSend =
-                    normalizedFromAddress &&
-                    normalizedFromAddress === normalizedAddress;
-
-                let type: "send" | "receive" = "send";
-                if (isReceive && !isSend) {
-                    type = "receive";
-                } else if (isSend && !isReceive) {
-                    type = "send";
-                } else if (isReceive && isSend) {
-                    type = "send";
-                } else {
-                    type = "receive";
-                }
-
-                let timestamp: string;
-                if (tx.timestamp) {
-                    const date = new Date(parseInt(tx.timestamp));
-                    timestamp = date.toISOString();
-                } else {
-                    timestamp = new Date(0).toISOString();
-                }
-
-                return {
-                    deployId: tx.deploy_id,
-                    blockNumber: tx.block_number,
-                    from: tx.from_address,
-                    to: tx.to_address,
-                    amount: tx.amount_asi,
-                    status: "confirmed",
-                    timestamp: timestamp,
-                    blockHash: undefined,
-                    type: type,
-                };
-            });
-
-            const deployTxs = deployments.map((tx: any) => {
-                let timestamp: string;
-                if (tx.timestamp) {
-                    const date = new Date(parseInt(tx.timestamp));
-                    timestamp = date.toISOString();
-                } else {
-                    timestamp = new Date(0).toISOString();
-                }
-
-                return {
-                    deployId: tx.deploy_id,
-                    blockNumber: tx.block_number,
-                    from: tx.deployer,
-                    to: undefined,
-                    amount: undefined,
-                    status: "confirmed",
-                    timestamp: timestamp,
-                    blockHash: tx.block?.block_hash,
-                    type: "deploy" as const,
-                };
-            });
-
-            const allTxs = [...transferTxs, ...deployTxs];
-
-            const txMap = new Map();
-
-            allTxs.forEach((tx) => {
-                const existingTx = txMap.get(tx.deployId);
-
-                if (!existingTx) {
-                    txMap.set(tx.deployId, tx);
-                } else {
-                    if (tx.type === "deploy" && existingTx.type !== "deploy") {
-                        txMap.set(tx.deployId, {
-                            ...existingTx,
-                            blockHash: tx.blockHash,
-                        });
-                    } else if (
-                        existingTx.type === "deploy" &&
-                        tx.type !== "deploy"
-                    ) {
-                        txMap.set(tx.deployId, {
-                            ...tx,
-                            blockHash: existingTx.blockHash,
-                        });
-                    } else if (
-                        tx.type === "deploy" &&
-                        existingTx.type === "deploy"
-                    ) {
-                        txMap.set(tx.deployId, tx);
-                    } else {
-                        txMap.set(tx.deployId, tx);
-                    }
-                }
-            });
-
-            const sortedTxs = Array.from(txMap.values()).sort(
-                (a, b) =>
-                    new Date(b.timestamp).getTime() -
-                    new Date(a.timestamp).getTime(),
-            );
-
-            return sortedTxs;
-        } catch (error) {
-            console.error(
-                "Error fetching transaction history from indexer:",
-                error,
-            );
-            return [];
         }
     }
 

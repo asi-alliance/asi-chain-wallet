@@ -3,7 +3,7 @@ version: 0.2
 phases:
   install:
     runtime-versions:
-      nodejs: 16
+      nodejs: 20
     commands:
       - |
           cat <<EOF > .env
@@ -26,7 +26,10 @@ phases:
           else
             echo "❌ WARNING: NETWORKS is not valid JSON"
           fi
-      - npm install
+      - git clone "$(jq -r .repository sdk-source.json)" ../asi-chain-wallet-sdk
+      - git -C ../asi-chain-wallet-sdk checkout --detach "$(jq -r .commit sdk-source.json)"
+      - npm run prepare:sdk
+      - npm install --legacy-peer-deps
       - echo "Install phase complete..."
 
   build:

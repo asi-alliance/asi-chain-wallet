@@ -7,75 +7,80 @@ import {
 } from "react-router-dom";
 import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
-import { useSelector, useDispatch } from "react-redux";
+import { useSelector } from "react-redux";
+import { Client } from "@asichain/asi-wallet-sdk";
 import { store, RootState } from "store";
-import { checkAuthentication } from "store/authSlice";
-import {
-    loadNetworksFromStorage,
-    loadAccountsFromStorage,
-} from "store/walletSlice";
 import { GlobalStyles } from "styles/GlobalStyles";
 import { lightTheme, darkTheme } from "styles/theme";
-import { Layout } from "components";
+import { Layout, Loader } from "components";
 import { Dashboard } from "pages/Dashboard";
 import { Send } from "pages/Send";
 import { Receive } from "pages/Receive";
 import { Accounts } from "pages/Accounts";
 import { Deploy } from "pages/Deploy";
-import { IDE } from "pages/IDE";
 import { Settings } from "pages/Settings";
 import { KeyGenerator } from "pages/KeyGenerator";
 import { Login } from "pages/Login";
+import { Bridge } from "pages/Bridge";
 import { History } from "pages/History";
-import { useIdleTimer, useDeepLink, useSessionGuard } from "hooks";
 import { ExistingAccountGuard } from "components/ExistingAccountGuard";
-import TransactionPollingService from "services/transactionPolling";
 import FeedbackForm from "components/community/FeedbackForm";
+import { QueryProvider } from "components/QueryProvider";
+import { EvmProvider } from "components/EvmProvider";
+import { loadWalletsFromStorage } from "store/WalletsStore/thunks";
+import { selectWalletsInitialLoadComplete } from "store/WalletsStore";
+import { SdkClientProvider } from "sdk";
+import { useAppDispatch } from "store/hooks";
+import {
+    sdkClientFailed,
+    selectIsSdkClientReady,
+    selectSdkClientError,
+} from "store/SdkClient";
+import { connectSdkClient } from "store/SdkClient/thunks";
+import { ProtectedRoute } from "components/ProtectedRoute";
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({
-    children,
-}) => {
-    const { isAuthenticated, hasAccounts } = useSelector(
-        (state: RootState) => state.auth,
-    );
-
-    if (!hasAccounts) {
-        return <Navigate to="/accounts" replace />;
-    }
-
-    if (!isAuthenticated) {
-        return <Navigate to="/login" replace />;
-    }
-
-    return <>{children}</>;
-};
+import "@rainbow-me/rainbowkit/styles.css";
 
 const AppContent: React.FC = () => {
-    const dispatch = useDispatch();
+    const dispatch = useAppDispatch();
     const { darkMode } = useSelector((state: RootState) => state.theme);
     const { isAuthenticated } = useSelector((state: RootState) => state.auth);
+    const isInitialLoadComplete = useSelector(selectWalletsInitialLoadComplete);
+    const isSdkClientReady = useSelector(selectIsSdkClientReady);
+    const sdkClientError = useSelector(selectSdkClientError);
     const theme = darkMode ? darkTheme : lightTheme;
 
-    useIdleTimer();
-    useDeepLink();
-    useSessionGuard();
-
-    useEffect(() => {
-        dispatch(checkAuthentication());
-        dispatch(loadNetworksFromStorage());
-        dispatch(loadAccountsFromStorage());
-    }, [dispatch]);
-
-    useEffect(() => {
-        if (isAuthenticated) {
-            TransactionPollingService.start();
-        } else {
-            TransactionPollingService.stop();
+    const loadWallets = async (): Promise<void> => {
+        try {
+            await dispatch(loadWalletsFromStorage()).unwrap();
+        } catch (error: unknown) {
+            console.error(
+                "LOAD WALLETS FROM STORAGE ERROR: ",
+                (error as Error).message,
+            );
         }
-        return () => {
-            TransactionPollingService.stop();
-        };
-    }, [isAuthenticated]);
+    };
+
+    useEffect(() => {
+        if (!isSdkClientReady) {
+            return;
+        }
+
+        loadWallets();
+    }, [dispatch, isSdkClientReady]);
+
+    if (sdkClientError) {
+        return <div>{sdkClientError}</div>;
+    }
+
+    if (!isSdkClientReady || !isInitialLoadComplete) {
+        return (
+            <ThemeProvider theme={theme}>
+                <GlobalStyles theme={theme} />
+                <Loader />
+            </ThemeProvider>
+        );
+    }
 
     return (
         <ThemeProvider theme={theme}>
@@ -83,7 +88,6 @@ const AppContent: React.FC = () => {
             <Routes>
                 {/* Public route for login */}
                 <Route path="/login" element={<Login />} />
-
                 {/* Accounts page can be accessed without auth for initial setup */}
                 <Route
                     path="/accounts"
@@ -95,7 +99,6 @@ const AppContent: React.FC = () => {
                         </ExistingAccountGuard>
                     }
                 />
-
                 {/* Protected routes */}
                 <Route
                     path="/"
@@ -107,13 +110,22 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
                 <Route
                     path="/send"
                     element={
                         <ProtectedRoute>
                             <Layout>
                                 <Send />
+                            </Layout>
+                        </ProtectedRoute>
+                    }
+                />
+                <Route
+                    path="/bridge"
+                    element={
+                        <ProtectedRoute>
+                            <Layout>
+                                <Bridge />
                             </Layout>
                         </ProtectedRoute>
                     }
@@ -129,7 +141,6 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
                 <Route
                     path="/history"
                     element={
@@ -140,7 +151,6 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
                 <Route
                     path="/deploy"
                     element={
@@ -151,18 +161,6 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
-                <Route
-                    path="/ide"
-                    element={
-                        <ProtectedRoute>
-                            <Layout>
-                                <IDE />
-                            </Layout>
-                        </ProtectedRoute>
-                    }
-                />
-
                 <Route
                     path="/settings"
                     element={
@@ -173,7 +171,6 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
                 <Route
                     path="/keys"
                     element={
@@ -184,7 +181,6 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-
                 <Route
                     path="*"
                     element={
@@ -200,6 +196,14 @@ const AppContent: React.FC = () => {
     );
 };
 
+const handleSdkClientReady = (client: Client): void => {
+    store.dispatch(connectSdkClient(client));
+};
+
+const handleSdkClientError = (message: string): void => {
+    store.dispatch(sdkClientFailed(message));
+};
+
 const App: React.FC = () => {
     return (
         <Provider store={store}>
@@ -209,7 +213,16 @@ const App: React.FC = () => {
                     v7_relativeSplatPath: true,
                 }}
             >
-                <AppContent />
+                <QueryProvider>
+                    <EvmProvider>
+                        <SdkClientProvider
+                            onReady={handleSdkClientReady}
+                            onError={handleSdkClientError}
+                        >
+                            <AppContent />
+                        </SdkClientProvider>
+                    </EvmProvider>
+                </QueryProvider>
             </Router>
         </Provider>
     );
