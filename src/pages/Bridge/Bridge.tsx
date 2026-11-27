@@ -8,6 +8,7 @@ import { fromAtomicAmount, isAddress as isAsiAddress, toExactAtomicAmount } from
 import styled from "styled-components";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, PasswordModal, TransactionConfirmationModal } from "components";
 import { ASIWalletSection } from "components/BridgeWalletSelector";
+import { EvmWalletConnect } from "components/EvmWalletConnect";
 import { ReceiveIcon } from "components/Icons";
 import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
@@ -569,7 +570,7 @@ export const Bridge = () => {
                             {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
                             {hasPending && <p role="status">Check the pending source transaction before sending again.</p>}
 
-                            {!evmAddress && <Button onClick={evm.connect} disabled={!evm.connect}>Connect EVM wallet</Button>}
+                            {!evmAddress && <EvmWalletConnect reconnecting={evm.account.isReconnecting} />}
                             {wrongEvmNetwork && evmChain && (
                                 <Button onClick={() => evm.switchChain.switchChain({ chainId: evmChain.chainId })} loading={evm.switchChain.isPending}>
                                     Switch to {evmChain.label}

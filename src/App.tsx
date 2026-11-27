@@ -42,7 +42,6 @@ import { ProtectedRoute } from "components/ProtectedRoute";
 import { bridgeDeploymentForNetwork } from "bridge/routes";
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 
-import "@rainbow-me/rainbowkit/styles.css";
 
 const AppContent: React.FC = () => {
     const dispatch = useAppDispatch();
