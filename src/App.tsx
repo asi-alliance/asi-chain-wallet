@@ -4,6 +4,7 @@ import {
     Routes,
     Route,
     Navigate,
+    useLocation,
 } from "react-router-dom";
 import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
@@ -28,7 +29,7 @@ import FeedbackForm from "components/community/FeedbackForm";
 import { QueryProvider } from "components/QueryProvider";
 import { EvmProvider } from "components/EvmProvider";
 import { loadWalletsFromStorage } from "store/WalletsStore/thunks";
-import { selectWalletsInitialLoadComplete } from "store/WalletsStore";
+import { selectActiveWallet, selectSelectedAccount, selectSelectedNetwork, selectWalletsInitialLoadComplete } from "store/WalletsStore";
 import { SdkClientProvider } from "sdk";
 import { useAppDispatch } from "store/hooks";
 import {
@@ -38,6 +39,8 @@ import {
 } from "store/SdkClient";
 import { connectSdkClient } from "store/SdkClient/thunks";
 import { ProtectedRoute } from "components/ProtectedRoute";
+import { bridgeDeploymentForNetwork } from "bridge/routes";
+import { useBridgeActivity } from "hooks/useBridgeActivity";
 
 import "@rainbow-me/rainbowkit/styles.css";
 
@@ -48,7 +51,17 @@ const AppContent: React.FC = () => {
     const isInitialLoadComplete = useSelector(selectWalletsInitialLoadComplete);
     const isSdkClientReady = useSelector(selectIsSdkClientReady);
     const sdkClientError = useSelector(selectSdkClientError);
+    const wallet = useSelector(selectActiveWallet);
+    const selectedAccount = useSelector(selectSelectedAccount);
+    const network = useSelector(selectSelectedNetwork);
     const theme = darkMode ? darkTheme : lightTheme;
+    const { pathname } = useLocation();
+    const onBridgePage = pathname.toLowerCase().replace(/\/+$/, "") === "/bridge";
+    const recoveryAccount = wallet?.accounts.find(({ id }) => id === selectedAccount?.id);
+    const recoveryEnvironment = isAuthenticated && isSdkClientReady && isInitialLoadComplete && !onBridgePage && recoveryAccount &&
+        network.nodeApiProfile === "rust" && network.nativeTokenDecimals === 18
+        ? bridgeDeploymentForNetwork(network)?.environment : undefined;
+    useBridgeActivity(recoveryEnvironment, recoveryAccount?.address, wallet?.id, recoveryAccount?.id, undefined, true);
 
     const loadWallets = async (): Promise<void> => {
         try {
