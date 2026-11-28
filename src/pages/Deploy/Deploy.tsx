@@ -21,7 +21,10 @@ import { Select } from "components/Select";
 import { ISelectOption } from "components/Select/Select";
 import { DeployLiteModeWidget } from "components/DeployLiteModeWidget";
 import { DeployProModeWidget } from "components/DeployProModeWidget";
-import { useScreen } from "hooks/";
+import {
+    formatGroupedInteger,
+    stripIntegerGrouping,
+} from "utils/formatNumbers";
 
 const DeployContainer = styled.div`
     width: 100%;
@@ -33,34 +36,55 @@ const ModePanel = styled.div<{ $active: boolean }>`
 
 const DeployHeader = styled.div`
     display: flex;
-    align-items: end;
+    align-items: flex-start;
     width: 100%;
     flex-wrap: wrap;
     gap: ${({ theme }) => theme.spacing["3xl"]};
     margin-bottom: ${({ theme }) => theme.spacing["4xl"]};
 
     @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
+        flex-direction: column;
         align-items: stretch;
     }
 `;
 
-const FormGroup = styled.div`
-    min-width: 200px;
+const DeployFields = styled.div`
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: ${({ theme }) => theme.spacing.xl};
+    flex: 1 1 560px;
 
-    @media (max-width: 1024px) {
+    @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
+        grid-template-columns: minmax(0, 1fr);
         width: 100%;
     }
 `;
 
-const FormRow = styled.div`
+const DeployField = styled.div`
     display: flex;
-    flex-wrap: wrap;
-    gap: ${({ theme }) => theme.spacing.xl};
-    align-items: end;
+    flex-direction: column;
+    min-width: 0;
+`;
+
+// Keeps every control on one row aligned, including when the Phlo Price
+// field carries a validator hint under it.
+const FieldHelper = styled.span`
+    display: block;
+    min-height: ${({ theme }) =>
+        `calc(${theme.typography.lineHeight.xs} + ${theme.control.labelGap})`};
+    margin-top: ${({ theme }) => theme.control.labelGap};
+    color: ${({ theme }) => theme.text.secondary};
+    font-size: ${({ theme }) => theme.typography.size.xs};
+    line-height: ${({ theme }) => theme.typography.lineHeight.xs};
+`;
+
+const DeployActions = styled.div`
+    padding-top: ${({ theme }) =>
+        `calc(${theme.typography.lineHeight.sm} + ${theme.control.labelGap})`};
 
     @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
-        flex-direction: column;
-        align-items: stretch;
+        padding-top: 0;
         width: 100%;
     }
 `;
@@ -70,6 +94,7 @@ const Label = styled.label`
     margin-bottom: ${({ theme }) => theme.control.labelGap};
     font-size: ${({ theme }) => theme.typography.size.sm};
     font-weight: 500;
+    line-height: ${({ theme }) => theme.typography.lineHeight.sm};
     color: ${({ theme }) => theme.text.primary};
 `;
 
@@ -115,7 +140,6 @@ export const Deploy: React.FC = () => {
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
     );
     const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
-    const { isTablet } = useScreen();
 
     const [selectedMode, setSelectedMode] = useState<DeployPageMods>(
         DeployPageMods.LITE,
@@ -184,8 +208,8 @@ export const Deploy: React.FC = () => {
                                 </CardHeader>
                                 <CardContent>
                                     <DeployHeader>
-                                        <FormRow>
-                                            <FormGroup>
+                                        <DeployFields>
+                                            <DeployField>
                                                 <Label id={`deploy-mode-selector-label-${mode}`}>
                                                     Mode
                                                 </Label>
@@ -198,31 +222,44 @@ export const Deploy: React.FC = () => {
                                                     placeholder="Select mode"
                                                     options={deployPageModsOptions}
                                                 />
-                                            </FormGroup>
-                                            <Input
-                                                id={mode === DeployPageMods.LITE ? "deploy-phlo-limit-input" : "deploy-phlo-limit-input-pro"}
-                                                className="deploy-phlo-limit-input text-3"
-                                                wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
-                                                label="Phlo Limit"
-                                                value={phloLimit}
-                                                error={phloLimitError}
-                                                fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
-                                                type="number"
-                                            />
-                                            <Input
-                                                id={mode === DeployPageMods.LITE ? "deploy-phlo-price-input" : "deploy-phlo-price-input-pro"}
-                                                className="deploy-phlo-price-input text-3"
-                                                wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
-                                                label="Phlo Price"
-                                                title="Phlo price is fixed by the network configuration"
-                                                value={phloPrice}
-                                                fullWidth={isTablet}
-                                                type="number"
-                                                readOnly
-                                            />
-                                        </FormRow>
-                                        <ModeWidget.Actions />
+                                                <FieldHelper aria-hidden="true" />
+                                            </DeployField>
+                                            <DeployField>
+                                                <Input
+                                                    id={mode === DeployPageMods.LITE ? "deploy-phlo-limit-input" : "deploy-phlo-limit-input-pro"}
+                                                    className="deploy-phlo-limit-input text-3"
+                                                    wrapperStyle={{ marginBottom: 0 }}
+                                                    label="Phlo Limit"
+                                                    value={formatGroupedInteger(phloLimit)}
+                                                    error={phloLimitError}
+                                                    fullWidth
+                                                    onChange={(event) => setPhloLimit(stripIntegerGrouping(event.target.value))}
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    autoComplete="off"
+                                                />
+                                                <FieldHelper aria-hidden="true" />
+                                            </DeployField>
+                                            <DeployField>
+                                                <Input
+                                                    id={mode === DeployPageMods.LITE ? "deploy-phlo-price-input" : "deploy-phlo-price-input-pro"}
+                                                    className="deploy-phlo-price-input text-3"
+                                                    wrapperStyle={{ marginBottom: 0 }}
+                                                    label="Phlo Price"
+                                                    value={formatGroupedInteger(phloPrice)}
+                                                    fullWidth
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    readOnly
+                                                />
+                                                <FieldHelper>
+                                                    Fixed by the network configuration
+                                                </FieldHelper>
+                                            </DeployField>
+                                        </DeployFields>
+                                        <DeployActions>
+                                            <ModeWidget.Actions />
+                                        </DeployActions>
                                     </DeployHeader>
                                     <ModeWidget.Board />
                                 </CardContent>
