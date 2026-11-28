@@ -142,7 +142,7 @@ export const Deploy: React.FC = () => {
         : "Enter a whole Phlo Limit greater than zero.";
 
     const changeMode = (mode: string): void => {
-        if (isChainOperationPending || mode === selectedMode) return;
+        if (isChainOperationPending) return;
         modeFocusPendingRef.current = true;
         if (mode === DeployPageMods.PRO) setHasOpenedPro(true);
         setSelectedMode(mode as DeployPageMods);
