@@ -1,7 +1,9 @@
 import {
     deployStatusChanged,
+    deployWatchFailed,
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
+    selectIsNetworkSettingsLocked,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
 import {
@@ -31,7 +33,12 @@ import {
     IKeyfileImportPreview,
     IWalletKeyfile,
 } from "@asichain/asi-wallet-sdk";
-import { SdkWalletService } from "sdk";
+import {
+    getDeployVerdictMessage,
+    IWalletActionError,
+    SdkWalletService,
+    toWalletActionError,
+} from "sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
@@ -44,9 +51,13 @@ import { runRegisteredOperation } from "store/NetworkActivity/thunks";
 import { OperationKind, OperationStage } from "types/operations";
 import { walletsApi, WalletsApiTags } from "./api";
 import {
+    getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
     getUnlockedWalletAndAccountFromWalletsMeta,
 } from "./helpers";
+
+const NETWORK_SETTINGS_LOCKED_ERROR: string =
+    "Network settings cannot be changed while an operation is awaiting confirmation";
 
 const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this transfer before it was finalized";
@@ -87,11 +98,15 @@ const buildDeployWatchCallbacks = ({
         invalidateAccountData();
     },
     onError: (error: Error) => {
+        const verdict: string | undefined = getDeployVerdictMessage(error);
+
         dispatch(
-            deployWatchUnresolved({
-                deployId,
-                reason: getErrorMessage(error, fallbackUnresolvedMessage),
-            }),
+            verdict
+                ? deployWatchFailed({ deployId, reason: verdict })
+                : deployWatchUnresolved({
+                      deployId,
+                      reason: getErrorMessage(error, fallbackUnresolvedMessage),
+                  }),
         );
         dispatch(operationSettled(operationId));
         invalidateAccountData();
@@ -443,6 +458,10 @@ export const updateCustomNetwork = createAppAsyncThunk<
         { id, update }: IUpdateNetworkPayload,
         { dispatch, getState, rejectWithValue, extra: { walletService } },
     ) => {
+        if (selectIsNetworkSettingsLocked(getState(), id)) {
+            return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
+        }
+
         try {
             const updatedNetwork = await walletService.updateCustomNetwork(
                 id,
@@ -478,8 +497,12 @@ export const removeCustomNetwork = createAppAsyncThunk<
     "walletsStore/removeCustomNetwork",
     async (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
+        if (selectIsNetworkSettingsLocked(getState(), id)) {
+            return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
+        }
+
         try {
             await walletService.removeCustomNetwork(id);
 
@@ -502,12 +525,13 @@ export const removeCustomNetwork = createAppAsyncThunk<
 
 export const sendTransaction = createAppAsyncThunk<
     { deployId: string },
-    ITransferPayload
+    ITransferPayload,
+    { rejectValue: IWalletActionError }
 >(
     "wallets-store/sendTransaction",
     async (
         { walletId, accountId, to, amount, password }: ITransferPayload,
-        { getState, dispatch, extra: { walletService } },
+        { getState, dispatch, rejectWithValue, extra: { walletService } },
     ) => {
         if (to.trim().toLowerCase().startsWith("0x")) {
             throw new Error("Sending to Ethereum addresses is not supported");
@@ -525,60 +549,70 @@ export const sendTransaction = createAppAsyncThunk<
             );
         }
 
-        return dispatch(
-            runRegisteredOperation(
-                {
-                    kind: OperationKind.TRANSFER,
-                    networkId: getState().walletsStore.selectedNetwork.id,
-                    accountId,
-                    stage: OperationStage.SUBMITTING,
-                },
-                async (operationId: string) => {
-                    const { deployId, subscribe } =
-                        await walletService.transfer(
-                            {
-                                walletId,
-                                accountId,
-                                to,
-                                amount,
-                            },
-                            password,
-                        );
+        try {
+            return await dispatch(
+                runRegisteredOperation(
+                    {
+                        kind: OperationKind.TRANSFER,
+                        networkId: getState().walletsStore.selectedNetwork.id,
+                        accountId,
+                        stage: OperationStage.SUBMITTING,
+                    },
+                    async (operationId: string) => {
+                        const { deployId, subscribe } =
+                            await walletService.transfer(
+                                {
+                                    walletId,
+                                    accountId,
+                                    to,
+                                    amount,
+                                },
+                                password,
+                            );
 
-                    dispatch(
-                        operationStageChanged({
-                            id: operationId,
-                            stage: OperationStage.AWAITING_CONFIRMATION,
-                            transactionId: deployId,
-                        }),
-                    );
-
-                    const invalidateAccountData = (): void => {
                         dispatch(
-                            walletsApi.util.invalidateTags([
-                                { type: WalletsApiTags.BALANCE, id: accountId },
-                                { type: WalletsApiTags.HISTORY, id: accountId },
-                            ]),
+                            operationStageChanged({
+                                id: operationId,
+                                stage: OperationStage.AWAITING_CONFIRMATION,
+                                transactionId: deployId,
+                            }),
                         );
-                    };
 
-                    subscribe(
-                        buildDeployWatchCallbacks({
-                            deployId,
-                            operationId,
-                            dispatch,
-                            invalidateAccountData,
-                            fallbackUnresolvedMessage:
-                                FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
-                        }),
-                    );
+                        const invalidateAccountData = (): void => {
+                            dispatch(
+                                walletsApi.util.invalidateTags([
+                                    {
+                                        type: WalletsApiTags.BALANCE,
+                                        id: accountId,
+                                    },
+                                    {
+                                        type: WalletsApiTags.HISTORY,
+                                        id: accountId,
+                                    },
+                                ]),
+                            );
+                        };
 
-                    invalidateAccountData();
+                        subscribe(
+                            buildDeployWatchCallbacks({
+                                deployId,
+                                operationId,
+                                dispatch,
+                                invalidateAccountData,
+                                fallbackUnresolvedMessage:
+                                    FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
+                            }),
+                        );
 
-                    return { deployId };
-                },
-            ),
-        );
+                        invalidateAccountData();
+
+                        return { deployId };
+                    },
+                ),
+            );
+        } catch (error) {
+            return rejectWithValue(toWalletActionError(error));
+        }
     },
 );
 
@@ -592,7 +626,8 @@ export interface IDeployContractPayload {
 
 export const deployContract = createAppAsyncThunk<
     { deployId: string },
-    IDeployContractPayload
+    IDeployContractPayload,
+    { rejectValue: IWalletActionError }
 >(
     "wallets-store/deployContract",
     async (
@@ -603,7 +638,7 @@ export const deployContract = createAppAsyncThunk<
             phloLimit,
             password,
         }: IDeployContractPayload,
-        { getState, dispatch, extra: { walletService } },
+        { getState, dispatch, rejectWithValue, extra: { walletService } },
     ) => {
         const deployerAccount: IUnlockedAccountMeta | null =
             getUnlockedAccountFromWalletsMeta(
@@ -617,54 +652,65 @@ export const deployContract = createAppAsyncThunk<
             );
         }
 
-        return dispatch(
-            runRegisteredOperation(
-                {
-                    kind: OperationKind.DEPLOY,
-                    networkId: getState().walletsStore.selectedNetwork.id,
-                    accountId,
-                    stage: OperationStage.SUBMITTING,
-                },
-                async (operationId: string) => {
-                    const { deployId, subscribe } = await walletService.deploy(
-                        { walletId, accountId, term, phloLimit },
-                        password,
-                    );
+        try {
+            return await dispatch(
+                runRegisteredOperation(
+                    {
+                        kind: OperationKind.DEPLOY,
+                        networkId: getState().walletsStore.selectedNetwork.id,
+                        accountId,
+                        stage: OperationStage.SUBMITTING,
+                    },
+                    async (operationId: string) => {
+                        const { deployId, subscribe } =
+                            await walletService.deploy(
+                                { walletId, accountId, term, phloLimit },
+                                password,
+                            );
 
-                    dispatch(
-                        operationStageChanged({
-                            id: operationId,
-                            stage: OperationStage.AWAITING_CONFIRMATION,
-                            transactionId: deployId,
-                        }),
-                    );
-
-                    const invalidateAccountData = (): void => {
                         dispatch(
-                            walletsApi.util.invalidateTags([
-                                { type: WalletsApiTags.BALANCE, id: accountId },
-                                { type: WalletsApiTags.HISTORY, id: accountId },
-                            ]),
+                            operationStageChanged({
+                                id: operationId,
+                                stage: OperationStage.AWAITING_CONFIRMATION,
+                                transactionId: deployId,
+                            }),
                         );
-                    };
 
-                    subscribe(
-                        buildDeployWatchCallbacks({
-                            deployId,
-                            operationId,
-                            dispatch,
-                            invalidateAccountData,
-                            fallbackUnresolvedMessage:
-                                FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
-                        }),
-                    );
+                        const invalidateAccountData = (): void => {
+                            dispatch(
+                                walletsApi.util.invalidateTags([
+                                    {
+                                        type: WalletsApiTags.BALANCE,
+                                        id: accountId,
+                                    },
+                                    {
+                                        type: WalletsApiTags.HISTORY,
+                                        id: accountId,
+                                    },
+                                ]),
+                            );
+                        };
 
-                    invalidateAccountData();
+                        subscribe(
+                            buildDeployWatchCallbacks({
+                                deployId,
+                                operationId,
+                                dispatch,
+                                invalidateAccountData,
+                                fallbackUnresolvedMessage:
+                                    FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
+                            }),
+                        );
 
-                    return { deployId };
-                },
-            ),
-        );
+                        invalidateAccountData();
+
+                        return { deployId };
+                    },
+                ),
+            );
+        } catch (error) {
+            return rejectWithValue(toWalletActionError(error));
+        }
     },
 );
 
@@ -845,6 +891,16 @@ export const exploreDeploy =
     (term: string): TAppThunk<Promise<unknown>> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.exploreDeploy(term);
+
+export const getTransferGasReserve =
+    (): TAppThunk<bigint> =>
+    (_dispatch, _getState, { walletService }) =>
+        walletService.getTransferGasReserve();
+
+export const getActiveNetworkRevision =
+    (): TAppThunk<string> =>
+    (_dispatch, _getState, { walletService }) =>
+        getNetworkRevision(walletService.getActiveNetwork());
 
 export const checkWalletUnlocked =
     (walletId: string): TAppThunk<boolean> =>
