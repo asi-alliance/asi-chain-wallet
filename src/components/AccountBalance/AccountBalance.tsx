@@ -1,11 +1,13 @@
-import { CSSProperties, ReactElement } from "react";
+import { CSSProperties, ReactElement, useState } from "react";
+import { useSelector } from "react-redux";
 import styled from "styled-components";
 import { Button } from "components/Button";
 import { ReloadIcon } from "components/Icons";
+import { selectSelectedNetworkNativeTokenDecimals } from "store/WalletsStore";
 import {
     BALANCE_PLACEHOLDER,
     formatBalanceCard,
-    formatBalanceExact,
+    formatBalanceFullAmount,
 } from "utils/balanceUtils";
 
 interface IAccountBalanceProps {
@@ -54,14 +56,43 @@ const amountColor = ({
     return $neutralAmount ? theme.control.neutralText : theme.colors.primary;
 };
 
-const AccountBalanceBlock = styled.span<{
+const AccountBalanceBlock = styled.button<{
     $isSelected: boolean;
     $neutralAmount: boolean;
+    $isExpanded: boolean;
 }>`
-    font-size: ${({ theme }) => theme.typography.size.displayLarge};
+    display: inline;
+    margin: 0 4px 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    font-size: ${({ $isExpanded, theme }) =>
+        $isExpanded
+            ? theme.typography.size.display
+            : theme.typography.size.displayLarge};
     font-weight: 700;
+    line-height: inherit;
+    letter-spacing: inherit;
+    text-align: left;
     color: ${amountColor};
-    margin-right: 4px;
+    cursor: pointer;
+
+    &:disabled {
+        cursor: default;
+    }
+
+    &:hover:not(:disabled) {
+        text-decoration: underline;
+        text-decoration-thickness: 2px;
+        text-underline-offset: 4px;
+    }
+
+    &:focus-visible {
+        outline: 2px solid ${({ theme }) => theme.focusRing};
+        outline-offset: 2px;
+        border-radius: ${({ theme }) => theme.radii.xs};
+    }
 `;
 
 const AccountCurrency = styled.span<{
@@ -103,18 +134,46 @@ export const AccountBalance = ({
     refreshButtonId,
     refreshAriaLabel = "Refresh Balance",
 }: IAccountBalanceProps): ReactElement => {
+    const nativeTokenDecimals = useSelector(
+        selectSelectedNetworkNativeTokenDecimals,
+    );
+    const [isFullBalanceShown, setIsFullBalanceShown] = useState(false);
+    const isBalanceLoaded = balance !== undefined;
     const { amount, currency } = formatBalanceCard(balance ?? "0");
+    const fullAmount = isBalanceLoaded
+        ? formatBalanceFullAmount(balance, nativeTokenDecimals)
+        : BALANCE_PLACEHOLDER;
+    const displayedAmount = isFullBalanceShown ? fullAmount : amount;
+    const toggleLabel = isFullBalanceShown
+        ? "Show compact balance"
+        : "Show full balance";
 
     return (
         <AmountBalanceCard className="account-balance-card" style={style}>
             <AmountBalanceWrapper className="amount-balance-wrapper">
                 <div className="amount-balance-info-wrapper">
                     <AccountBalanceBlock
+                        type="button"
                         $isSelected={isSelected}
                         $neutralAmount={neutralAmount}
-                        title={balance === undefined ? undefined : formatBalanceExact(balance)}
+                        $isExpanded={isFullBalanceShown}
+                        className="account-balance-amount"
+                        title={isBalanceLoaded ? toggleLabel : undefined}
+                        aria-label={
+                            isBalanceLoaded
+                                ? `${displayedAmount} ${currency}. ${toggleLabel}`
+                                : undefined
+                        }
+                        aria-pressed={
+                            isBalanceLoaded ? isFullBalanceShown : undefined
+                        }
+                        disabled={!isBalanceLoaded}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            setIsFullBalanceShown((isShown) => !isShown);
+                        }}
                     >
-                        {balance === undefined ? BALANCE_PLACEHOLDER : amount}
+                        {isBalanceLoaded ? displayedAmount : BALANCE_PLACEHOLDER}
                     </AccountBalanceBlock>
                     <AccountCurrency
                         $isSelected={isSelected}
