@@ -1,12 +1,13 @@
 import { CSSProperties, ReactElement, useState } from "react";
 import { useSelector } from "react-redux";
-import styled from "styled-components";
+import styled, { css } from "styled-components";
 import { Button } from "components/Button";
 import { ReloadIcon } from "components/Icons";
 import { selectSelectedNetworkNativeTokenDecimals } from "store/WalletsStore";
 import {
     BALANCE_PLACEHOLDER,
     formatBalanceCard,
+    formatBalanceExact,
     formatBalanceFullAmount,
 } from "utils/balanceUtils";
 
@@ -21,6 +22,8 @@ interface IAccountBalanceProps {
     style?: CSSProperties;
     refreshButtonId?: string;
     refreshAriaLabel?: string;
+    /** Enables the click-to-expand full precision toggle (ASI balances). */
+    showFullPrecision?: boolean;
 }
 
 const AmountBalanceCard = styled.div`
@@ -56,17 +59,13 @@ const amountColor = ({
     return $neutralAmount ? theme.control.neutralText : theme.colors.primary;
 };
 
-const AccountBalanceBlock = styled.button<{
+const amountTextStyles = css<{
     $isSelected: boolean;
     $neutralAmount: boolean;
     $isExpanded: boolean;
 }>`
     display: inline;
-    margin: 0 4px 0 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    font-family: inherit;
+    margin-right: 4px;
     font-size: ${({ $isExpanded, theme }) =>
         $isExpanded
             ? theme.typography.size.display
@@ -76,13 +75,29 @@ const AccountBalanceBlock = styled.button<{
     letter-spacing: inherit;
     text-align: left;
     color: ${amountColor};
+`;
+
+const AccountBalanceAmount = styled.span<{
+    $isSelected: boolean;
+    $neutralAmount: boolean;
+    $isExpanded: boolean;
+}>`
+    ${amountTextStyles}
+`;
+
+const AccountBalanceToggle = styled.button<{
+    $isSelected: boolean;
+    $neutralAmount: boolean;
+    $isExpanded: boolean;
+}>`
+    ${amountTextStyles}
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
     cursor: pointer;
 
-    &:disabled {
-        cursor: default;
-    }
-
-    &:hover:not(:disabled) {
+    &:hover {
         text-decoration: underline;
         text-decoration-thickness: 2px;
         text-underline-offset: 4px;
@@ -133,12 +148,14 @@ export const AccountBalance = ({
     style,
     refreshButtonId,
     refreshAriaLabel = "Refresh Balance",
+    showFullPrecision = false,
 }: IAccountBalanceProps): ReactElement => {
     const nativeTokenDecimals = useSelector(
         selectSelectedNetworkNativeTokenDecimals,
     );
     const [isFullBalanceShown, setIsFullBalanceShown] = useState(false);
     const isBalanceLoaded = balance !== undefined;
+    const isPrecisionToggleAvailable = showFullPrecision && isBalanceLoaded;
     const { amount, currency } = formatBalanceCard(balance ?? "0");
     const fullAmount = isBalanceLoaded
         ? formatBalanceFullAmount(balance, nativeTokenDecimals)
@@ -147,34 +164,44 @@ export const AccountBalance = ({
     const toggleLabel = isFullBalanceShown
         ? "Show compact balance"
         : "Show full balance";
+    const amountContent = isBalanceLoaded ? displayedAmount : BALANCE_PLACEHOLDER;
 
     return (
         <AmountBalanceCard className="account-balance-card" style={style}>
             <AmountBalanceWrapper className="amount-balance-wrapper">
                 <div className="amount-balance-info-wrapper">
-                    <AccountBalanceBlock
-                        type="button"
-                        $isSelected={isSelected}
-                        $neutralAmount={neutralAmount}
-                        $isExpanded={isFullBalanceShown}
-                        className="account-balance-amount"
-                        title={isBalanceLoaded ? toggleLabel : undefined}
-                        aria-label={
-                            isBalanceLoaded
-                                ? `${displayedAmount} ${currency}. ${toggleLabel}`
-                                : undefined
-                        }
-                        aria-pressed={
-                            isBalanceLoaded ? isFullBalanceShown : undefined
-                        }
-                        disabled={!isBalanceLoaded}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            setIsFullBalanceShown((isShown) => !isShown);
-                        }}
-                    >
-                        {isBalanceLoaded ? displayedAmount : BALANCE_PLACEHOLDER}
-                    </AccountBalanceBlock>
+                    {isPrecisionToggleAvailable ? (
+                        <AccountBalanceToggle
+                            type="button"
+                            $isSelected={isSelected}
+                            $neutralAmount={neutralAmount}
+                            $isExpanded={isFullBalanceShown}
+                            className="account-balance-amount"
+                            title={toggleLabel}
+                            aria-label={`${displayedAmount} ${currency}. ${toggleLabel}`}
+                            aria-pressed={isFullBalanceShown}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setIsFullBalanceShown((isShown) => !isShown);
+                            }}
+                        >
+                            {amountContent}
+                        </AccountBalanceToggle>
+                    ) : (
+                        <AccountBalanceAmount
+                            $isSelected={isSelected}
+                            $neutralAmount={neutralAmount}
+                            $isExpanded={false}
+                            className="account-balance-amount"
+                            title={
+                                isBalanceLoaded
+                                    ? formatBalanceExact(balance)
+                                    : undefined
+                            }
+                        >
+                            {amountContent}
+                        </AccountBalanceAmount>
+                    )}
                     <AccountCurrency
                         $isSelected={isSelected}
                         $neutralAmount={neutralAmount}

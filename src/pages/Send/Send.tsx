@@ -878,6 +878,7 @@ export const Send: React.FC = () => {
                                     refreshButtonId={`refresh-balance-account-${selectedAccount.id}`}
                                     refreshAriaLabel={`Refresh balance, ${selectedAccount.name}`}
                                     compactLabel
+                                    showFullPrecision
                                     style={{ marginBottom: 0 }}
                                 />
                             </BalanceArea>
