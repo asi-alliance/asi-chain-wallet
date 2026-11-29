@@ -45,7 +45,8 @@ import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
-    deployLimitError,
+    deployAdmissionError,
+    IValidatorPhloParameters,
     readValidatorPhloParameters,
 } from "utils/validatorPhloParameters";
 import { walletsApi, WalletsApiTags } from "./api";
@@ -626,13 +627,12 @@ export const deployContract = createAppAsyncThunk<
         }
 
         const activeNetwork: Network = walletService.getActiveNetwork();
-        let maxPhloLimit: string | null;
+        let parameters: IValidatorPhloParameters;
 
         try {
-            const parameters = await readValidatorPhloParameters(
+            parameters = await readValidatorPhloParameters(
                 activeNetwork.validatorUrl,
             );
-            maxPhloLimit = parameters.maxPhloLimit;
         } catch (error: unknown) {
             return rejectWithValue({
                 message: getErrorMessage(
@@ -642,13 +642,14 @@ export const deployContract = createAppAsyncThunk<
             });
         }
 
-        const limitError: string | undefined = deployLimitError(
+        const admissionError: string | undefined = deployAdmissionError({
             phloLimit,
-            maxPhloLimit,
-        );
+            phloPrice,
+            parameters,
+        });
 
-        if (limitError) {
-            return rejectWithValue({ message: limitError });
+        if (admissionError) {
+            return rejectWithValue({ message: admissionError });
         }
 
         let submission: IReservedOperationResult;

@@ -1,8 +1,18 @@
 import { parsePositivePrice } from "./deployPrice";
 
+/**
+ * The shard the wallet signs deploys for. The SDK deploy signer does not take
+ * a shard from the network configuration, so a validator on another shard
+ * would reject every deploy at admission.
+ */
+export const WALLET_SHARD_ID = "root";
+
+const MAX_PHLO_CHARGE: bigint = (1n << 256n) - 1n;
+
 export interface IValidatorPhloParameters {
     minPhloPrice: string;
     maxPhloLimit: string | null;
+    shardId: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -30,6 +40,9 @@ export const parsePhloLimitCap = (value: unknown): string | null => {
     return text;
 };
 
+export const parseValidatorShard = (value: unknown): string =>
+    typeof value === "string" ? value.trim() : "";
+
 export const parseValidatorPhloParameters = (
     value: unknown,
 ): IValidatorPhloParameters => {
@@ -46,6 +59,7 @@ export const parseValidatorPhloParameters = (
     return {
         minPhloPrice,
         maxPhloLimit: parsePhloLimitCap(value.maxPhloLimit),
+        shardId: parseValidatorShard(value.shardId),
     };
 };
 
@@ -75,3 +89,49 @@ export const deployLimitError = (
         return `The validator caps the Phlo Limit at ${maxPhloLimit}.`;
     }
 };
+
+export const deployShardError = (
+    shardId: string | undefined,
+    walletShardId: string = WALLET_SHARD_ID,
+): string | undefined => {
+    const validatorShard = shardId?.trim();
+
+    // A status without a shard is treated as unknown, not as a mismatch.
+    if (validatorShard && validatorShard !== walletShardId) {
+        return `The validator runs shard "${validatorShard}", but this wallet signs "${walletShardId}" deploys.`;
+    }
+};
+
+export const deployChargeError = (
+    limit: number,
+    price: string,
+): string | undefined => {
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+        return "Enter a whole Phlo Limit greater than zero.";
+    }
+
+    const phloPrice = parsePositivePrice(price);
+
+    if (!phloPrice) {
+        return "Enter a whole Phlo Price.";
+    }
+
+    if (BigInt(limit) * BigInt(phloPrice) > MAX_PHLO_CHARGE) {
+        return "The maximum Phlo charge exceeds the network range.";
+    }
+};
+
+export interface IDeployAdmissionRequest {
+    phloLimit: number;
+    phloPrice: string;
+    parameters: IValidatorPhloParameters;
+}
+
+export const deployAdmissionError = ({
+    phloLimit,
+    phloPrice,
+    parameters,
+}: IDeployAdmissionRequest): string | undefined =>
+    deployChargeError(phloLimit, phloPrice) ??
+    deployLimitError(phloLimit, parameters.maxPhloLimit) ??
+    deployShardError(parameters.shardId);
