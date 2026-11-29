@@ -13,6 +13,11 @@ import {
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
 
+import {
+    IValidatorPhloParameters,
+    readValidatorPhloParameters,
+} from "utils/validatorPhloParameters";
+
 export const HISTORY_LIMIT = 50;
 
 export enum WalletsApiTags {
@@ -75,6 +80,30 @@ export const walletsApi = createApi({
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
+        getValidatorPhloParameters: build.query<
+            IValidatorPhloParameters,
+            string
+        >({
+            // Show the node minimum and cap before signing; the SDK validates
+            // the same bounds again and signs the confirmed price.
+            async queryFn(validatorUrl, { signal }) {
+                try {
+                    return {
+                        data: await readValidatorPhloParameters(
+                            validatorUrl,
+                            signal,
+                        ),
+                    };
+                } catch (error) {
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Could not read validator status",
+                        ),
+                    };
+                }
+            },
+        }),
         getBalance: build.query<string, IAccountQueryArgs>({
             queryFn: async (
                 { accountId, networkRevision },
@@ -191,6 +220,7 @@ export const walletsApi = createApi({
 });
 
 export const {
+    useGetValidatorPhloParametersQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,

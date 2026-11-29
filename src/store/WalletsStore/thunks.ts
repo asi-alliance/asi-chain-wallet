@@ -44,6 +44,10 @@ import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import {
+    deployLimitError,
+    readValidatorPhloParameters,
+} from "utils/validatorPhloParameters";
 import { walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
@@ -588,6 +592,7 @@ export interface IDeployContractPayload {
     accountId: string;
     term: string;
     phloLimit: number;
+    phloPrice: string;
     password?: string;
 }
 
@@ -603,6 +608,7 @@ export const deployContract = createAppAsyncThunk<
             accountId,
             term,
             phloLimit,
+            phloPrice,
             password,
         }: IDeployContractPayload,
         { getState, dispatch, rejectWithValue, extra: { walletService } },
@@ -619,11 +625,37 @@ export const deployContract = createAppAsyncThunk<
             );
         }
 
+        const activeNetwork: Network = walletService.getActiveNetwork();
+        let maxPhloLimit: string | null;
+
+        try {
+            const parameters = await readValidatorPhloParameters(
+                activeNetwork.validatorUrl,
+            );
+            maxPhloLimit = parameters.maxPhloLimit;
+        } catch (error: unknown) {
+            return rejectWithValue({
+                message: getErrorMessage(
+                    error,
+                    "Could not read the validator status. The deploy was not submitted.",
+                ),
+            });
+        }
+
+        const limitError: string | undefined = deployLimitError(
+            phloLimit,
+            maxPhloLimit,
+        );
+
+        if (limitError) {
+            return rejectWithValue({ message: limitError });
+        }
+
         let submission: IReservedOperationResult;
 
         try {
             submission = await walletService.deploy(
-                { walletId, accountId, term, phloLimit },
+                { walletId, accountId, term, phloLimit, phloPrice },
                 password,
             );
         } catch (error) {

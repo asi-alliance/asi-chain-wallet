@@ -2,11 +2,14 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
-import { DEFAULT_PHLO_PRICE, isIntegerInRange } from "@asichain/asi-wallet-sdk";
+import { isIntegerInRange, MAX_CLASSIC_PHLO_PRICE, MAX_UINT256, NodeApiProfile } from "@asichain/asi-wallet-sdk";
+import { useGetValidatorPhloParametersQuery } from "store/WalletsStore/api";
+import { deployPriceError } from "utils/deployPrice";
 import { RootState } from "store";
 import {
     selectAccountById,
     selectSelectedAccountId,
+    selectSelectedNetwork,
 } from "store/WalletsStore";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
@@ -110,6 +113,32 @@ const deployWidgetsByMode: Record<DeployPageMods, TDeployModeWidget> = {
 
 export const Deploy: React.FC = () => {
     const navigate = useNavigate();
+    const network = useSelector(selectSelectedNetwork);
+    const { currentData, isError } = useGetValidatorPhloParametersQuery(
+        network.validatorUrl,
+        {
+            skip: !network.validatorUrl,
+            pollingInterval: 30_000,
+        },
+    );
+    const minimum = isError ? undefined : currentData?.minPhloPrice;
+    const statusError = isError || !network.validatorUrl
+        ? "Validator Phlo parameters are unavailable."
+        : undefined;
+    const networkKey = JSON.stringify([network.id, network.validatorUrl]);
+    const [override, setOverride] = useState<{ network: string; price: string } | null>(null);
+    const proPrice = override?.network === networkKey ? override.price : null;
+    const maximum =
+        network.nodeApiProfile === NodeApiProfile.RUST
+            ? MAX_UINT256
+            : MAX_CLASSIC_PHLO_PRICE;
+    const validatorCap = currentData?.maxPhloLimit
+        ? BigInt(currentData.maxPhloLimit)
+        : null;
+    const maxPhloLimit =
+        validatorCap !== null && validatorCap < BigInt(Number.MAX_SAFE_INTEGER)
+            ? Number(validatorCap)
+            : Number.MAX_SAFE_INTEGER;
     const selectedAccountId = useSelector(selectSelectedAccountId);
     const selectedAccount = useSelector((state: RootState) =>
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
@@ -121,7 +150,14 @@ export const Deploy: React.FC = () => {
         DeployPageMods.LITE,
     );
     const [hasOpenedPro, setHasOpenedPro] = useState(false);
-    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT);
+    const [limitOverride, setLimitOverride] = useState<{
+        network: string;
+        limit: string;
+    } | null>(null);
+    const phloLimit =
+        limitOverride?.network === networkKey
+            ? limitOverride.limit
+            : String(Math.min(Number(DEFAULT_PHLO_LIMIT), maxPhloLimit));
     const modeFocusPendingRef = useRef(false);
 
     useLayoutEffect(() => {
@@ -130,16 +166,14 @@ export const Deploy: React.FC = () => {
         document.getElementById(`deploy-mode-selector-${selectedMode}-button`)?.focus();
     }, [selectedMode]);
 
-    const phloPrice = DEFAULT_PHLO_PRICE.toString();
-
     const numericPhloLimit = Number(phloLimit.trim());
     const phloLimitError = isIntegerInRange(
         numericPhloLimit,
         1,
-        Number.MAX_SAFE_INTEGER,
+        maxPhloLimit,
     )
         ? undefined
-        : "Enter a whole Phlo Limit greater than zero.";
+        : `Enter a whole Phlo Limit from 1 to ${maxPhloLimit}.`;
 
     const changeMode = (mode: string): void => {
         if (isChainOperationPending || mode === selectedMode) return;
@@ -167,7 +201,13 @@ export const Deploy: React.FC = () => {
         <DeployContainer className="deploy-container">
             {Object.entries(deployWidgetsByMode)
                 .filter(([mode]) => mode === DeployPageMods.LITE || hasOpenedPro)
-                .map(([mode, ModeWidget]) => (
+                .map(([mode, ModeWidget]) => {
+                    const lite = mode === DeployPageMods.LITE;
+                    const phloPrice = (lite ? minimum : proPrice ?? minimum) ?? "";
+                    const priceError = minimum
+                        ? deployPriceError(phloPrice, minimum, maximum)
+                        : statusError;
+                    return (
                     <ModePanel
                         key={mode}
                         $active={selectedMode === mode}
@@ -175,7 +215,7 @@ export const Deploy: React.FC = () => {
                     >
                         <ModeWidget
                             phloLimit={phloLimit}
-                            phloPrice={phloPrice}
+                            phloPrice={minimum && !priceError ? phloPrice : ""}
                             isActive={selectedMode === mode}
                         >
                             <Card>
@@ -206,8 +246,13 @@ export const Deploy: React.FC = () => {
                                                 label="Phlo Limit"
                                                 value={phloLimit}
                                                 error={phloLimitError}
+                                                helperText={
+                                                    currentData?.maxPhloLimit
+                                                        ? `Validator cap: ${maxPhloLimit}`
+                                                        : undefined
+                                                }
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
+                                                onChange={(event) => setLimitOverride({ network: networkKey, limit: event.target.value })}
                                                 type="number"
                                             />
                                             <Input
@@ -215,11 +260,15 @@ export const Deploy: React.FC = () => {
                                                 className="deploy-phlo-price-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
                                                 label="Phlo Price"
-                                                title="Phlo price is fixed by the network configuration"
+                                                helperText={minimum ? `Validator minimum: ${minimum}` : priceError ? undefined : "Reading validator minimum…"}
+                                                error={priceError}
+                                                onChange={lite ? undefined : (event) => setOverride({ network: networkKey, price: event.target.value })}
                                                 value={phloPrice}
                                                 fullWidth={isTablet}
-                                                type="number"
-                                                readOnly
+                                                type="text"
+                                                inputMode="numeric"
+                                                readOnly={lite}
+                                                disabled={!minimum || isChainOperationPending}
                                             />
                                         </FormRow>
                                         <ModeWidget.Actions />
@@ -229,7 +278,8 @@ export const Deploy: React.FC = () => {
                             </Card>
                         </ModeWidget>
                     </ModePanel>
-                ))}
+                    );
+                })}
         </DeployContainer>
     );
 };
