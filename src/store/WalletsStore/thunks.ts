@@ -44,6 +44,10 @@ import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import {
+    deployLimitError,
+    readValidatorPhloParameters,
+} from "utils/validatorPhloParameters";
 import { walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
@@ -619,6 +623,32 @@ export const deployContract = createAppAsyncThunk<
             throw new Error(
                 "walletsStoreSlice.deployContract: Incorrect account id",
             );
+        }
+
+        const activeNetwork: Network = walletService.getActiveNetwork();
+        let maxPhloLimit: string | null;
+
+        try {
+            const parameters = await readValidatorPhloParameters(
+                activeNetwork.validatorUrl,
+            );
+            maxPhloLimit = parameters.maxPhloLimit;
+        } catch (error: unknown) {
+            return rejectWithValue({
+                message: getErrorMessage(
+                    error,
+                    "Could not read the validator status. The deploy was not submitted.",
+                ),
+            });
+        }
+
+        const limitError: string | undefined = deployLimitError(
+            phloLimit,
+            maxPhloLimit,
+        );
+
+        if (limitError) {
+            return rejectWithValue({ message: limitError });
         }
 
         let submission: IReservedOperationResult;

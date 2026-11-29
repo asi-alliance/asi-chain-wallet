@@ -13,7 +13,10 @@ import {
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
 
-import { parsePositivePrice } from "utils/deployPrice";
+import {
+    IValidatorPhloParameters,
+    readValidatorPhloParameters,
+} from "utils/validatorPhloParameters";
 
 export const HISTORY_LIMIT = 50;
 
@@ -77,31 +80,20 @@ export const walletsApi = createApi({
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
-        getMinimumPhloPrice: build.query<string, string>({
-            // Show the node minimum before signing; the SDK validates the same
-            // bound again and signs the price that was confirmed here.
+        getValidatorPhloParameters: build.query<
+            IValidatorPhloParameters,
+            string
+        >({
+            // Show the node minimum and cap before signing; the SDK validates
+            // the same bounds again and signs the confirmed price.
             async queryFn(validatorUrl, { signal }) {
                 try {
-                    const url = `${validatorUrl.replace(/\/+$/, "")}/api/status`;
-                    const response = await fetch(url, { signal, cache: "no-store" });
-
-                    if (!response.ok) {
-                        throw new Error(
-                            `Validator status returned HTTP ${response.status}`,
-                        );
-                    }
-
-                    const minimum = parsePositivePrice(
-                        (await response.json()).minPhloPrice,
-                    );
-
-                    if (!minimum) {
-                        throw new Error(
-                            "Validator returned an invalid minimum Phlo Price",
-                        );
-                    }
-
-                    return { data: minimum };
+                    return {
+                        data: await readValidatorPhloParameters(
+                            validatorUrl,
+                            signal,
+                        ),
+                    };
                 } catch (error) {
                     return {
                         error: toErrorMessage(
@@ -228,7 +220,7 @@ export const walletsApi = createApi({
 });
 
 export const {
-    useGetMinimumPhloPriceQuery,
+    useGetValidatorPhloParametersQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,

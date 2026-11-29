@@ -3,7 +3,7 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import { isIntegerInRange, MAX_CLASSIC_PHLO_PRICE, MAX_UINT256, NodeApiProfile } from "@asichain/asi-wallet-sdk";
-import { useGetMinimumPhloPriceQuery } from "store/WalletsStore/api";
+import { useGetValidatorPhloParametersQuery } from "store/WalletsStore/api";
 import { deployPriceError } from "utils/deployPrice";
 import { RootState } from "store";
 import {
@@ -114,13 +114,16 @@ const deployWidgetsByMode: Record<DeployPageMods, TDeployModeWidget> = {
 export const Deploy: React.FC = () => {
     const navigate = useNavigate();
     const network = useSelector(selectSelectedNetwork);
-    const { currentData, isError } = useGetMinimumPhloPriceQuery(network.validatorUrl, {
-        skip: !network.validatorUrl,
-        pollingInterval: 30_000,
-    });
-    const minimum = isError ? undefined : currentData;
+    const { currentData, isError } = useGetValidatorPhloParametersQuery(
+        network.validatorUrl,
+        {
+            skip: !network.validatorUrl,
+            pollingInterval: 30_000,
+        },
+    );
+    const minimum = isError ? undefined : currentData?.minPhloPrice;
     const statusError = isError || !network.validatorUrl
-        ? "Validator minimum Phlo Price is unavailable."
+        ? "Validator Phlo parameters are unavailable."
         : undefined;
     const networkKey = JSON.stringify([network.id, network.validatorUrl]);
     const [override, setOverride] = useState<{ network: string; price: string } | null>(null);
@@ -129,6 +132,13 @@ export const Deploy: React.FC = () => {
         network.nodeApiProfile === NodeApiProfile.RUST
             ? MAX_UINT256
             : MAX_CLASSIC_PHLO_PRICE;
+    const validatorCap = currentData?.maxPhloLimit
+        ? BigInt(currentData.maxPhloLimit)
+        : null;
+    const maxPhloLimit =
+        validatorCap !== null && validatorCap < BigInt(Number.MAX_SAFE_INTEGER)
+            ? Number(validatorCap)
+            : Number.MAX_SAFE_INTEGER;
     const selectedAccountId = useSelector(selectSelectedAccountId);
     const selectedAccount = useSelector((state: RootState) =>
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
@@ -140,7 +150,14 @@ export const Deploy: React.FC = () => {
         DeployPageMods.LITE,
     );
     const [hasOpenedPro, setHasOpenedPro] = useState(false);
-    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT);
+    const [limitOverride, setLimitOverride] = useState<{
+        network: string;
+        limit: string;
+    } | null>(null);
+    const phloLimit =
+        limitOverride?.network === networkKey
+            ? limitOverride.limit
+            : String(Math.min(Number(DEFAULT_PHLO_LIMIT), maxPhloLimit));
     const modeFocusPendingRef = useRef(false);
 
     useLayoutEffect(() => {
@@ -153,10 +170,10 @@ export const Deploy: React.FC = () => {
     const phloLimitError = isIntegerInRange(
         numericPhloLimit,
         1,
-        Number.MAX_SAFE_INTEGER,
+        maxPhloLimit,
     )
         ? undefined
-        : "Enter a whole Phlo Limit greater than zero.";
+        : `Enter a whole Phlo Limit from 1 to ${maxPhloLimit}.`;
 
     const changeMode = (mode: string): void => {
         if (isChainOperationPending || mode === selectedMode) return;
@@ -229,8 +246,13 @@ export const Deploy: React.FC = () => {
                                                 label="Phlo Limit"
                                                 value={phloLimit}
                                                 error={phloLimitError}
+                                                helperText={
+                                                    currentData?.maxPhloLimit
+                                                        ? `Validator cap: ${maxPhloLimit}`
+                                                        : undefined
+                                                }
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
+                                                onChange={(event) => setLimitOverride({ network: networkKey, limit: event.target.value })}
                                                 type="number"
                                             />
                                             <Input
