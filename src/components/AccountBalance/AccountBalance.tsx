@@ -40,6 +40,7 @@ const AmountBalanceWrapper = styled.div`
 // info row scrolls if the 18-decimal value is wider than the card.
 const AmountBalanceInfo = styled.div<{ $isExpanded: boolean }>`
     display: flex;
+    flex: 1;
     align-items: center;
     min-width: 0;
     min-height: ${({ theme }) => theme.sizes.iconButton.large};
@@ -86,7 +87,7 @@ const amountTextStyles = css<{
     // Fit the 18-decimal value on one line; the clamp shrinks it on narrow screens.
     font-size: ${({ $isExpanded, theme }) =>
         $isExpanded
-            ? "clamp(11px, 3.4vw, 1.25rem)"
+            ? `clamp(11px, 3.4vw, ${theme.typography.size.lg})`
             : theme.typography.size.displayLarge};
     white-space: ${({ $isExpanded }) => ($isExpanded ? "nowrap" : "normal")};
     font-weight: 700;

@@ -42,6 +42,7 @@ const AccountCardWrapper = styled(Card)<{ $isSelected: boolean }>`
     padding: ${({ theme }) => theme.spacing["3xl"]}
         ${({ theme }) => theme.spacing.xl};
     width: 100%;
+    min-width: 0;
     max-width: ${ACCOUNT_CARD_WIDTH_PX}px;
     overflow: visible;
     box-shadow: ${({ theme }) => theme.shadowDrop};
