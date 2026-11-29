@@ -33,11 +33,28 @@ const AmountBalanceCard = styled.div`
 const AmountBalanceWrapper = styled.div`
     display: flex;
     align-items: center;
+    min-height: ${({ theme }) => theme.sizes.iconButton.large};
+`;
 
-    .amount-balance-info-wrapper {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
+// Keep the card height stable: the full amount stays on one line and the
+// info row scrolls if the 18-decimal value is wider than the card.
+const AmountBalanceInfo = styled.div<{ $isExpanded: boolean }>`
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    min-height: ${({ theme }) => theme.sizes.iconButton.large};
+
+    ${({ $isExpanded }) =>
+        $isExpanded &&
+        css`
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: none;
+
+            &::-webkit-scrollbar {
+                display: none;
+            }
+        `}
 `;
 
 const amountColor = ({
@@ -66,10 +83,12 @@ const amountTextStyles = css<{
 }>`
     display: inline;
     margin-right: 4px;
+    // Fit the 18-decimal value on one line; the clamp shrinks it on narrow screens.
     font-size: ${({ $isExpanded, theme }) =>
         $isExpanded
-            ? theme.typography.size.display
+            ? "clamp(11px, 3.4vw, 1.25rem)"
             : theme.typography.size.displayLarge};
+    white-space: ${({ $isExpanded }) => ($isExpanded ? "nowrap" : "normal")};
     font-weight: 700;
     line-height: inherit;
     letter-spacing: inherit;
@@ -169,7 +188,10 @@ export const AccountBalance = ({
     return (
         <AmountBalanceCard className="account-balance-card" style={style}>
             <AmountBalanceWrapper className="amount-balance-wrapper">
-                <div className="amount-balance-info-wrapper">
+                <AmountBalanceInfo
+                    className="amount-balance-info-wrapper"
+                    $isExpanded={isFullBalanceShown}
+                >
                     {isPrecisionToggleAvailable ? (
                         <AccountBalanceToggle
                             type="button"
@@ -208,7 +230,7 @@ export const AccountBalance = ({
                     >
                         {currency}
                     </AccountCurrency>
-                </div>
+                </AmountBalanceInfo>
                 <Button
                     type="button"
                     id={refreshButtonId}
