@@ -1,5 +1,8 @@
+import { BALANCE_PLACEHOLDER, formatBalanceFullAmount } from "../balanceUtils";
+
 // The SDK ships an ESM build that Jest does not transform. This test only
 // covers the display formatting, so the SDK functions are stubbed out.
+// Jest hoists this call above the imports.
 jest.mock("@asichain/asi-wallet-sdk", () => ({
     fromAtomicAmount: jest.fn(),
     isUint256: jest.fn(),
@@ -7,8 +10,6 @@ jest.mock("@asichain/asi-wallet-sdk", () => ({
     NON_NEGATIVE_DECIMAL_REGEX: /^\d+(?:\.\d+)?$/,
     toExactAtomicAmount: jest.fn(),
 }));
-
-import { BALANCE_PLACEHOLDER, formatBalanceFullAmount } from "../balanceUtils";
 
 describe("formatBalanceFullAmount", () => {
     it("pads the amount with zeros to the network precision", () => {
