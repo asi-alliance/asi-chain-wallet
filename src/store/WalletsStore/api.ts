@@ -1,35 +1,34 @@
 import { createApi, fakeBaseQuery } from "@reduxjs/toolkit/query/react";
-import {
-    ITransactionsHistoryOptions,
-    THistorySource,
-} from "@asichain/asi-wallet-sdk";
+import { ITransactionsHistoryOptions } from "@asichain/asi-wallet-sdk";
 import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
 import { Transaction } from "types/transactions";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
+import {
+    buildTransactionHistoryRequest,
+    dedupeTransactions,
+    HISTORY_PAGE_SIZE,
+    HISTORY_VIEW,
+    historyEndpoint,
+    IHistoryCursor,
+    IHistoryPage,
+    IHistoryRow,
+    mapHistoryRows,
+    parseHistoryCursor,
+    parseHistoryRows,
+} from "services/indexerHistory";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
 
-export const HISTORY_LIMIT = 50;
+export const HISTORY_LIMIT = HISTORY_PAGE_SIZE;
 
 export enum WalletsApiTags {
     BALANCE = "Balance",
     HISTORY = "History",
 }
-
-export type THistorySourceFilter = "all" | THistorySource;
-
-const HISTORY_SOURCES: Record<
-    THistorySourceFilter,
-    THistorySource[] | undefined
-> = {
-    all: undefined,
-    pending: ["pending"],
-    executed: ["executed"],
-};
 
 export interface IAccountQueryArgs {
     accountId: string;
@@ -37,7 +36,8 @@ export interface IAccountQueryArgs {
 }
 
 export interface IHistoryQueryArgs extends IAccountQueryArgs {
-    source: THistorySourceFilter;
+    /** Omit for the first page; pass a page cursor to load older rows. */
+    cursor?: IHistoryCursor | null;
 }
 
 const NETWORK_CONFIGURATION_CHANGED_ERROR =
@@ -66,6 +66,47 @@ export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
     const parsed = new Date(timestamp);
 
     return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+};
+
+const readHistoryRows = async (
+    indexerUrl: string,
+    address: string,
+    limit: number,
+    cursor: IHistoryCursor | null | undefined,
+    signal: AbortSignal,
+): Promise<IHistoryRow[]> => {
+    const { query, variables } = buildTransactionHistoryRequest(
+        address,
+        limit,
+        cursor,
+    );
+    const response = await fetch(
+        historyEndpoint(indexerUrl),
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query, variables }),
+            signal,
+        },
+    );
+
+    if (!response.ok) {
+        throw new Error(
+            `Indexer history query failed: HTTP ${response.status}`,
+        );
+    }
+
+    const payload = await response.json();
+
+    if (Array.isArray(payload?.errors) && payload.errors.length > 0) {
+        throw new Error(
+            typeof payload.errors[0]?.message === "string"
+                ? payload.errors[0].message
+                : "Indexer history query failed",
+        );
+    }
+
+    return parseHistoryRows(payload?.data?.[HISTORY_VIEW]);
 };
 
 export const walletsApi = createApi({
@@ -115,10 +156,10 @@ export const walletsApi = createApi({
                 { type: WalletsApiTags.BALANCE, id: accountId },
             ],
         }),
-        getTransactionHistory: build.query<Transaction[], IHistoryQueryArgs>({
+        getTransactionHistory: build.query<IHistoryPage, IHistoryQueryArgs>({
             queryFn: async (
-                { accountId, source, networkRevision },
-                { getState, extra },
+                { accountId, cursor, networkRevision },
+                { getState, extra, signal },
             ) => {
                 const { wallets } = (getState() as RootState).walletsStore;
 
@@ -135,52 +176,142 @@ export const walletsApi = createApi({
                 }
 
                 const { wallet } = walletAndAccount;
+                const walletService = getWalletService(extra);
 
-                try {
-                    const historyOptions: ITransactionsHistoryOptions = {
-                        pagination: { limit: HISTORY_LIMIT },
-                    };
+                const mapSdkTransaction = (tx: {
+                    id: string;
+                    deployId?: string;
+                    from: string;
+                    to?: string;
+                    amount?: string;
+                    nativeTokenDecimals?: number;
+                    networkId?: string;
+                    timestamp: Date | string;
+                    status: Transaction["status"];
+                    type: Transaction["type"];
+                }): Transaction => ({
+                    id: tx.id,
+                    deployId: tx.deployId ?? tx.id,
+                    from: tx.from,
+                    to: tx.to ?? "",
+                    amount: tx.amount ?? "",
+                    nativeTokenDecimals:
+                        tx.nativeTokenDecimals ??
+                        (tx.networkId
+                            ? walletService.getNetworkNativeTokenDecimals(
+                                  tx.networkId,
+                              )
+                            : walletService.getNetworkNativeTokenDecimals(
+                                  walletService.getActiveNetworkId(),
+                              )),
+                    // Prefer ISO so client-side Date filters parse reliably.
+                    timestamp: serializeHistoryTimestamp(tx.timestamp),
+                    status: tx.status,
+                    type: tx.type,
+                });
 
-                    if (!!HISTORY_SOURCES[source]) {
-                        historyOptions.sources = HISTORY_SOURCES[source];
+                const readPending = async (): Promise<Transaction[]> => {
+                    if (cursor) {
+                        return [];
                     }
 
-                    const walletService = getWalletService(extra);
-                    const history = await walletService.getTransactionsHistory(
+                    const pendingOptions: ITransactionsHistoryOptions = {
+                        sources: ["pending"],
+                    };
+
+                    const pending = await walletService.getTransactionsHistory(
                         wallet.id,
                         accountId,
-                        historyOptions,
+                        pendingOptions,
+                    );
+
+                    return pending.map(mapSdkTransaction);
+                };
+
+                try {
+                    const network = walletService.getActiveNetwork();
+                    const rows = await readHistoryRows(
+                        network.indexerUrl,
+                        walletAndAccount.account.address,
+                        HISTORY_LIMIT,
+                        cursor,
+                        signal,
                     );
 
                     if (!isSelectedNetworkRevision(getState, networkRevision)) {
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
 
+                    const executed = mapHistoryRows(
+                        rows,
+                        walletAndAccount.account.address,
+                        walletService.getNetworkNativeTokenDecimals(
+                            network.id,
+                        ),
+                    );
+                    const pending = await readPending();
+                    // Pending reservations are newer than every executed page.
+                    const transactions = dedupeTransactions([
+                        ...pending,
+                        ...executed,
+                    ]).sort(
+                        (left, right) =>
+                            Date.parse(right.timestamp) -
+                            Date.parse(left.timestamp),
+                    );
+
                     return {
-                        data: history.map((tx) => ({
-                            id: tx.id,
-                            deployId: tx.deployId ?? tx.id,
-                            from: tx.from,
-                            to: tx.to ?? "",
-                            amount: tx.amount ?? "",
-                            nativeTokenDecimals:
-                                tx.nativeTokenDecimals ??
-                                walletService.getNetworkNativeTokenDecimals(
-                                    tx.networkId,
-                                ),
-                            // Prefer ISO so client-side Date filters parse reliably.
-                            timestamp: serializeHistoryTimestamp(tx.timestamp),
-                            status: tx.status,
-                            type: tx.type,
-                        })),
+                        data: {
+                            transactions,
+                            nextCursor: parseHistoryCursor(rows, HISTORY_LIMIT),
+                        },
                     };
                 } catch (error: unknown) {
-                    return {
-                        error: toErrorMessage(
-                            error,
-                            "Failed to fetch transaction history",
-                        ),
-                    };
+                    if (cursor) {
+                        return {
+                            error: toErrorMessage(
+                                error,
+                                "Failed to load older transactions",
+                            ),
+                        };
+                    }
+
+                    // Indexers without the merged view (older custom networks)
+                    // keep the previous single-window SDK history.
+                    try {
+                        const fallback =
+                            await walletService.getTransactionsHistory(
+                                wallet.id,
+                                accountId,
+                                { pagination: { limit: HISTORY_LIMIT } },
+                            );
+
+                        if (
+                            !isSelectedNetworkRevision(
+                                getState,
+                                networkRevision,
+                            )
+                        ) {
+                            return {
+                                error: NETWORK_CONFIGURATION_CHANGED_ERROR,
+                            };
+                        }
+
+                        return {
+                            data: {
+                                transactions:
+                                    fallback.map(mapSdkTransaction),
+                                nextCursor: null,
+                            },
+                        };
+                    } catch (fallbackError: unknown) {
+                        return {
+                            error: toErrorMessage(
+                                fallbackError,
+                                "Failed to fetch transaction history",
+                            ),
+                        };
+                    }
                 }
             },
             providesTags: (_result, _error, { accountId }) => [
@@ -194,4 +325,5 @@ export const {
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,
+    useLazyGetTransactionHistoryQuery,
 } = walletsApi;
