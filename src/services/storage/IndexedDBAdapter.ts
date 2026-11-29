@@ -6,7 +6,7 @@ import {
 } from "./types";
 
 const DB_NAME = "asi_wallet_db";
-const DB_VERSION = 4;
+export const DB_VERSION = 4;
 
 // TODO(next-major): Remove together with the deleteObjectStore call in
 // createStores once no stored profile is older than database version 4.
@@ -52,7 +52,7 @@ function openDatabase(): Promise<IDBDatabase> {
     });
 }
 
-function createStores(db: IDBDatabase): void {
+export function createStores(db: IDBDatabase): void {
     if (!db.objectStoreNames.contains(StoreName.Accounts)) {
         const accountStore = db.createObjectStore(StoreName.Accounts, {
             keyPath: "id",

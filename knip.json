@@ -4,6 +4,7 @@
         "src/index.tsx",
         "src/setupTests.ts",
         "src/__mocks__/**",
+        "src/**/__tests__/**/*.{ts,tsx}",
         "config-overrides.js",
         "public/service-worker.js",
         "public/walletconnect-error-handler.js",
