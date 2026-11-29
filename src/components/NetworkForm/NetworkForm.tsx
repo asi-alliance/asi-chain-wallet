@@ -1,9 +1,12 @@
 import React, { Fragment } from "react";
 import styled from "styled-components";
 import { Input } from "components";
-import { AdaptiveSelect, ISelectOption } from "components/Select";
+import { AdaptiveSelect } from "components/Select";
 import {
-    DEFAULT_NODE_API_PROFILE,
+    DEFAULT_WALLET_NODE_API_PROFILE,
+    NODE_API_PROFILE_OPTIONS,
+} from "constants/nodeApiProfiles";
+import {
     DIGITS_ONLY_REGEX,
     INetworkConfig,
     INetworkEndpoints,
@@ -12,7 +15,6 @@ import {
     MAX_NATIVE_TOKEN_DECIMALS,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     NetworkName,
-    NODE_API_PROFILE_DESCRIPTORS,
     validateUrl,
 } from "@asichain/asi-wallet-sdk";
 
@@ -175,22 +177,13 @@ const URL_FIELDS: INetworkUrlField[] = [
     },
 ];
 
-const nodeApiOptions: ISelectOption[] = Object.values(
-    NODE_API_PROFILE_DESCRIPTORS,
-).map((descriptor) => ({
-    id: descriptor.profile,
-    value: descriptor.profile,
-    label: descriptor.label,
-    additionalLabel: descriptor.stability,
-}));
-
 export const createEmptyNetworkFormValues = (): INetworkFormValues => ({
     name: "",
     config: {
         ValidatorURL: "",
         ReadOnlyURL: "",
         IndexerURL: "",
-        nodeApiProfile: DEFAULT_NODE_API_PROFILE,
+        nodeApiProfile: DEFAULT_WALLET_NODE_API_PROFILE,
         nativeTokenDecimals: NATIVE_TOKEN_DECIMALS_AMOUNT,
     },
 });
@@ -351,7 +344,7 @@ export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
                         value={config.nodeApiProfile}
                         onChange={updateNodeApiProfile}
                         disabled={disabled}
-                        options={nodeApiOptions}
+                        options={NODE_API_PROFILE_OPTIONS}
                     />
                 </NodeApiSelectWrapper>
             </ConfigSection>

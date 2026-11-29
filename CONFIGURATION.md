@@ -128,7 +128,7 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
 }
 ```
 
-An entry may also carry `name`; without it the id is used as the display name. `nodeApiProfile` selects the node API dialect (`scala` or `rust`, validated by the SDK) and falls back to the SDK default when absent.
+An entry may also carry `name`; without it the id is used as the display name. `nodeApiProfile` selects the node API dialect (`rust` or the legacy `scala`, validated by the SDK) and falls back to the Wallet default, `rust`, when absent.
 
 ### Validation Rules
 
@@ -148,7 +148,7 @@ Warnings keep the app running and are reported per network:
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
-- `nodeApiProfile` is missing or unsupported: the SDK default profile is used
+- `nodeApiProfile` is missing or unsupported: the Wallet default profile, `rust`, is used
 
 A URL is accepted when it parses as a URL, uses the `http` or `https` protocol and contains a host. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
 
