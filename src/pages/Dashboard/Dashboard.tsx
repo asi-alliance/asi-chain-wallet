@@ -113,6 +113,7 @@ export const Dashboard: React.FC = () => {
             ? {
                   accountId: selectedAccount.id,
                   networkRevision,
+                  source: "all",
               }
             : skipToken;
 

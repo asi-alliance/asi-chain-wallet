@@ -11,9 +11,7 @@ import {
 import {
     IHistoryQueryArgs,
     useGetTransactionHistoryQuery,
-    useLazyGetTransactionHistoryQuery,
 } from "store/WalletsStore/api";
-import { dedupeTransactions, IHistoryCursor } from "services/indexerHistory";
 import {
     Button,
     Card,
@@ -187,14 +185,6 @@ const ExportButtonsWrapper = styled.div`
     display: flex;
 `;
 
-const LoadMoreRow = styled.div`
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: ${({ theme }) => theme.spacing.md};
-    margin-top: ${({ theme }) => theme.spacing["2xl"]};
-`;
-
 const ExportButton = styled(Button)`
     padding: 10px 24px;
     width: 100%;
@@ -242,11 +232,13 @@ export const History: React.FC = () => {
             ? {
                   accountId: selectedAccount.id,
                   networkRevision,
+                  // Status is filtered on the transaction model, so every source stays loaded.
+                  source: "all",
               }
             : skipToken;
 
     const {
-        currentData: firstPage,
+        currentData: transactions = EMPTY_TRANSACTIONS,
         isFetching,
         isError,
         fulfilledTimeStamp,
@@ -254,69 +246,7 @@ export const History: React.FC = () => {
         pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
     });
 
-    const firstPageTransactions =
-        firstPage?.transactions ?? EMPTY_TRANSACTIONS;
-    const [olderTransactions, setOlderTransactions] = useState<Transaction[]>(
-        [],
-    );
-    const [olderCursor, setOlderCursor] = useState<
-        IHistoryCursor | null | undefined
-    >(undefined);
-    const [loadMoreError, setLoadMoreError] = useState("");
-    const [triggerLoadMore, { isFetching: isLoadingMore }] =
-        useLazyGetTransactionHistoryQuery();
-
-    useEffect(() => {
-        setOlderTransactions([]);
-        setOlderCursor(undefined);
-        setLoadMoreError("");
-    }, [selectedAccount?.id, networkRevision]);
-
-    const transactions = useMemo<Transaction[]>(
-        () =>
-            dedupeTransactions([
-                ...firstPageTransactions,
-                ...olderTransactions,
-            ]),
-        [firstPageTransactions, olderTransactions],
-    );
-    const nextCursor =
-        olderCursor === undefined
-            ? firstPage?.nextCursor ?? null
-            : olderCursor;
-
-    const handleLoadMore = async (): Promise<void> => {
-        if (
-            !historyArgs ||
-            historyArgs === skipToken ||
-            !nextCursor ||
-            isLoadingMore
-        ) {
-            return;
-        }
-
-        setLoadMoreError("");
-        try {
-            const page = await triggerLoadMore({
-                accountId: historyArgs.accountId,
-                networkRevision: historyArgs.networkRevision,
-                cursor: nextCursor,
-            }).unwrap();
-
-            setOlderTransactions((current) =>
-                dedupeTransactions([...current, ...page.transactions]),
-            );
-            setOlderCursor(page.nextCursor);
-        } catch (error: unknown) {
-            setLoadMoreError(
-                typeof error === "string"
-                    ? error
-                    : "Failed to load older transactions.",
-            );
-        }
-    };
-
-    const hasLoadedTransactions = firstPage !== undefined;
+    const hasLoadedTransactions = transactions !== EMPTY_TRANSACTIONS;
 
     useEffect(() => {
         const now = Date.now();
@@ -476,27 +406,6 @@ export const History: React.FC = () => {
                                 </TableBody>
                             </Table>
                         </TransactionTable>
-                    )}
-
-                    {showTransactionTable && (nextCursor || loadMoreError) && (
-                        <LoadMoreRow>
-                            {loadMoreError && (
-                                <ErrorMessage role="alert">
-                                    {loadMoreError}
-                                </ErrorMessage>
-                            )}
-                            {nextCursor && (
-                                <Button
-                                    id="history-load-more-button"
-                                    type="button"
-                                    variant="secondary"
-                                    disabled={isLoadingMore}
-                                    onClick={() => void handleLoadMore()}
-                                >
-                                    {isLoadingMore ? "Loading…" : "Load more"}
-                                </Button>
-                            )}
-                        </LoadMoreRow>
                     )}
 
                     {hasVisibleTransactions && (

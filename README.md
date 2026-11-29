@@ -55,7 +55,7 @@ Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a si
 - **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the gas reserve
 - **Bridge** - outbound locks from ASI Chain to Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod (the lock action is disabled in this release, see [Bridge](#bridge))
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console
-- **Transaction history** - auto-refreshed every 30 seconds, with Date, Type, Status, From, To, Amount and Details column filters, a load more control for older pages, a transaction details modal and deploy id copying
+- **Transaction history** - auto-refreshed every 30 seconds, with Date, Type, Status, From, To, Amount and Details column filters, a transaction details modal and deploy id copying (see [Known Limitations](#known-limitations))
 - **Multiple networks** - networks from the `NETWORKS` environment variable plus custom networks added at runtime, with busy networks disabled in the selector
 - **Wallet session with SDK auto-lock** - the password is requested again as soon as the signing session expires
 - **Dark and light theme**
@@ -114,7 +114,7 @@ All bridge parameters (route ids, bridge addresses, token addresses, RPC and RES
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.2.0` in `package.json`). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.1.0` in `package.json`). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, explore, deploy status watching, transaction history, the network registry with custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -122,6 +122,7 @@ The SDK provides mnemonic generation and validation, wallet creation, opening an
 
 | Item | Where | Condition for restoring it |
 | --- | --- | --- |
+| History pagination and the load more control | [src/pages/History/History.tsx](src/pages/History/History.tsx), `HISTORY_LIMIT` in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts) | An indexer root field that returns the combined ordered timeline under one offset and limit, and an SDK `getTransactionsHistory` built on it (see [Known Limitations](#known-limitations)) |
 | CSV and JSON export of history | [src/pages/History/History.tsx](src/pages/History/History.tsx) | The SDK exposes a history download flow |
 | ETH address format on the Receive page | [src/pages/Receive/Receive.tsx](src/pages/Receive/Receive.tsx) | The SDK exposes the Ethereum address of an account |
 | Legacy balance and transaction polling services | [src/services/balancePolling.ts](src/services/balancePolling.ts), [src/services/transactionPolling.ts](src/services/transactionPolling.ts) | Nothing: they are replaced by the SDK deploy watcher plus 30-second RTK Query polling. They are kept disabled until that replacement is validated in production, then deleted |
@@ -137,19 +138,23 @@ The SDK provides mnemonic generation and validation, wallet creation, opening an
 
 ## Known Limitations
 
-### Transaction History Pagination
+### Transaction History Is Capped And Not Paginated
 
-Transaction history is paginated with a load more control. The wallet reads the indexer's merged `transaction_history_view` through one ordered GraphQL root field and walks it with a cursor, so pages are stable and cannot drop or repeat records while the chain advances.
+Transaction history is currently limited to a single window of 50 records, is not paginated, and can be incomplete or misordered at the edge of that window. The cause is upstream, in how the SDK assembles a history page from the indexer, not in the wallet UI. Tracked in [asi-chain-wallet-sdk#178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178).
 
-**How it works.** `src/services/indexerHistory.ts` builds the query and maps rows to the wallet `Transaction` type. The view is ordered by `block_number desc`, then `deploy_id desc`, then `transfer_id desc_nulls_last`; the cursor is the last row of the page (`block_number`, `deploy_id`, `transfer_id`). The next page filters with `_or` on those three values, so a page boundary inside a block is still exact. `getTransactionHistory` in `src/store/WalletsStore/api.ts` requests 50 rows per page, adds pending reservations from the SDK on the first page, and returns the next cursor. The History page keeps the loaded pages, deduplicates by row id and shows **Load more** while a cursor remains.
+**Root cause.** `SdkWalletService.getTransactionsHistory` is backed by `TRANSACTION_HISTORY_QUERY` in the SDK, which queries two independent root fields in a single GraphQL request: `transfers`, filtered by `from_address` or `to_address`, and `deployments`, filtered by `deployer`. Both are ordered by `block_number: desc` and both receive the same `$offset` and `$limit`. The SDK then merges the two lists into a map keyed by `deploy_id` and re-sorts the result by `timestamp` descending. A page of the merged timeline cannot be expressed as the same offset and limit applied to two separately ordered lists.
 
-**Indexers without the view.** Custom networks that point at an indexer without `transaction_history_view` fall back to one 50-row window from the SDK `getTransactionsHistory`. That legacy path still has the upstream paging defect tracked in [asi-chain-wallet-sdk#178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178); the fallback returns no cursor, so the load more control stays hidden.
+**What this means in the app today:**
 
-**Filters and pending rows.** The Date, Type, Status, From, To and Amount filters run in the wallet over the pages that are loaded, so an older match appears only after the page containing it is loaded. Pending reservations are shown on the first page and are not repeated in older pages.
+1. **Hard cap at 50 records.** `HISTORY_LIMIT` in `src/store/WalletsStore/api.ts` is 50 and the endpoint never sends an offset, so exactly one window is fetched. Anything older than the 50th record is unreachable and nothing in the UI signals that the list is truncated.
+2. **Ordering mismatch at the window boundary.** The window is cut server side by `block_number` but sorted client side by `timestamp`. Deploy timestamps are supplied by the client rather than derived from the block, so the two orderings can disagree. When they do, a record that belongs in the visible window can be missing and the displayed order can be wrong on the first screen.
+3. **Missing enrichment at the window boundary.** Deduplication is keyed on `deploy_id`. When a transfer falls inside the top 50 transfers but its matching deployment falls outside the top 50 deployments, the row is rendered without its `blockHash`.
+4. **Unstable order inside a block.** Records sharing a `block_number` have no tiebreak, so their relative order can change between polling cycles.
+5. **Filtering over a truncated window.** The column filters (Date, Type, Status, From, To, Amount, Details) run in the wallet over the already capped result set. Both pages load every history source (`source: "all"`), and the filters narrow those 50 records only: a matching transaction older than the window is not shown.
 
-**Still deferred.** CSV and JSON export remain disabled because the SDK does not expose a history download flow. The SDK `getTransactionsHistory` method itself still queries `transfers` and `deployments` separately; the paginated wallet path does not use it, and fixing it remains tracked in the SDK issue.
+**Why pagination is not implemented.** This is deliberate. The wallet never sends an offset today, so it does not currently hit the upstream paging defect. Adding pagination or a load more control would surface it immediately: records would be dropped between pages and repeated across pages, with the skew growing per page and with any imbalance between the transfers and deployments collections. Correcting the window on the client would require unbounded overfetching, so the fix belongs in the indexer, as a single root field returning the combined ordered timeline under one offset and limit, and in the SDK method built on top of it.
 
-**Affected code:** `src/services/indexerHistory.ts` (query, cursor and mapping), `src/store/WalletsStore/api.ts` (the paginated endpoint and the fallback), `src/pages/History/History.tsx` (the table, the load more control and the disabled export), `src/utils/historyFilters.ts` and `src/hooks/useHistoryFilters.ts` (client side column filters), `src/pages/Dashboard/Dashboard.tsx` (it polls the first page to keep the cache warm).
+**Affected code:** `src/store/WalletsStore/api.ts` (the `getTransactionHistory` endpoint and `HISTORY_LIMIT`), `src/pages/History/History.tsx` (the history table and the disabled CSV and JSON export), `src/utils/historyFilters.ts` and `src/hooks/useHistoryFilters.ts` (the client side column filters), `src/pages/Dashboard/Dashboard.tsx` (it polls the same capped window to keep the cache warm).
 
 **Blocked by:** DevNet migration to the Rust indexer, a single indexer root field returning the combined ordered timeline under one offset and limit, and an updated `getTransactionsHistory` in the SDK built on that root field.
 
