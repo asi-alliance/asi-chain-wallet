@@ -53,11 +53,11 @@ Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a si
 - **HD wallet model** - one wallet per Secret Recovery Phrase, with multiple accounts derived from it on demand
 - **Keyfile export and import** - export the open wallet as an encrypted keyfile, import a keyfile as a new wallet or import selected accounts from it into an existing one
 - **Private key wallets** - generate a new private key or import an existing one; either way the result is a single-account wallet that cannot derive further accounts
-- **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the gas reserve computed by the SDK from the validator phlo terms
+- **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve
 - **Bridge** - outbound locks from ASI Chain to Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod (the lock action is disabled in this release, see [Bridge](#bridge))
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
-- **Node refusals with a reason** - when the node does not accept a transaction, the wallet shows the reason the node returned
+- **Node refusals with a reason** - when the node refuses a transaction, the wallet shows the reason or a standard error message
 - **Transaction history** - auto-refreshed every 30 seconds, with Date, Type, Status, From, To, Amount and Details column filters, a transaction details modal and deploy id copying (see [Known Limitations](#known-limitations))
 - **Multiple networks** - networks from the `NETWORKS` environment variable plus custom networks added at runtime, each with its node API profile (`scala` or `rust`) and native token decimals, with busy networks disabled in the selector
 - **Wallet session with SDK auto-lock** - the password is requested again as soon as the signing session expires
@@ -104,13 +104,13 @@ In practice signed operations go through without a prompt for 15 minutes after t
 
 Validators can require a minimum phlo price above 1 and cap the phlo limit; the Rust TestNet does both. The wallet reads these **validator phlo terms** through the SDK and uses them for transfers and contract deploys. It does not query the validator status itself.
 
-- **Terms.** `SdkWalletService.getPhloTerms` returns the minimum phlo price, the maximum phlo limit (when the node sets one) and the transfer gas reserve. The SDK reads them once per network session and keeps them until the network changes; the wallet reloads them when the selected network changes or its configuration is updated. The terms follow the network `nodeApiProfile`, see [CONFIGURATION.md](CONFIGURATION.md#entry-format).
-- **Send.** The amount check, **Max** and the confirmation fee use the SDK transfer gas reserve. Send and Max stay unavailable until the terms are loaded, and a load failure is shown on the page. The confirmation keeps the reserve it was opened with.
+- **Terms.** `SdkWalletService.getPhloTerms` returns the minimum phlo price, the maximum phlo limit (when the node sets one) and the transfer gas reserve. The SDK caches the terms for the network session. The wallet reloads them when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1. The terms follow the network `nodeApiProfile`, see [CONFIGURATION.md](CONFIGURATION.md#entry-format).
+- **Send.** The amount check, **Max** and the confirmation fee use the SDK transfer gas reserve. The Rust profile uses the maximum phlo charge as its reserve. The Scala profile uses the SDK's fixed reserve. Send and Max stay unavailable until the terms are loaded, and a load failure is shown on the page. The confirmation keeps the reserve it was opened with.
 - **Deploy, Lite mode.** The deploy is signed with the validator minimum phlo price, shown read-only.
 - **Deploy, Pro mode.** The price starts at the minimum and accepts a higher whole number. It returns to the minimum when the network changes.
 - **Phlo limit.** The default limit is 20,000,000. It is not reduced to the validator maximum automatically: a higher limit is reported on the field together with the node maximum.
 - **Checks.** The phlo limit and price are checked with the SDK `validatePhloSettings`, so the form shows the same messages the SDK uses when it signs. The confirmed price is the one that is signed and the one the cost and balance check use.
-- **Node refusals.** When the node does not accept a transaction, the message reads `Not accepted by the node: <reason>` with the reason the node returned. Queue and timing refusals ask to try again later, and an unknown submission outcome points to the transaction history before a retry.
+- **Node refusals.** When the node refuses a transaction, the wallet shows the node's reason for some errors and a standard message for others. For some temporary refusals it suggests retrying later. If the submission outcome is unknown, the wallet asks the user to check transaction history before retrying.
 
 ## Bridge
 
@@ -124,7 +124,7 @@ The Bridge page locks ASI tokens on ASI Chain for transfer to another chain.
 
 **The lock action is disabled in this release.** The page and its frontend logic are implemented, but the complete bridge transfer scenario has not been through QA yet, so the lock button is disabled.
 
-**The lock does not use the validator phlo terms yet.** It is signed with a fixed phlo limit of 5,000,000,000 at phlo price 1 (`BRIDGE_LOCK_PHLO_LIMIT` and `BRIDGE_LOCK_PHLO_PRICE` in [src/services/rchain.ts](src/services/rchain.ts)), so a node whose minimum phlo price is above 1, such as the Rust TestNet, refuses it. This must be resolved before the lock action is enabled.
+**The lock requests a fixed phlo limit of 5,000,000,000 and a phlo price of 1** (`BRIDGE_LOCK_PHLO_LIMIT` and `BRIDGE_LOCK_PHLO_PRICE` in [src/services/rchain.ts](src/services/rchain.ts)). When the validator reports a higher minimum price or a lower maximum limit, the SDK rejects the request before signing. This must be resolved before the lock action is enabled.
 
 **The inbound direction is not exposed.** Locking on an external chain and releasing on ASI Chain is not reachable from the UI: the source selector is static, so although the page still contains the EVM, Cosmos and Cardano lock paths, nothing can select those chains as the source. Restoring the inbound flow means exposing the source selector again and wiring the release side; until then the Bridge page is outbound only.
 
@@ -181,8 +181,8 @@ Transaction history is currently limited to a single window of 50 records, is no
 
 - **A page reload ends the session.** The authenticated state is not persisted, so the wallet must be opened with its password again after every reload.
 - **The bridge is outbound only, and the lock action is disabled in this release** (see [Bridge](#bridge)).
-- **The bridge lock is signed at phlo price 1.** Nodes with a higher minimum phlo price, such as the Rust TestNet, refuse it. It has no effect while the lock action is disabled, and it must be resolved before the lock is enabled (see [Bridge](#bridge)).
-- **A changed validator minimum is picked up after a reload or a network switch.** The SDK keeps the validator phlo terms for the whole network session. If the validator raises its minimum in the meantime, the node refuses the transaction with its reason; reloading the page or switching the network reads the new terms.
+- **The bridge lock requests a phlo price of 1.** A higher validator minimum can prevent signing (see [Bridge](#bridge)).
+- **A cached validator minimum can become stale.** If the validator raises its minimum and rejects a transaction, reload the page or switch networks to read the latest terms.
 - **Configuration is baked in at build time.** All variables are read through `process.env` at build time; the runtime injection left in `docker-entrypoint.sh` is no longer read by the application. See [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Quick Start
@@ -392,8 +392,8 @@ If you encounter a problem that is not listed, please open a new issue and provi
 - **`Module not found: Can't resolve '@harmoniclabs/crypto'` during a build**: a transitive Cardano dependency is not installed by `--legacy-peer-deps`. See [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Dependencies will not install**: delete `node_modules` and `package-lock.json`, then retry with `npm install --legacy-peer-deps`.
 - **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm install --legacy-peer-deps` again.
-- **Send stays disabled with `Transfer fee is still loading`, or Deploy cannot load the phlo terms**: the validator phlo terms for the selected network are not loaded. Check the validator endpoint and the network `nodeApiProfile`, then reload or switch the network. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).
-- **`Not accepted by the node: ...`**: the node refused the transaction, and the text after the colon is its reason. See [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals).
+- **Send, Max or Deploy is unavailable while loading fees**: wait for the wallet to load the validator phlo terms. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).
+- **`Not accepted by the node: ...`**: the wallet shows the node's reason for some errors and a standard message for others. See [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals).
 - **Memory error during a build**: `export NODE_OPTIONS=--max_old_space_size=4096`.
 - **Port already in use**: free port 3000 or run `PORT=3001 npm start`.
 - **The password is requested again after a while**: expected. The signing session lasts 15 minutes from unlocking and is not extended by activity, see [Wallet Session and Auto-Lock](#wallet-session-and-auto-lock).

@@ -138,7 +138,7 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
 | `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
 | `name` | No | Display name. Defaults to the id |
 
-**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the Scala node. A missing profile silently selects `scala`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
+**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the Scala node. A missing profile logs a startup warning and defaults to `scala`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
 
 `nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page works only on networks with 8 decimals, see [Bridge Configuration](#bridge-configuration).
 
@@ -156,7 +156,7 @@ Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`,
 Warnings keep the app running and are reported per network:
 
 - The entry is not a non-empty object: skipped
-- A field is present but not a string: ignored, with the received type in the message
+- A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value: the value is ignored, with the received type in the warning
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
@@ -190,7 +190,7 @@ Because the Bridge page is imported statically by the router, that throw happens
 
 The only exception is `REACT_APP_CARDANO_PREPROD_KOIOS_URL`, which is read in [src/utils/cardanoTx.ts](src/utils/cardanoTx.ts) with an empty-string default and fails later, when a Cardano lock transaction is built.
 
-The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` (5,000,000,000) and `BRIDGE_LOCK_PHLO_PRICE` (1) in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against, and the lock deploy is signed with that price. Unlike transfers and contract deploys, the lock does not use the validator phlo terms, so a node whose minimum phlo price is above 1, such as the Rust TestNet, refuses it. The lock action is disabled in this release, so this does not reach users yet; see the [README](README.md#bridge).
+The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` (5,000,000,000) and `BRIDGE_LOCK_PHLO_PRICE` (1) in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against. The lock requests these fixed values, and the SDK rejects the request before signing if the validator reports a higher minimum price or a lower maximum limit. The lock action is disabled in this release; see the [README](README.md#bridge).
 
 The Bridge page also requires the selected network to have 8 native token decimals. On any other network the amount field is disabled and the page asks to switch the network.
 
@@ -218,7 +218,7 @@ Polling intervals are constants, not environment variables. The earlier `REACT_A
 | --- | --- | --- |
 | Balance and history refresh on Dashboard and History, balance refresh on Send | 30 s | `ACCOUNT_DATA_POLLING_INTERVAL_SECONDS` in [src/constants/polling.ts](src/constants/polling.ts) |
 | Network status check in the header | 60 s, and immediately on a network switch; results of checks started for the previous network are dropped | [src/components/Layout/Layout.tsx](src/components/Layout/Layout.tsx) |
-| Validator phlo terms (minimum phlo price, maximum phlo limit, transfer gas reserve) | Not polled | Read once per network session through the SDK (`SdkWalletService.getPhloTerms`, the `getPhloTerms` query in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts)). The SDK keeps them until the network changes, and the wallet invalidates the query when the selected network changes or its configuration is updated. A changed validator minimum is picked up after a page reload or a network switch |
+| Validator phlo terms (minimum phlo price, maximum phlo limit, transfer gas reserve) | Not polled | Cached by the SDK network session (`SdkWalletService.getPhloTerms`, the `getPhloTerms` query in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts)). The wallet reloads the terms when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1 |
 | Signing session auto-lock | 15 min | SDK default `DEFAULT_AUTO_LOCK_MS`; [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) does not override it with `security.autoLockMs` |
 | Deploy status | Event driven | The SDK deploy watcher, wired in [src/store/WalletsStore/thunks.ts](src/store/WalletsStore/thunks.ts): the `subscribe` callback returned by `transfer` and `deploy` for transfers and contract deploys, and `SdkWalletService.watchDeploy` for bridge locks |
 
