@@ -3,6 +3,7 @@ import {
     Address,
     ApiClientManager,
     Client,
+    DEFAULT_PHLO_LIMIT,
     DEFAULT_PHLO_PRICE,
     decodeBase16,
     encodeBase16,
@@ -42,6 +43,9 @@ import {
     TTransactionReservationRequest,
     Wallet,
 } from "@asichain/asi-wallet-sdk";
+import { asiBridgeSourceKey, BridgeTransfer, readPendingBridgeSource, withBridgeSourceLock } from "bridge/activity";
+import { bridgeNetworkIds } from "bridge/routes";
+import { toSdkNetworkConfig } from "config/networksEnv";
 import {
     IPhloTerms,
     IUnlockedAccountMeta,
@@ -121,21 +125,7 @@ export class SdkWalletService {
         };
     }
 
-    public static toNetworkConfig({
-        validatorUrl,
-        observerUrl,
-        indexerUrl,
-        nodeApiProfile,
-        nativeTokenDecimals,
-    }: Network): INetworkConfig {
-        return {
-            ValidatorURL: validatorUrl,
-            ReadOnlyURL: observerUrl,
-            IndexerURL: indexerUrl,
-            nodeApiProfile,
-            nativeTokenDecimals,
-        };
-    }
+    public static toNetworkConfig = toSdkNetworkConfig;
 
     static generateMnemonic(
         strength: MnemonicStrength = MnemonicStrength.TWELVE_WORDS,
@@ -496,13 +486,53 @@ export class SdkWalletService {
         accountId: string,
     ): Promise<string> {
         const client = this.requireClient();
-        const { nativeTokenDecimals } = client.getCurrentNetwork().config;
-        const atomicBalance = await client.getAvailableBalance(
-            walletId,
-            accountId,
-        );
-
+        const network = client.getCurrentNetwork();
+        const sourceKey = this.getBridgeSourceKey(client, network, walletId, accountId);
+        const pending = sourceKey ? await readPendingBridgeSource(sourceKey) : [];
+        const atomicBalance = await this.getSpendableBalance(client, network.id, walletId, accountId, pending);
+        const { nativeTokenDecimals } = network.config;
         return fromAtomicAmount(atomicBalance, nativeTokenDecimals);
+    }
+
+    private getBridgeSourceKey(client: Client, network: INetworkRecord, walletId: string, accountId: string) {
+        if (!network.isDefault || network.config.nodeApiProfile !== "rust" || network.config.nativeTokenDecimals !== 18 ||
+            !bridgeNetworkIds.includes(network.id)) return;
+        return asiBridgeSourceKey(network.id, client.getAccount(walletId, accountId).getAddress());
+    }
+
+    private async getSpendableBalance(
+        client: Client, networkId: string, walletId: string, accountId: string, pending: BridgeTransfer[],
+    ): Promise<bigint> {
+        const balance = await client.getAvailableBalance(walletId, accountId);
+        if (!pending.length) return balance;
+        // Count journal holds whose matching SDK reservation has already expired or settled locally.
+        const sdkReservations = await client.getReservations(walletId);
+        const covered = new Set(sdkReservations.filter((item) => item.networkId === networkId && item.accountId === accountId)
+            .map((item) => item.details.deployId));
+        const held = pending.reduce((total, item) => covered.has(item.txId)
+            ? total : total + BigInt(item.reservedAmount ?? item.amount), 0n);
+        return balance > held ? balance - held : 0n;
+    }
+
+    private async submitWithBridgeReservations(
+        walletId: string, accountId: string, required: (client: Client) => bigint | Promise<bigint>,
+        submit: (client: Client) => Promise<IReservedOperationResult>,
+    ): Promise<IReservedOperationResult> {
+        const client = this.requireClient();
+        const network = client.getCurrentNetwork();
+        const sourceKey = this.getBridgeSourceKey(client, network, walletId, accountId);
+        if (!sourceKey) return submit(client);
+        return withBridgeSourceLock(sourceKey, async () => {
+            const pending = await readPendingBridgeSource(sourceKey);
+            const balance = pending.length ? await this.getSpendableBalance(client, network.id, walletId, accountId, pending) : undefined;
+            if (client.getCurrentNetworkId() !== network.id) throw new Error("The ASI network changed. Review the transaction and try again.");
+            const requiredBalance = balance === undefined ? undefined : await required(client);
+            if (client.getCurrentNetworkId() !== network.id) throw new Error("The ASI network changed. Review the transaction and try again.");
+            if (balance !== undefined && requiredBalance !== undefined && balance < requiredBalance) {
+                throw new Error("Insufficient ASI balance after reserving pending bridge transfers.");
+            }
+            return submit(client);
+        });
     }
 
     public getTransactionsHistory(
@@ -555,15 +585,10 @@ export class SdkWalletService {
         password?: string,
     ): Promise<IReservedOperationResult> {
         const client = this.requireClient();
-
-        return client.transfer(
-            {
-                walletId,
-                accountId,
-                to,
-                amount: client.toExactAtomicAmount(amount),
-            },
-            password,
+        const atomicAmount = client.toExactAtomicAmount(amount);
+        return this.submitWithBridgeReservations(walletId, accountId,
+            (client) => atomicAmount + client.getTransferGasReserve(),
+            (client) => client.transfer({ walletId, accountId, to, amount: atomicAmount }, password),
         );
     }
 
@@ -571,9 +596,18 @@ export class SdkWalletService {
         { walletId, accountId, term, phloLimit, phloPrice }: IDeployRequest,
         password?: string,
     ): Promise<IReservedOperationResult> {
-        return this.requireClient().deploy(
-            { walletId, accountId, term, phloLimit, phloPrice },
-            password,
+        return this.submitWithBridgeReservations(
+            walletId,
+            accountId,
+            async (client) => {
+                const price = phloPrice ?? await client.getMinPhloPrice();
+                const maxLimit = phloLimit === undefined ? await client.getMaxPhloLimit() : null;
+                const limit = phloLimit ?? (maxLimit === null || maxLimit >= BigInt(DEFAULT_PHLO_LIMIT)
+                    ? DEFAULT_PHLO_LIMIT
+                    : Number(maxLimit));
+                return BigInt(limit) * BigInt(price);
+            },
+            (client) => client.deploy({ walletId, accountId, term, phloLimit, phloPrice }, password),
         );
     }
 
