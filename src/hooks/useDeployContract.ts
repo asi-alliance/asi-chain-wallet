@@ -384,9 +384,10 @@ export const useDeployContract = ({
         }
 
         const phloLimitValue = parsePhloLimit(phloLimit);
+        const phloPriceValue = phloPrice.trim();
         const minGasCost = phloLimitValue === null
             ? null
-            : getDeployCostAtomic(phloLimitValue, phloPrice);
+            : getDeployCostAtomic(phloLimitValue, phloPriceValue);
 
         if (phloLimitValue === null || minGasCost === null) {
             emit({
@@ -411,7 +412,7 @@ export const useDeployContract = ({
             term,
             fileName,
             phloLimit: phloLimitValue,
-            phloPrice,
+            phloPrice: phloPriceValue,
             nativeTokenDecimals,
             networkRevision,
             walletId,
