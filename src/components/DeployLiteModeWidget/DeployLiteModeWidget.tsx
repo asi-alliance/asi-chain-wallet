@@ -377,7 +377,7 @@ const DeployLiteModeBoard: React.FC = () => {
     const {
         account,
         isBalanceReady,
-        isPhloLimitValid,
+        isPhloSettingsValid,
         isBlockedByAnotherChainOperation,
         code,
         setCode,
@@ -526,7 +526,7 @@ const DeployLiteModeBoard: React.FC = () => {
                             !code.trim() ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloSettingsValid
                         }
                     >
                         <h3>Deploy</h3>
