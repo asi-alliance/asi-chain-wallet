@@ -16,6 +16,7 @@ import {
     selectSelectedAccountId,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
     selectSelectedNetwork,
     selectWalletByAccountId,
 } from "store/WalletsStore";
@@ -37,8 +38,7 @@ import { IUnlockedAccountMeta } from "types/wallet";
 import {
     canCoverDeployCost,
     getDeployCostAtomic,
-    getPhloLimitError,
-    getPhloPriceError,
+    getPhloSettingsError,
 } from "utils/deployFees";
 import {
     IPasswordPromptProps,
@@ -167,6 +167,7 @@ export const useDeployContract = ({
         selectSelectedNetworkNativeTokenDecimals,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
     const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
     const { currentData: balance, isError: isBalanceError } =
         useGetBalanceQuery(
@@ -177,23 +178,16 @@ export const useDeployContract = ({
 
     const isBalanceReady = balance !== undefined && !isBalanceError;
 
-    const { currentData: phloTerms, isError: isPhloTermsError } =
-        useGetPhloTermsQuery(networkRevision);
-    const getPhloSettingsError = (): string | undefined => {
-        if (isPhloTermsError) {
-            return "Deploy aborted: the network phlo terms are unavailable";
-        }
-
-        if (!phloTerms) {
-            return "Deploy aborted: the network phlo terms are still loading";
-        }
-
-        return (
-            getPhloLimitError(phloLimit, phloTerms, nodeApiProfile) ??
-            getPhloPriceError(phloPrice, phloTerms, nodeApiProfile)
-        );
-    };
-    const phloSettingsError: string | undefined = getPhloSettingsError();
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+    } = useGetPhloTermsQuery(phloTermsRevision);
+    const phloSettingsError = isPhloTermsError
+        ? "The network phlo terms are unavailable"
+        : phloTerms && !isPhloTermsFetching
+          ? getPhloSettingsError(phloLimit, phloPrice, phloTerms, nodeApiProfile)
+          : "The network phlo terms are still loading";
 
     const [pendingRequest, setPendingRequest] =
         useState<TPendingRequest | null>(null);
@@ -383,14 +377,17 @@ export const useDeployContract = ({
         if (phloSettingsError) {
             emit({
                 type: DeployEventTypes.DEPLOY_FAILED,
-                message: phloSettingsError,
+                message: `Deploy aborted: ${phloSettingsError}`,
             });
 
             return;
         }
 
         const phloLimitValue = parsePhloLimit(phloLimit);
-        const minGasCost = getDeployCostAtomic(phloLimit, phloPrice);
+        const phloPriceValue = phloPrice.trim();
+        const minGasCost = phloLimitValue === null
+            ? null
+            : getDeployCostAtomic(phloLimitValue, phloPriceValue);
 
         if (phloLimitValue === null || minGasCost === null) {
             emit({
@@ -415,7 +412,7 @@ export const useDeployContract = ({
             term,
             fileName,
             phloLimit: phloLimitValue,
-            phloPrice,
+            phloPrice: phloPriceValue,
             nativeTokenDecimals,
             networkRevision,
             walletId,

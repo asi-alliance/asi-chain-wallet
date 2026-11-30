@@ -64,6 +64,7 @@ export interface WalletStoreState {
     selectedAccountId: string | null;
     networks: Network[];
     selectedNetwork: Network;
+    phloTermsRevision: number;
     deployWatches: Record<string, IDeployWatchState>;
     isLoading: boolean;
     isInitialLoadComplete: boolean;

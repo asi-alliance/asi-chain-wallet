@@ -381,7 +381,7 @@ export const selectNetwork = createAppAsyncThunk<
     "walletsStore/selectNetwork",
     (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { dispatch, getState, rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
         const state: RootState = getState();
 
@@ -414,7 +414,6 @@ export const selectNetwork = createAppAsyncThunk<
         }
 
         WalletPreferencesStorage.setSelectedNetworkId(network.id);
-        dispatch(walletsApi.util.invalidateTags([WalletsApiTags.PHLO_TERMS]));
 
         return network;
     },
@@ -468,7 +467,6 @@ export const updateCustomNetwork = createAppAsyncThunk<
                     walletsApi.util.invalidateTags([
                         WalletsApiTags.BALANCE,
                         WalletsApiTags.HISTORY,
-                        WalletsApiTags.PHLO_TERMS,
                     ]),
                 );
             }
@@ -490,7 +488,7 @@ export const removeCustomNetwork = createAppAsyncThunk<
     "walletsStore/removeCustomNetwork",
     async (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { dispatch, getState, rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
         if (selectIsNetworkSettingsLocked(getState(), id)) {
             return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
@@ -503,15 +501,6 @@ export const removeCustomNetwork = createAppAsyncThunk<
                 walletService.getActiveNetworkId();
 
             WalletPreferencesStorage.setSelectedNetworkId(selectedNetworkId);
-
-            if (
-                selectedNetworkId !==
-                getState().walletsStore.selectedNetwork.id
-            ) {
-                dispatch(
-                    walletsApi.util.invalidateTags([WalletsApiTags.PHLO_TERMS]),
-                );
-            }
 
             return {
                 id,

@@ -5,9 +5,10 @@ import {
 } from "@asichain/asi-wallet-sdk";
 import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
 import { Transaction } from "types/transactions";
-import { IPhloTerms } from "types/wallet";
+import { IPhloTerms, WalletStoreState } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
+import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
@@ -19,7 +20,6 @@ export const HISTORY_LIMIT = 50;
 export enum WalletsApiTags {
     BALANCE = "Balance",
     HISTORY = "History",
-    PHLO_TERMS = "PhloTerms",
 }
 
 export type THistorySourceFilter = "all" | THistorySource;
@@ -73,21 +73,35 @@ export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
 export const walletsApi = createApi({
     reducerPath: "walletsApi",
     baseQuery: fakeBaseQuery<string>(),
-    tagTypes: [
-        WalletsApiTags.BALANCE,
-        WalletsApiTags.HISTORY,
-        WalletsApiTags.PHLO_TERMS,
-    ],
+    tagTypes: [WalletsApiTags.BALANCE, WalletsApiTags.HISTORY],
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
-        getPhloTerms: build.query<IPhloTerms, string>({
-            queryFn: async (networkRevision, { getState, extra }) => {
+        getPhloTerms: build.query<IPhloTerms, number>({
+            queryFn: async (phloTermsRevision, { getState, extra }) => {
                 try {
-                    const phloTerms: IPhloTerms =
-                        await getWalletService(extra).getPhloTerms();
+                    const { walletsStore } = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+                    const walletService = getWalletService(extra);
 
-                    return isSelectedNetworkRevision(getState, networkRevision)
+                    if (
+                        walletsStore.phloTermsRevision !== phloTermsRevision ||
+                        getNetworkRevision(walletsStore.selectedNetwork) !==
+                            getNetworkRevision(walletService.getActiveNetwork())
+                    ) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    }
+
+                    const phloTerms = await walletService.getPhloTerms(
+                        () => !selectIsNetworkOperationPending(getState() as RootState),
+                    );
+                    const currentState = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+
+                    return currentState.walletsStore.phloTermsRevision ===
+                        phloTermsRevision
                         ? { data: phloTerms }
                         : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 } catch (error: unknown) {
@@ -99,7 +113,6 @@ export const walletsApi = createApi({
                     };
                 }
             },
-            providesTags: [WalletsApiTags.PHLO_TERMS],
         }),
         getBalance: build.query<string, IAccountQueryArgs>({
             queryFn: async (
