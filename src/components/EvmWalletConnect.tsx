@@ -70,7 +70,9 @@ export function EvmWalletConnect({ reconnecting }: { reconnecting: boolean }) {
     };
 
     const walletName = (connector: Connector) =>
-        connector.id === "injected" ? "Browser Wallet" : connector.name;
+        connector.id === "injected"
+            ? "Browser Wallet"
+            : connector.name?.trim() || connector.id?.trim() || "Browser Wallet";
 
     return (
         <>

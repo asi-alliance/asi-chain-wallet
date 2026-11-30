@@ -8,6 +8,7 @@ import { fromAtomicAmount, isAddress as isAsiAddress, toExactAtomicAmount } from
 import styled from "styled-components";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, PasswordModal, TransactionConfirmationModal } from "components";
 import { ASIWalletSection } from "components/BridgeWalletSelector";
+import CopyButton from "components/CopyButton";
 import { EvmWalletConnect } from "components/EvmWalletConnect";
 import { ReceiveIcon } from "components/Icons";
 import { NetworkSelector } from "components/NetworkSelector";
@@ -131,6 +132,30 @@ const ChainFieldLabel = styled.span`
     color: ${({ theme }) => theme.text.primary};
 `;
 
+const RecipientRow = styled.div`
+    display: flex;
+    align-items: center;
+    gap: ${({ theme }) => theme.spacing.md};
+
+    .copy-container {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+
+    .copy-button,
+    .copy-button:hover {
+        position: static;
+        transform: none;
+        cursor: pointer;
+    }
+`;
+
+const RecipientValue = styled.span`
+    min-width: 0;
+    overflow-wrap: anywhere;
+    cursor: default;
+`;
+
 const ChainArrow = styled.span`
     display: flex;
     align-items: center;
@@ -178,6 +203,15 @@ const errorMessage = (error: unknown) => {
     if (typeof error === "string") return error;
     return error instanceof Error ? error.message : "Bridge request failed.";
 };
+
+function routeIsAvailable(route: BridgeRoute, config: Awaited<ReturnType<typeof loadBridgeConfig>>): boolean {
+    try {
+        getApiRoute(route, config);
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 function TransferId({ label, id, href }: { label: string; id: string; href?: string }) {
     return <div>{label} {href
@@ -263,25 +297,24 @@ export const Bridge = () => {
     const bridgeEnvironment = deployment?.environment;
     const bridgeRoutes = deployment?.routes ?? [];
     const apiBase = deployment?.apiBase;
+    const canCheckRoutes = bridgeRoutes.length > 0 && !!apiBase;
     const config = useQuery({
         queryKey: ["bridge-config", bridgeEnvironment, apiBase],
         queryFn: () => {
             if (!apiBase) throw new Error("Bridge API is not configured.");
             return loadBridgeConfig(apiBase);
         },
-        enabled: bridgeRoutes.length > 0 && !!apiBase,
+        enabled: canCheckRoutes,
         staleTime: 30_000,
         retry: false,
+        refetchInterval: ({ state }) => {
+            const data = state.data;
+            const hasAvailableRoute = data && bridgeRoutes.some((candidate) => routeIsAvailable(candidate, data));
+            return canCheckRoutes && (state.status === "error" || (data && !hasAvailableRoute)) ? 15_000 : false;
+        },
     });
     const apiConfig = config.data;
-    const routes = apiConfig ? bridgeRoutes.filter((candidate) => {
-        try {
-            getApiRoute(candidate, apiConfig);
-            return true;
-        } catch {
-            return false;
-        }
-    }) : bridgeRoutes;
+    const routes = apiConfig ? bridgeRoutes.filter((candidate) => routeIsAvailable(candidate, apiConfig)) : [];
     const route = routes.find((candidate) => candidate.id === routeId) ?? routes[0];
     const previousRoute = useRef<BridgeRoute>();
     useLayoutEffect(() => {
@@ -291,7 +324,7 @@ export const Bridge = () => {
             !routes.some((candidate) => candidate.id === previous.id)) {
             setRouteId(route?.id);
             setAmount("");
-            setError("The selected route is no longer available. Review the route before sending.");
+            setError(route ? "The selected route is no longer available. Review the route before sending." : "");
         }
     }, [bridgeEnvironment, route, routes]);
     const source = route?.source;
@@ -509,10 +542,14 @@ export const Bridge = () => {
     };
 
     const formBusy = busy || asiAction.isRunning || !!confirmation;
-    const formError = error || (config.isError ? "Bridge configuration is temporarily unavailable." : "") ||
+    const formError = error ||
         (terms.isError ? errorMessage(terms.error) : "") || (balance.isError ? "ASI source balance is unavailable." : "") ||
         (evm.state.isError ? errorMessage(evm.state.error) : "") ||
         (evmFee.isError ? errorMessage(evmFee.error) : "");
+    const routeStatus = config.isPaused ? "Waiting for a network connection to check bridge routes…"
+        : config.isFetching ? "Checking available bridge routes…"
+        : config.isError ? "Bridge configuration is temporarily unavailable. We’ll check again automatically."
+        : "No bridge routes are currently available for this network. We’ll check again automatically.";
     const sourceOptions = Array.from(new Map(routes.map(({ source }) => [source.key, chainOption(source)])).values());
     const destinations = routes.filter((item) => item.source.key === source?.key);
 
@@ -534,13 +571,20 @@ export const Bridge = () => {
                         </ErrorMessage>
                     )}
                     {!account && <Button onClick={() => navigate("/accounts")}>Select an ASI account</Button>}
-                    {hasBridgeNetworks && !route && (
+                    {hasBridgeNetworks && !canCheckRoutes && (
                         <ErrorMessage role={error ? "alert" : "status"}>
                             {error || (!deployment ? "Select ASI Testnet or ASI Internal Dev." :
-                                !bridgeRoutes.length ? "Bridge API and contracts are not configured for this ASI network." :
-                                "No configured routes match this Bridge API deployment.")}
+                                "Bridge API and contracts are not configured for this ASI network.")}
                         </ErrorMessage>
                     )}
+                    {canCheckRoutes && (config.isError || !route) && (
+                        <div>
+                            <p role="status">{routeStatus}</p>
+                            {!config.isPending && <Button variant="secondary" size="small" disabled={config.isFetching || config.isPaused}
+                                onClick={() => void config.refetch()}>Check again</Button>}
+                        </div>
+                    )}
+                    {canCheckRoutes && error && (!account || !route) && <ErrorMessage role="alert">{error}</ErrorMessage>}
                     {account && route && source && destination && (
                         <>
                             <ASIWalletSection account={account} />
@@ -578,8 +622,15 @@ export const Bridge = () => {
                             )}
                             {evm.switchChain.isError && <ErrorMessage role="alert">{errorMessage(evm.switchChain.error)}</ErrorMessage>}
 
-                            <Input id="bridge-recipient-address" label="Recipient address" value={recipient}
-                                placeholder="Select or connect the destination account" readOnly copyable />
+                            {recipient && (
+                                <div>
+                                    <ChainFieldLabel>Recipient address</ChainFieldLabel>
+                                    <RecipientRow>
+                                        <RecipientValue id="bridge-recipient-address">{recipient}</RecipientValue>
+                                        <CopyButton dataToCopy={recipient} title="Copy recipient address" size={16} />
+                                    </RecipientRow>
+                                </div>
+                            )}
 
                             {available !== undefined && (
                                 <div>Available to bridge {fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</div>
