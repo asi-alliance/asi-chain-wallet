@@ -66,10 +66,12 @@ The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 
 
 ## Working With The SDK
 
-- `package.json` declares `"@asichain/asi-wallet-sdk": "^2.1.0"`, installed from the npm registry. `package-lock.json` is listed in `.gitignore`, so the exact SDK version is resolved within that range at install time.
+- `package.json` declares `"@asichain/asi-wallet-sdk": "^2.2.0"`, installed from the npm registry. `package-lock.json` is listed in `.gitignore`, so the exact SDK version is resolved within that range at install time. 2.2.0 is the minimum: the validator phlo terms, the explicit phlo price for deploys and the node refusal reasons come from it.
 - To try unreleased SDK changes, build the SDK in a local checkout of [asi-chain-wallet-sdk](https://github.com/asi-alliance/asi-chain-wallet-sdk) (`npm run build`) and point the wallet at it temporarily, for example with `npm link`. Restart the dev server after every SDK rebuild, and do not commit a `package.json` that references a local path.
 - The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [config-overrides.js](config-overrides.js) aliases `node-persist` to `false`. Keep that alias when touching the webpack configuration.
-- The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations and history. Before adding an application-side workaround, check whether the SDK already exposes the capability.
+- The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations, history and deploy pricing. Before adding an application-side workaround, check whether the SDK already exposes the capability.
+- Deploy pricing goes through the SDK only. The wallet does not read the validator `/api/status` itself: `SdkWalletService.getPhloTerms` calls `Client.getMinPhloPrice`, `Client.getMaxPhloLimit` and then `Client.getTransferGasReserve`, and the SDK keeps those terms for the network session. Phlo limit and price checks wrap the SDK `validatePhloSettings` in [src/utils/deployFees.ts](src/utils/deployFees.ts), so the form shows the same messages the SDK uses when it signs. SDK types and validators stay in the model layer (`src/sdk`, slices, thunks, the RTK Query api) and in `src/utils`; components and hooks use the wallet types from [src/types/wallet.ts](src/types/wallet.ts).
+- Until the terms are loaded, the synchronous SDK `getTransferGasReserve` computes the reserve at phlo price 1 (`DEFAULT_PHLO_PRICE`). Read it through `getPhloTerms`, not directly, and check this fallback when upgrading the SDK.
 - The wallet relies on SDK defaults where it does not configure them, notably the signing session auto-lock (see [The password is requested again after a while](#the-password-is-requested-again-after-a-while)). When upgrading the SDK, update `package.json` and check those defaults against the session notes in the README and in this guide.
 
 ## Available Scripts
@@ -266,6 +268,18 @@ Expected. The authenticated state is held in Redux memory and the SDK reopens wi
 ### Balance or history does not update
 
 Both are refreshed every 30 seconds through RTK Query and invalidated after a deploy. Check that the selected network has an `IndexerURL` (history is unavailable without it), that the observer endpoint answers `/api/status` (the header shows the connection state), and look for SDK errors in the console.
+
+### Send stays disabled with `Transfer fee is still loading`, or Deploy reports that the phlo terms failed to load
+
+The validator phlo terms for the selected network have not been read yet or the read failed. Send, Max and Deploy stay unavailable until they are loaded. Check that the validator endpoint answers `/api/status` and that `nodeApiProfile` matches the node behind that network; switching the network or reloading the page retries the read.
+
+### A deploy is refused with `Phlo price must not be less than the node minimum` or `Phlo limit ... must not be greater than the node maximum`
+
+The SDK checks the phlo price and limit against the validator terms before it signs. Raise the price in Deploy Pro mode or lower the limit. If the validator minimum changed after the terms were loaded, reload the page or switch the network.
+
+### A transaction is refused with `Not accepted by the node: ...`
+
+The node refused the deploy at admission, and the text after the colon is the reason it returned. Queue and timing refusals suggest retrying later; other reasons need the transaction to be changed.
 
 ### Docker container will not start
 
