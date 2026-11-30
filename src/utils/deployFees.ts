@@ -69,8 +69,21 @@ export const getDeployCostAtomic = (
         return null;
     }
 
-    return limit * price;
+    const cost = limit * price;
+    return cost <= MAX_UINT256 ? cost : null;
 };
+
+export const getPhloSettingsError = (
+    phloLimit: string,
+    phloPrice: string,
+    phloTerms: IPhloTerms,
+    nodeApiProfile: NodeApiProfile,
+): string | undefined =>
+    getPhloLimitError(phloLimit, phloTerms, nodeApiProfile) ??
+    getPhloPriceError(phloPrice, phloTerms, nodeApiProfile) ??
+    (getDeployCostAtomic(Number(phloLimit.trim()), phloPrice) === null
+        ? "The maximum fee is too large. Reduce the Phlo Limit or Phlo Price."
+        : undefined);
 
 export const canCoverDeployCost = (
     balance: string,

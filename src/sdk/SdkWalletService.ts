@@ -1,7 +1,9 @@
 import {
     Account,
     Address,
+    ApiClientManager,
     Client,
+    DEFAULT_PHLO_PRICE,
     decodeBase16,
     encodeBase16,
     IDeployRequest,
@@ -21,6 +23,9 @@ import {
     ITransferRequest,
     IWalletKeyfile,
     IWalletMetadata,
+    isPhloPrice,
+    isRecord,
+    isUint256,
     KeysManager,
     Mnemonic,
     MnemonicStrength,
@@ -345,18 +350,72 @@ export class SdkWalletService {
         return this.requireClient().getCurrentNetworkId();
     }
 
-    public async getPhloTerms(): Promise<IPhloTerms> {
+    public async getPhloTerms(canRefreshSession: () => boolean): Promise<IPhloTerms> {
         const client: Client = this.requireClient();
+        const api = ApiClientManager.getInstance();
+        let session = api.getNetworkSession();
+        const validator = api.getValidatorClient();
+        // SDK 2.2.0 exposes 1 for both a loaded price of 1 and an unset price.
+        // Its cached field lets us reuse a successful load without a second request.
+        const hadCachedPrice = typeof session["minPhloPrice"] === "bigint";
+        let bounds = await session.getPhloBounds();
 
-        const [minPhloPrice, maxPhloLimit]: [bigint, bigint | null] =
-            await Promise.all([
-                client.getMinPhloPrice(),
-                client.getMaxPhloLimit(),
-            ]);
+        if (
+            bounds.minPhloPrice === BigInt(DEFAULT_PHLO_PRICE) &&
+            (hadCachedPrice || typeof session["minPhloPrice"] !== "bigint")
+        ) {
+            const status = await validator.getApiStatus();
+            if (!isRecord(status) || Array.isArray(status)) {
+                throw new Error("Invalid validator status");
+            }
+
+            const { minPhloPrice, maxPhloLimit } = status;
+            if (minPhloPrice !== undefined && !isPhloPrice(minPhloPrice)) {
+                throw new Error("Invalid validator minimum phlo price");
+            }
+
+            const reportedPrice = isPhloPrice(minPhloPrice)
+                ? BigInt(minPhloPrice)
+                : bounds.minPhloPrice;
+            const reportedLimit =
+                isUint256(maxPhloLimit) && BigInt(maxPhloLimit) > 0n
+                    ? BigInt(maxPhloLimit)
+                    : bounds.maxPhloLimit;
+
+            if (
+                bounds.minPhloPrice !== reportedPrice ||
+                bounds.maxPhloLimit !== reportedLimit
+            ) {
+                if (api.getNetworkSession() !== session) {
+                    throw new Error("The network changed while loading phlo terms");
+                }
+
+                if (typeof session["minPhloPrice"] === "bigint") {
+                    const networkId = api.getCurrentNetworkId();
+                    if (!canRefreshSession() || api.isNetworkBusy(networkId)) {
+                        throw new Error("The network is busy. Please retry.");
+                    }
+                    api.switchNetwork(networkId);
+                    session = api.getNetworkSession();
+                }
+
+                bounds = await session.getPhloBounds();
+                if (
+                    bounds.minPhloPrice !== reportedPrice ||
+                    bounds.maxPhloLimit !== reportedLimit
+                ) {
+                    throw new Error("Validator phlo terms changed. Please retry.");
+                }
+            }
+        }
+
+        if (api.getNetworkSession() !== session) {
+            throw new Error("The network changed while loading phlo terms");
+        }
 
         return {
-            minPhloPrice: minPhloPrice.toString(),
-            maxPhloLimit: maxPhloLimit?.toString() ?? null,
+            minPhloPrice: bounds.minPhloPrice.toString(),
+            maxPhloLimit: bounds.maxPhloLimit?.toString() ?? null,
             transferGasReserve: client.getTransferGasReserve().toString(),
         };
     }

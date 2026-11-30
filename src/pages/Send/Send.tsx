@@ -13,6 +13,7 @@ import {
     selectSelectedAccount,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
     selectWalletByAccountId,
 } from "store/WalletsStore";
 import {
@@ -327,10 +328,15 @@ export const Send: React.FC = () => {
         selectSelectedNetworkNativeTokenDecimals,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const { currentData: phloTerms, isError: isPhloTermsError } =
-        useGetPhloTermsQuery(selectedAccount ? networkRevision : skipToken);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+        refetch: refetchPhloTerms,
+    } = useGetPhloTermsQuery(selectedAccount ? phloTermsRevision : skipToken);
     const transferGasReserve: bigint | undefined =
-        phloTerms && !isPhloTermsError
+        phloTerms && !isPhloTermsError && !isPhloTermsFetching
             ? BigInt(phloTerms.transferGasReserve)
             : undefined;
     const {
@@ -887,6 +893,16 @@ export const Send: React.FC = () => {
                             <FormError role="alert">
                                 {balanceError}
                             </FormError>
+                        )}
+                        {isPhloTermsError && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={isPhloTermsFetching}
+                                onClick={() => void refetchPhloTerms()}
+                            >
+                                Retry loading transfer fee
+                            </Button>
                         )}
 
                         <SourceSection aria-label="Source account">

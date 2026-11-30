@@ -7,7 +7,7 @@ import {
     selectAccountById,
     selectSelectedAccountId,
     selectSelectedNetwork,
-    selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
 } from "store/WalletsStore";
 import { useGetPhloTermsQuery } from "store/WalletsStore/api";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
@@ -24,7 +24,11 @@ import { ISelectOption } from "components/Select/Select";
 import { DeployLiteModeWidget } from "components/DeployLiteModeWidget";
 import { DeployProModeWidget } from "components/DeployProModeWidget";
 import { useScreen } from "hooks/";
-import { getPhloLimitError, getPhloPriceError } from "utils/deployFees";
+import {
+    getPhloLimitError,
+    getPhloPriceError,
+    getPhloSettingsError,
+} from "utils/deployFees";
 
 const DeployContainer = styled.div`
     width: 100%;
@@ -87,7 +91,7 @@ const PHLO_TERMS_UNAVAILABLE_ERROR =
     "Failed to load the validator phlo terms for the selected network.";
 
 interface IProPhloPrice {
-    networkRevision: string;
+    phloTermsRevision: number;
     value: string;
 }
 
@@ -127,9 +131,13 @@ export const Deploy: React.FC = () => {
     );
     const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
     const { nodeApiProfile } = useSelector(selectSelectedNetwork);
-    const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const { currentData: phloTerms, isError: isPhloTermsError } =
-        useGetPhloTermsQuery(networkRevision);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+        refetch: refetchPhloTerms,
+    } = useGetPhloTermsQuery(phloTermsRevision);
     const { isTablet } = useScreen();
 
     const [selectedMode, setSelectedMode] = useState<DeployPageMods>(
@@ -151,7 +159,7 @@ export const Deploy: React.FC = () => {
     const minPhloPrice: string =
         phloTerms && !isPhloTermsError ? phloTerms.minPhloPrice : "";
     const proModePhloPrice: string =
-        proPhloPrice?.networkRevision === networkRevision
+        proPhloPrice?.phloTermsRevision === phloTermsRevision
             ? proPhloPrice.value
             : minPhloPrice;
     const phloTermsMessage: string = isPhloTermsError
@@ -173,9 +181,16 @@ export const Deploy: React.FC = () => {
             return PHLO_TERMS_UNAVAILABLE_ERROR;
         }
 
-        return phloTerms
+        if (!phloTerms) return undefined;
+
+        return phloLimitError
             ? getPhloPriceError(modePhloPrice, phloTerms, nodeApiProfile)
-            : undefined;
+            : getPhloSettingsError(
+                  phloLimit,
+                  modePhloPrice,
+                  phloTerms,
+                  nodeApiProfile,
+              );
     };
 
     const changeMode = (mode: string): void => {
@@ -273,12 +288,21 @@ export const Deploy: React.FC = () => {
                                                 }
                                                 onChange={(event) =>
                                                     setProPhloPrice({
-                                                        networkRevision,
+                                                        phloTermsRevision,
                                                         value: event.target.value,
                                                     })
                                                 }
                                             />
                                         </FormRow>
+                                        {isPhloTermsError && (
+                                            <Button
+                                                variant="secondary"
+                                                disabled={isPhloTermsFetching}
+                                                onClick={() => void refetchPhloTerms()}
+                                            >
+                                                Retry loading phlo terms
+                                            </Button>
+                                        )}
                                         <ModeWidget.Actions />
                                     </DeployHeader>
                                     <ModeWidget.Board />

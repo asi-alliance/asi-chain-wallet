@@ -52,9 +52,17 @@ const initialState: WalletStoreState = {
     selectedAccountId: null,
     networks: [...NETWORKS],
     selectedNetwork: getInitialNetwork(),
+    phloTermsRevision: 0,
     deployWatches: {},
     isLoading: false,
     isInitialLoadComplete: false,
+};
+
+const setSelectedNetwork = (state: WalletStoreState, network: Network): void => {
+    if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(network)) {
+        state.phloTermsRevision += 1;
+    }
+    state.selectedNetwork = network;
 };
 
 export interface IAccountDefaultUpdateFieldsPayload {
@@ -209,14 +217,14 @@ const walletsStoreSlice = createSlice({
                     ];
 
                     if (selectedNetwork) {
-                        state.selectedNetwork = selectedNetwork;
+                        setSelectedNetwork(state, selectedNetwork);
                     }
                 },
             )
             .addCase(
                 selectNetwork.fulfilled,
                 (state, action: PayloadAction<Network>) => {
-                    state.selectedNetwork = action.payload;
+                    setSelectedNetwork(state, action.payload);
                 },
             )
             .addCase(
@@ -246,6 +254,7 @@ const walletsStoreSlice = createSlice({
 
                     if (state.selectedNetwork.id === updatedNetwork.id) {
                         state.selectedNetwork = updatedNetwork;
+                        state.phloTermsRevision += 1;
                     }
                 },
             )
@@ -274,7 +283,7 @@ const walletsStoreSlice = createSlice({
                         return;
                     }
 
-                    state.selectedNetwork = currentNetwork;
+                    setSelectedNetwork(state, currentNetwork);
                 },
             )
             .addCase(sendTransaction.pending, (state) => {
@@ -371,6 +380,8 @@ export const selectSelectedNetworkRevision = createSelector(
     [selectSelectedNetwork],
     getNetworkRevision,
 );
+export const selectPhloTermsRevision = (state: RootState): number =>
+    state.walletsStore.phloTermsRevision;
 export const selectIsNetworkSettingsLocked = (
     state: RootState,
     networkId: NetworkId,
