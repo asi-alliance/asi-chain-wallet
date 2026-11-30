@@ -251,7 +251,7 @@ A bridge variable is missing from `.env`. The bridge constants are evaluated at 
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 
-`config-overrides.js` validates `NETWORKS` before webpack starts and throws on any error: the variable is missing or not valid JSON, no entry has a valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, or two entries share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+`config-overrides.js` validates `NETWORKS` before webpack starts and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 
 ### The app shows a configuration message instead of the UI
 

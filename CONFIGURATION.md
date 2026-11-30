@@ -149,14 +149,14 @@ Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`,
 - `NETWORKS` is missing or empty
 - `NETWORKS` is not valid JSON (the parser message is included)
 - `NETWORKS` is not a non-empty JSON object mapping ids to configurations
-- **No entry is fully configured**: at least one network needs a valid `http(s)` `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`
+- **No entry is fully configured**: at least one network needs valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and a valid `nativeTokenDecimals` when specified
 - **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
 - **Duplicate names**: two or more loaded entries have the same display name (`name`, or the id when `name` is absent), compared ignoring case. The message lists the name and the ids of the conflicting networks
 
 Warnings keep the app running and are reported per network:
 
 - The entry is not a non-empty object: skipped
-- A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value: the value is ignored, with the received type in the warning
+- A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value other than `null`: the value is ignored, with the received type in the warning. `null` is treated as missing
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
