@@ -38,6 +38,7 @@ import {
     Wallet,
 } from "@asichain/asi-wallet-sdk";
 import {
+    IPhloTerms,
     IUnlockedAccountMeta,
     IUnlockedWalletMeta,
     IWalletMeta,
@@ -344,8 +345,20 @@ export class SdkWalletService {
         return this.requireClient().getCurrentNetworkId();
     }
 
-    public getTransferGasReserve(): bigint {
-        return this.requireClient().getTransferGasReserve();
+    public async getPhloTerms(): Promise<IPhloTerms> {
+        const client: Client = this.requireClient();
+
+        const [minPhloPrice, maxPhloLimit]: [bigint, bigint | null] =
+            await Promise.all([
+                client.getMinPhloPrice(),
+                client.getMaxPhloLimit(),
+            ]);
+
+        return {
+            minPhloPrice: minPhloPrice.toString(),
+            maxPhloLimit: maxPhloLimit?.toString() ?? null,
+            transferGasReserve: client.getTransferGasReserve().toString(),
+        };
     }
 
     public getNetworkNativeTokenDecimals(networkId: NetworkId): number {

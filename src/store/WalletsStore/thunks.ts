@@ -381,7 +381,7 @@ export const selectNetwork = createAppAsyncThunk<
     "walletsStore/selectNetwork",
     (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { getState, rejectWithValue, extra: { walletService } },
+        { dispatch, getState, rejectWithValue, extra: { walletService } },
     ) => {
         const state: RootState = getState();
 
@@ -414,6 +414,7 @@ export const selectNetwork = createAppAsyncThunk<
         }
 
         WalletPreferencesStorage.setSelectedNetworkId(network.id);
+        dispatch(walletsApi.util.invalidateTags([WalletsApiTags.PHLO_TERMS]));
 
         return network;
     },
@@ -467,6 +468,7 @@ export const updateCustomNetwork = createAppAsyncThunk<
                     walletsApi.util.invalidateTags([
                         WalletsApiTags.BALANCE,
                         WalletsApiTags.HISTORY,
+                        WalletsApiTags.PHLO_TERMS,
                     ]),
                 );
             }
@@ -488,7 +490,7 @@ export const removeCustomNetwork = createAppAsyncThunk<
     "walletsStore/removeCustomNetwork",
     async (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { getState, rejectWithValue, extra: { walletService } },
+        { dispatch, getState, rejectWithValue, extra: { walletService } },
     ) => {
         if (selectIsNetworkSettingsLocked(getState(), id)) {
             return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
@@ -501,6 +503,15 @@ export const removeCustomNetwork = createAppAsyncThunk<
                 walletService.getActiveNetworkId();
 
             WalletPreferencesStorage.setSelectedNetworkId(selectedNetworkId);
+
+            if (
+                selectedNetworkId !==
+                getState().walletsStore.selectedNetwork.id
+            ) {
+                dispatch(
+                    walletsApi.util.invalidateTags([WalletsApiTags.PHLO_TERMS]),
+                );
+            }
 
             return {
                 id,
@@ -799,11 +810,6 @@ export const exploreDeploy =
     (term: string): TAppThunk<Promise<unknown>> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.exploreDeploy(term);
-
-export const getTransferGasReserve =
-    (): TAppThunk<bigint> =>
-    (_dispatch, _getState, { walletService }) =>
-        walletService.getTransferGasReserve();
 
 export const getActiveNetworkRevision =
     (): TAppThunk<string> =>

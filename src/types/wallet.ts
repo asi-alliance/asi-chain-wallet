@@ -47,6 +47,12 @@ export type TCustomNetwork = Omit<Network, "isDefault"> & {
     isDefault: false;
 };
 
+export interface IPhloTerms {
+    minPhloPrice: string;
+    maxPhloLimit: string | null;
+    transferGasReserve: string;
+}
+
 export interface IDeployWatchState {
     status: DeployStatus;
     unresolvedReason?: string;

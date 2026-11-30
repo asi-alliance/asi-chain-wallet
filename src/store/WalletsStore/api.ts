@@ -5,6 +5,7 @@ import {
 } from "@asichain/asi-wallet-sdk";
 import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
 import { Transaction } from "types/transactions";
+import { IPhloTerms } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
 import {
@@ -18,6 +19,7 @@ export const HISTORY_LIMIT = 50;
 export enum WalletsApiTags {
     BALANCE = "Balance",
     HISTORY = "History",
+    PHLO_TERMS = "PhloTerms",
 }
 
 export type THistorySourceFilter = "all" | THistorySource;
@@ -71,10 +73,34 @@ export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
 export const walletsApi = createApi({
     reducerPath: "walletsApi",
     baseQuery: fakeBaseQuery<string>(),
-    tagTypes: [WalletsApiTags.BALANCE, WalletsApiTags.HISTORY],
+    tagTypes: [
+        WalletsApiTags.BALANCE,
+        WalletsApiTags.HISTORY,
+        WalletsApiTags.PHLO_TERMS,
+    ],
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
+        getPhloTerms: build.query<IPhloTerms, string>({
+            queryFn: async (networkRevision, { getState, extra }) => {
+                try {
+                    const phloTerms: IPhloTerms =
+                        await getWalletService(extra).getPhloTerms();
+
+                    return isSelectedNetworkRevision(getState, networkRevision)
+                        ? { data: phloTerms }
+                        : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                } catch (error: unknown) {
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Failed to fetch the network phlo terms",
+                        ),
+                    };
+                }
+            },
+            providesTags: [WalletsApiTags.PHLO_TERMS],
+        }),
         getBalance: build.query<string, IAccountQueryArgs>({
             queryFn: async (
                 { accountId, networkRevision },
@@ -191,6 +217,7 @@ export const walletsApi = createApi({
 });
 
 export const {
+    useGetPhloTermsQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,
