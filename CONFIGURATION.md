@@ -27,9 +27,9 @@ Startup logs from that step are prefixed with `[config-overrides]` and report wh
 
 `config-overrides.js` also validates `NETWORKS` with the same rules the application applies at startup (see [Validation Rules](#validation-rules)). Warnings are logged, and any error aborts both `npm start` and `npm run build` before webpack compiles anything, so a bundle with an invalid or duplicated network configuration is never produced or deployed.
 
-> **There is no runtime configuration.** `docker-entrypoint.sh` still writes a `window._env_` object into `index.html`, and `src/utils/env.ts` still reads it, but nothing in the application imports that helper any more. Changing environment variables requires a rebuild.
+> **There is no runtime configuration.** `docker-entrypoint.sh` still writes a `window._env_` object into `index.html`, but nothing in the application reads it. Changing environment variables requires a rebuild.
 
-`.env.example` lists exactly the variables described below and is the template to copy.
+`.env.example` lists exactly the variables described below and is the template to copy. Its values are empty; the comment above `NETWORKS` shows the entry format with placeholder endpoints.
 
 ## Environment Variables
 
@@ -123,12 +123,24 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
     "ValidatorURL": "https://validator.example/HTTP_API",
     "ReadOnlyURL": "https://observer.example/HTTP_API",
     "IndexerURL": "https://indexer.example/v1/graphql",
-    "nodeApiProfile": "rust"
+    "nodeApiProfile": "rust",
+    "nativeTokenDecimals": 8
   }
 }
 ```
 
-An entry may also carry `name`; without it the id is used as the display name. `nodeApiProfile` selects the node API dialect (`scala` or `rust`, validated by the SDK) and falls back to the SDK default when absent.
+| Field | Required | Purpose |
+| --- | --- | --- |
+| `ValidatorURL` | Yes | Validator HTTP API: deploys, transfers and the validator phlo terms |
+| `ReadOnlyURL` | Yes for a complete network | Read-only node: balances, explore and status checks |
+| `IndexerURL` | Yes for a complete network | Indexer GraphQL endpoint: transaction history |
+| `nodeApiProfile` | Recommended | Node API dialect, `scala` or `rust` (validated by the SDK). Defaults to `scala` (`DEFAULT_NODE_API_PROFILE` in the SDK) |
+| `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
+| `name` | No | Display name. Defaults to the id |
+
+**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the Scala node. A missing profile logs a startup warning and defaults to `scala`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
+
+`nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page works only on networks with 8 decimals, see [Bridge Configuration](#bridge-configuration).
 
 ### Validation Rules
 
@@ -137,24 +149,25 @@ Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`,
 - `NETWORKS` is missing or empty
 - `NETWORKS` is not valid JSON (the parser message is included)
 - `NETWORKS` is not a non-empty JSON object mapping ids to configurations
-- **No entry is fully configured**: at least one network needs a valid `http(s)` `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`
-- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL` and `nodeApiProfile` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
+- **No entry is fully configured**: at least one network needs valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and a valid `nativeTokenDecimals` when specified
+- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
 - **Duplicate names**: two or more loaded entries have the same display name (`name`, or the id when `name` is absent), compared ignoring case. The message lists the name and the ids of the conflicting networks
 
 Warnings keep the app running and are reported per network:
 
 - The entry is not a non-empty object: skipped
-- A field is present but not a string: ignored, with the received type in the message
+- A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value other than `null`: the value is ignored, with the received type in the warning. `null` is treated as missing
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
-- `nodeApiProfile` is missing or unsupported: the SDK default profile is used
+- `nodeApiProfile` is missing or unsupported: the SDK default profile `scala` is used
+- `nativeTokenDecimals` is present but not an integer from 0 to 18: **the whole entry is skipped**
 
 A URL is accepted when it parses as a URL, uses the `http` or `https` protocol and contains a host. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
 
 ### Network Model In The App
 
-In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile`.
+In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile` and `nativeTokenDecimals`.
 
 The selected network id is persisted in `localStorage` under `asi_wallet_selected_network` by `WalletPreferencesStorage` ([src/services/walletPreferences.ts](src/services/walletPreferences.ts)) and restored by `getInitialNetwork()` on the next start. When no network survived validation, `UNCONFIGURED_NETWORK` is selected and the UI shows `Network is not configured`.
 
@@ -164,8 +177,8 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 - Custom networks are added, edited and deleted on the **Network Settings** page.
 - They are stored by the SDK in **IndexedDB** together with wallets and accounts, not in `localStorage`, and are shared by every wallet on the device.
-- The form validates the name and the endpoint URLs before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`.
-- Editing the endpoints of the currently selected custom network invalidates the cached balance and history, so both are reloaded from the new endpoints.
+- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `scala` and the decimals to 8, as in `NETWORKS`.
+- Changing the configuration of the currently selected custom network invalidates the cached balance, history and validator phlo terms, so all three are reloaded from the new configuration.
 - Networks from `NETWORKS` are marked as default: they are not listed on Network Settings, cannot be edited or deleted, and are always available in the network selector.
 - Clearing browser storage removes custom networks along with the wallets.
 
@@ -177,7 +190,9 @@ Because the Bridge page is imported statically by the router, that throw happens
 
 The only exception is `REACT_APP_CARDANO_PREPROD_KOIOS_URL`, which is read in [src/utils/cardanoTx.ts](src/utils/cardanoTx.ts) with an empty-string default and fails later, when a Cardano lock transaction is built.
 
-The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` and `BRIDGE_LOCK_PHLO_PRICE` in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against.
+The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` (5,000,000,000) and `BRIDGE_LOCK_PHLO_PRICE` (1) in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against. The lock requests these fixed values, and the SDK rejects the request before signing if the validator reports a higher minimum price or a lower maximum limit. The lock action is disabled in this release; see the [README](README.md#bridge).
+
+The Bridge page also requires the selected network to have 8 native token decimals. On any other network the amount field is disabled and the page asks to switch the network.
 
 ## Data Storage
 
@@ -203,6 +218,7 @@ Polling intervals are constants, not environment variables. The earlier `REACT_A
 | --- | --- | --- |
 | Balance and history refresh on Dashboard and History, balance refresh on Send | 30 s | `ACCOUNT_DATA_POLLING_INTERVAL_SECONDS` in [src/constants/polling.ts](src/constants/polling.ts) |
 | Network status check in the header | 60 s, and immediately on a network switch; results of checks started for the previous network are dropped | [src/components/Layout/Layout.tsx](src/components/Layout/Layout.tsx) |
+| Validator phlo terms (minimum phlo price, maximum phlo limit, transfer gas reserve) | Not polled | Cached by the SDK network session (`SdkWalletService.getPhloTerms`, the `getPhloTerms` query in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts)). The wallet reloads the terms when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1 |
 | Signing session auto-lock | 15 min | SDK default `DEFAULT_AUTO_LOCK_MS`; [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) does not override it with `security.autoLockMs` |
 | Deploy status | Event driven | The SDK deploy watcher, wired in [src/store/WalletsStore/thunks.ts](src/store/WalletsStore/thunks.ts): the `subscribe` callback returned by `transfer` and `deploy` for transfers and contract deploys, and `SdkWalletService.watchDeploy` for bridge locks |
 
@@ -232,7 +248,7 @@ The multi-stage `Dockerfile` installs dependencies, copies `.env.example` to `.e
 
 ### docker-entrypoint.sh
 
-The entrypoint writes `/usr/share/nginx/html/env-config.js` with `window._env_` (`REACT_APP_WALLETCONNECT_PROJECT_ID` and three `REACT_APP_RCHAIN_*` variables), injects the script tag into `index.html` and runs `envsubst` over the nginx template. None of this reaches the application: the `REACT_APP_RCHAIN_*` variables are not read by any current code path, the nginx template contains no placeholders to substitute, and the helper that would read `window._env_` is unused.
+The entrypoint writes `/usr/share/nginx/html/env-config.js` with `window._env_` (`REACT_APP_WALLETCONNECT_PROJECT_ID` and three `REACT_APP_RCHAIN_*` variables), injects the script tag into `index.html` and runs `envsubst` over the nginx template. None of this reaches the application: the `REACT_APP_RCHAIN_*` variables are not read by any current code path, the nginx template contains no placeholders to substitute, and no application code reads `window._env_`.
 
 ### nginx
 

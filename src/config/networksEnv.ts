@@ -1,5 +1,6 @@
 import {
     DEFAULT_NODE_API_PROFILE,
+    INetworkConfig,
     INetworkEndpoints,
     isNativeTokenDecimals,
     isNodeApiProfile,
@@ -8,7 +9,6 @@ import {
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
-import { SdkWalletService } from "../sdk/SdkWalletService";
 import type { Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
 
@@ -157,11 +157,16 @@ const readNativeTokenDecimals = (
     return decimals;
 };
 
+export const toSdkNetworkConfig = (network: Network): INetworkConfig => ({
+    ValidatorURL: network.validatorUrl,
+    ReadOnlyURL: network.observerUrl,
+    IndexerURL: network.indexerUrl,
+    nodeApiProfile: network.nodeApiProfile,
+    nativeTokenDecimals: network.nativeTokenDecimals,
+});
+
 const isSameNetworkEndpoints = (first: Network, second: Network): boolean =>
-    isSameNetworkConfig(
-        SdkWalletService.toNetworkConfig(first),
-        SdkWalletService.toNetworkConfig(second),
-    );
+    isSameNetworkConfig(toSdkNetworkConfig(first), toSdkNetworkConfig(second));
 
 const isSameNetworkName = (first: Network, second: Network): boolean =>
     first.name.toLowerCase() === second.name.toLowerCase();

@@ -13,12 +13,15 @@ import {
     selectSelectedAccount,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
     selectWalletByAccountId,
 } from "store/WalletsStore";
-import { useGetBalanceQuery } from "store/WalletsStore/api";
+import {
+    useGetBalanceQuery,
+    useGetPhloTermsQuery,
+} from "store/WalletsStore/api";
 import {
     getActiveNetworkRevision,
-    getTransferGasReserve,
     sendTransaction,
 } from "store/WalletsStore/thunks";
 import {
@@ -57,6 +60,8 @@ import addressValidation from "utils/AddressValidation";
 
 const BALANCE_UNAVAILABLE_ERROR =
     "Failed to load balance for the selected network. Sending is unavailable.";
+const TRANSFER_FEE_UNAVAILABLE_ERROR =
+    "Failed to load the transfer fee for the selected network. Sending is unavailable.";
 const TRANSACTION_UNRESOLVED_TITLE =
     "Transaction status is unknown. It may still complete on chain. Check transaction history later.";
 const NETWORK_CHANGED_ERROR =
@@ -323,7 +328,17 @@ export const Send: React.FC = () => {
         selectSelectedNetworkNativeTokenDecimals,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const transferGasReserve = dispatch(getTransferGasReserve());
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+        refetch: refetchPhloTerms,
+    } = useGetPhloTermsQuery(selectedAccount ? phloTermsRevision : skipToken);
+    const transferGasReserve: bigint | undefined =
+        phloTerms && !isPhloTermsError && !isPhloTermsFetching
+            ? BigInt(phloTerms.transferGasReserve)
+            : undefined;
     const {
         currentData: currentBalance,
         isFetching,
@@ -428,20 +443,24 @@ export const Send: React.FC = () => {
 
     const isSending = sendAction.isRunning;
     const isFormFrozen = !!pendingTransfer || isSending;
-    const confirmationGasReserve =
-        pendingTransfer?.gasReserve ?? transferGasReserve;
+    const confirmationGasReserve: bigint = pendingTransfer?.gasReserve ?? 0n;
     const confirmationDecimals =
         pendingTransfer?.nativeTokenDecimals ?? nativeTokenDecimals;
-    const amountError = isBalanceReady
-        ? getAmountValidationError(
-              amount,
-              balance,
-              transferGasReserve,
-              true,
-              nativeTokenDecimals,
-          )
-        : "";
-    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR : "";
+    const amountError =
+        isBalanceReady && transferGasReserve !== undefined
+            ? getAmountValidationError(
+                  amount,
+                  balance,
+                  transferGasReserve,
+                  true,
+                  nativeTokenDecimals,
+              )
+            : "";
+    const balanceError = isBalanceError
+        ? BALANCE_UNAVAILABLE_ERROR
+        : isPhloTermsError
+          ? TRANSFER_FEE_UNAVAILABLE_ERROR
+          : "";
 
     useLayoutEffect(() => {
         if (!pendingTransfer) return;
@@ -604,6 +623,14 @@ export const Send: React.FC = () => {
             );
             return false;
         }
+        if (transferGasReserve === undefined) {
+            setValidationError(
+                isPhloTermsError
+                    ? TRANSFER_FEE_UNAVAILABLE_ERROR
+                    : "Transfer fee is still loading. Please wait and try again.",
+            );
+            return false;
+        }
         if (amountError) {
             setValidationError("");
             return false;
@@ -612,7 +639,12 @@ export const Send: React.FC = () => {
     };
 
     const handleSend = (): void => {
-        if (isSending || confirmationInFlightRef.current || !validateForm()) {
+        if (
+            isSending ||
+            confirmationInFlightRef.current ||
+            !validateForm() ||
+            transferGasReserve === undefined
+        ) {
             return;
         }
         if (!walletId) {
@@ -659,6 +691,10 @@ export const Send: React.FC = () => {
     };
 
     const handleMax = (): void => {
+        if (transferGasReserve === undefined) {
+            return;
+        }
+
         amountPasteGenerationRef.current += 1;
         const max = getMaxSendableAmount(
             balance,
@@ -858,6 +894,16 @@ export const Send: React.FC = () => {
                                 {balanceError}
                             </FormError>
                         )}
+                        {isPhloTermsError && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={isPhloTermsFetching}
+                                onClick={() => void refetchPhloTerms()}
+                            >
+                                Retry loading transfer fee
+                            </Button>
+                        )}
 
                         <SourceSection aria-label="Source account">
                             <AccountSelector
@@ -977,6 +1023,7 @@ export const Send: React.FC = () => {
                                 onClick={handleMax}
                                 disabled={
                                     !isBalanceReady ||
+                                    transferGasReserve === undefined ||
                                     isFormFrozen
                                 }
                             >
@@ -998,7 +1045,8 @@ export const Send: React.FC = () => {
                                     !!amountError ||
                                     !!maxError ||
                                     !!amountPasteError ||
-                                    !isBalanceReady
+                                    !isBalanceReady ||
+                                    transferGasReserve === undefined
                                 }
                             >
                                 Send <VectorIcon />
