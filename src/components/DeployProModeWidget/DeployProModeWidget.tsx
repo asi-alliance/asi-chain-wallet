@@ -1086,7 +1086,7 @@ const DeployProModeBoard: React.FC = () => {
         isActive,
         account,
         isBalanceReady,
-        isPhloLimitValid,
+        isPhloSettingsValid,
         isBlockedByAnotherChainOperation,
         submittedDeployId,
         submittedDeployStatus,
@@ -1465,7 +1465,7 @@ const DeployProModeBoard: React.FC = () => {
                             !deployableFile ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloSettingsValid
                         }
                     >
                         <h3>Deploy</h3>
