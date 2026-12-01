@@ -309,7 +309,13 @@ export const Select: FC<ISelectProps> = ({
 
     const handleSelect = (option: ISelectOption | undefined): void => {
         if (!option || option.disabled) return;
-        onChange(option.value);
+
+        // Choosing the current value is a no-op for consumers: it must not
+        // reset forms, submitted operations or entered passwords.
+        if (option.value !== value) {
+            onChange(option.value);
+        }
+
         closeDropdown();
         buttonRef.current?.focus();
     };
