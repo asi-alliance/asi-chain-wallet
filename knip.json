@@ -3,6 +3,8 @@
     "entry": [
         "src/index.tsx",
         "src/setupTests.ts",
+        "src/**/*.test.{ts,tsx}",
+        "src/**/__tests__/**/*.{ts,tsx}",
         "src/__mocks__/**",
         "config-overrides.js",
         "public/service-worker.js",
@@ -13,13 +15,29 @@
     "webdriver-io": {
         "config": ["tests-automation/wdio.*.conf.js"]
     },
+    "paths": {
+        "hooks/*": [
+            "src/hooks/*"
+        ],
+        "contracts/*": [
+            "src/contracts/*"
+        ],
+        "components/*": [
+            "src/components/*"
+        ],
+        "store/*": [
+            "src/store/*"
+        ],
+        "sdk/*": [
+            "src/sdk/*"
+        ]
+    },
     "ignoreExportsUsedInFile": true,
     "ignoreDependencies": [
         "ajv",
         "assert",
         "buffer",
         "webpack",
-        "@testing-library/react",
         "@testing-library/user-event",
         "@wdio/visual-service",
         "chromedriver",
@@ -28,7 +46,6 @@
     ],
     "ignoreBinaries": ["eslint"],
     "ignoreIssues": {
-        "src/components/BridgeWalletSelector/**": ["exports", "types"],
-        "src/utils/cardanoTx.ts": ["exports", "types"]
+        "src/components/BridgeWalletSelector/**": ["exports", "types"]
     }
 }
