@@ -356,6 +356,8 @@ export const selectActiveWallet = createSelector(
                 walletMeta.isUnlocked && walletMeta.signerId === activeSignerId,
         ) ?? null,
 );
+export const selectHasActiveWallet = (state: RootState) =>
+    selectActiveWallet(state) !== null;
 
 export const selectAccounts = createSelector(
     [selectActiveWallet],
