@@ -44,7 +44,7 @@ import {
 } from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
 import { skipToken } from "@reduxjs/toolkit/query";
-import { IWalletSessionContext } from "types/bridgeWalletSession";
+import { IWalletSessionContext, WalletKind } from "types/bridgeWalletSession";
 import {
     ASIWalletSection,
     BridgeWalletSelector,
@@ -350,6 +350,7 @@ export const Bridge: React.FC = () => {
 
     const {
         currentData: currentASIAccountBalance,
+        isFetching: isBalanceFetching,
         isError: isBalanceError,
     } = useGetBalanceQuery(
         selectedAccount
@@ -389,6 +390,13 @@ export const Bridge: React.FC = () => {
         account: selectedAccount,
     };
 
+    const sourceWalletSessionContext: IWalletSessionContext = {
+        asi: asiSession,
+        cardano: cardano.session,
+        cosmos: cosmos.session,
+        evm: evm.session,
+    };
+
     const destinationWalletSessionContext: IWalletSessionContext = {
         asi: asiSession,
         cardano: cardano.session,
@@ -396,8 +404,17 @@ export const Bridge: React.FC = () => {
         evm: evmDestination.session,
     };
 
+    const sourceWallet = sourceWalletSessionContext[srcKind];
     const destinationWallet = destinationWalletSessionContext[dstChain.kind];
 
+    const hasWalletAccount = (
+        wallet: IWalletSessionContext[WalletKind],
+    ): boolean => {
+        return Boolean(wallet.account?.address);
+    };
+
+    const sourceAccountLoaded = hasWalletAccount(sourceWallet);
+    const destinationAccountLoaded = hasWalletAccount(destinationWallet);
     const destinationNeedsConnection =
         "connected" in destinationWallet && !destinationWallet.connected;
 
@@ -730,7 +747,18 @@ export const Bridge: React.FC = () => {
         setLockError("");
     };
 
+    const isAmountValid =
+        amount.trim() !== "" && atomicAmount > BigInt(0) && !amountError;
+
     const isAmountInputDisabled = !isBalanceReady || !isNetworkDecimalsSupported;
+
+    const lockDisabled =
+        busy ||
+        isAmountInputDisabled ||
+        isBalanceFetching ||
+        !sourceAccountLoaded ||
+        !destinationAccountLoaded ||
+        !isAmountValid;
 
     const assetSymbol = getTokenDisplayName();
     const recipientAddress = destinationWallet.account?.address ?? "";
@@ -922,6 +950,7 @@ export const Bridge: React.FC = () => {
                             loading={busy}
                             //TODO: Return disabling after Bridge full scenario e2e test
                             disabled={true}
+                            // disabled={lockDisabled}
                         >
                             {lockLabel}
                         </LockButton>
