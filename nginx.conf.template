@@ -16,8 +16,8 @@ server {
     add_header X-XSS-Protection "1; mode=block" always;
     add_header Referrer-Policy "no-referrer-when-downgrade" always;
 
-    # Content Security Policy for WalletConnect and F1R3FLY Network
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.walletconnect.com https://registry.walletconnect.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; connect-src 'self' wss://*.walletconnect.com wss://*.walletconnect.org https://*.walletconnect.com https://*.walletconnect.org https://registry.walletconnect.com https://rpc.walletconnect.com http://localhost:* http://host.docker.internal:* http://13.251.66.61:* ws://13.251.66.61:*; font-src 'self' data:; frame-src 'self' https://verify.walletconnect.com https://secure.walletconnect.com; object-src 'none'; base-uri 'self';" always;
+    # Content Security Policy for WalletConnect, existing nodes and the public testnet bridge.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.walletconnect.com https://registry.walletconnect.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; connect-src 'self' wss://*.walletconnect.com wss://*.walletconnect.org https://*.walletconnect.com https://*.walletconnect.org https://registry.walletconnect.com https://rpc.walletconnect.com http://localhost:* http://host.docker.internal:* http://13.251.66.61:* ws://13.251.66.61:* https://bridge.testnet.asichain.io https://rpc.testnet.asichain.io https://sepolia.base.org https://11155111.rpc.thirdweb.com https://e0bnrhkdz5.execute-api.us-east-1.amazonaws.com https://explorer.testnet.asichain.io; font-src 'self' data:; frame-src 'self' https://verify.walletconnect.com https://secure.walletconnect.com; object-src 'none'; base-uri 'self';" always;
 
     # Cache static assets
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {

@@ -54,3 +54,6 @@ temp/
 yarn.lock
 build
 .npmrc
+
+# Bridge regression tests
+!src/bridge/*.test.ts
