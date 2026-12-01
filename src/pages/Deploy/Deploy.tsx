@@ -29,6 +29,10 @@ import {
     getPhloPriceError,
     getPhloSettingsError,
 } from "utils/deployFees";
+import {
+    formatGroupedInteger,
+    stripIntegerGrouping,
+} from "utils/formatNumbers";
 
 const DeployContainer = styled.div`
     width: 100%;
@@ -271,24 +275,28 @@ export const Deploy: React.FC = () => {
                                                 className="deploy-phlo-limit-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
                                                 label="Phlo Limit"
-                                                value={phloLimit}
+                                                value={formatGroupedInteger(phloLimit)}
                                                 error={phloLimitError}
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
-                                                type="number"
+                                                onChange={(event) =>
+                                                    setPhloLimit(stripIntegerGrouping(event.target.value))
+                                                }
+                                                type="text"
+                                                inputMode="numeric"
+                                                autoComplete="off"
                                             />
                                             <Input
                                                 id={mode === DeployPageMods.LITE ? "deploy-phlo-price-input" : "deploy-phlo-price-input-pro"}
                                                 className="deploy-phlo-price-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
                                                 label="Phlo Price"
-                                                value={getModePhloPrice(mode)}
+                                                value={formatGroupedInteger(getModePhloPrice(mode))}
                                                 error={getPhloPriceFieldError(
                                                     getModePhloPrice(mode),
                                                 )}
                                                 helperText={
                                                     minPhloPrice
-                                                        ? `Validator minimum: ${minPhloPrice}`
+                                                        ? `Validator minimum: ${formatGroupedInteger(minPhloPrice)}`
                                                         : phloTermsMessage
                                                 }
                                                 fullWidth={isTablet}
@@ -304,7 +312,7 @@ export const Deploy: React.FC = () => {
                                                 onChange={(event) =>
                                                     setProPhloPrice({
                                                         phloTermsRevision,
-                                                        value: event.target.value,
+                                                        value: stripIntegerGrouping(event.target.value),
                                                     })
                                                 }
                                             />
