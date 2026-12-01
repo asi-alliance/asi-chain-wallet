@@ -11,6 +11,7 @@ import { ASIWalletSection } from "components/BridgeWalletSelector";
 import CopyButton from "components/CopyButton";
 import { EvmWalletConnect } from "components/EvmWalletConnect";
 import { ReceiveIcon } from "components/Icons";
+import { Label } from "components/Input/Input";
 import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
 import {
@@ -36,24 +37,31 @@ import { useGetBalanceQuery } from "store/WalletsStore/api";
 import { bridgeLock } from "store/WalletsStore/thunks";
 
 const BridgeContainer = styled.div`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing["3xl"]};
     width: 100%;
-    max-width: 946px;
+    max-width: 600px;
     margin: 0 auto;
 `;
 
 const BridgeCard = styled(Card)`
+    padding-bottom: ${({ theme }) => theme.spacing["4xl"]};
+
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        padding: ${({ theme }) => theme.spacing.xl};
+        padding-bottom: ${({ theme }) => theme.spacing["3xl"]};
     }
 `;
 
 const BridgeCardContent = styled(CardContent)`
     display: grid;
     gap: ${({ theme }) => theme.spacing["3xl"]};
+    min-width: 0;
+`;
 
-    @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        gap: ${({ theme }) => theme.spacing.xl};
-    }
+const FieldGroup = styled.div`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing.md};
+    min-width: 0;
 `;
 
 const RouteGrid = styled.div`
@@ -62,11 +70,10 @@ const RouteGrid = styled.div`
         minmax(0, 1fr) ${({ theme }) => theme.sizes.control.field}
         minmax(0, 1fr);
     align-items: end;
-    gap: ${({ theme }) => theme.spacing.xl};
+    gap: ${({ theme }) => theme.spacing.md};
 
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         grid-template-columns: minmax(0, 1fr);
-        gap: ${({ theme }) => theme.spacing.md};
     }
 `;
 
@@ -81,7 +88,7 @@ const MaxButton = styled(Button)`
     width: 60px;
     min-width: 0;
     height: ${({ theme }) => theme.sizes.control.field};
-    margin-top: ${({ theme }) => theme.spacing["3xl"]};
+    margin-top: calc(${({ theme }) => theme.typography.lineHeight.sm} + ${({ theme }) => theme.control.labelGap});
     padding: 0;
     font-size: ${({ theme }) => theme.typography.size.sm};
 `;
@@ -95,41 +102,53 @@ const ActionButtons = styled.div`
 
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-
-        > :first-child {
-            grid-column: 1 / -1;
-        }
+        grid-template-columns: minmax(0, 1fr);
     }
 `;
 
 const LockButton = styled(Button)`
-    min-width: 220px;
-
-    @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        width: 100%;
-    }
+    min-width: min(220px, 100%);
 `;
 
-const ErrorMessage = styled.div`
-    padding: ${({ theme }) => theme.spacing.xl};
+const StatusText = styled.div`
+    color: ${({ theme }) => theme.text.secondary};
+    font-size: ${({ theme }) => theme.typography.size.sm};
+    line-height: ${({ theme }) => theme.typography.lineHeight.md};
+    overflow-wrap: anywhere;
+`;
+
+const ErrorMessage = styled(StatusText)`
+    padding: ${({ theme }) => theme.spacing.lg};
     border: 1px solid ${({ theme }) => theme.danger};
     border-radius: ${({ theme }) => theme.radii.md};
-    background: ${({ theme }) => theme.colors.background.tertiary};
+    background: ${({ theme }) => `${theme.danger}12`};
     color: ${({ theme }) => theme.dangerText};
-    overflow-wrap: anywhere;
 `;
 
 const ChainField = styled.div`
     min-width: 0;
 `;
 
-const ChainFieldLabel = styled.span`
-    display: block;
-    margin-bottom: ${({ theme }) => theme.control.labelGap};
+const TransferSummary = styled.dl`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing.xs};
+    margin: 0;
+    color: ${({ theme }) => theme.text.secondary};
     font-size: ${({ theme }) => theme.typography.size.sm};
-    font-weight: ${({ theme }) => theme.typography.weight.medium};
-    color: ${({ theme }) => theme.text.primary};
+    line-height: ${({ theme }) => theme.typography.lineHeight.md};
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        column-gap: ${({ theme }) => theme.spacing.lg};
+    }
+
+    dd {
+        margin: 0;
+        color: ${({ theme }) => theme.text.primary};
+        overflow-wrap: anywhere;
+    }
 `;
 
 const RecipientRow = styled.div`
@@ -153,7 +172,8 @@ const RecipientRow = styled.div`
 const RecipientValue = styled.span`
     min-width: 0;
     overflow-wrap: anywhere;
-    cursor: default;
+    font-size: ${({ theme }) => theme.typography.size.sm};
+    line-height: ${({ theme }) => theme.typography.lineHeight.sm};
 `;
 
 const ChainArrow = styled.span`
@@ -172,6 +192,11 @@ const ChainArrow = styled.span`
     }
 `;
 
+const TransferHistoryTitle = styled(CardTitle)`
+    font-size: ${({ theme }) => theme.typography.size.xl};
+    line-height: ${({ theme }) => theme.typography.lineHeight.xl};
+`;
+
 const TransferList = styled.ul`
     list-style: none;
     margin: 0;
@@ -179,9 +204,9 @@ const TransferList = styled.ul`
 
     li {
         display: grid;
-        gap: ({ theme }) => theme.spacing.sm;
-        padding: ({ theme }) => theme.spacing.lg 0;
-        border-top: 1px solid ({ theme }) => theme.border;
+        gap: ${({ theme }) => theme.spacing.sm};
+        padding: ${({ theme }) => theme.spacing.lg} 0;
+        border-top: 1px solid ${({ theme }) => theme.border};
         overflow-wrap: anywhere;
     }
 `;
@@ -558,39 +583,45 @@ export const Bridge = () => {
             <BridgeCard>
                 <CardHeader><CardTitle>Bridge</CardTitle></CardHeader>
                 <BridgeCardContent>
-                    {hasBridgeNetworks ? (
-                        <ChainField>
-                            <ChainFieldLabel id="bridge-network-label">ASI network</ChainFieldLabel>
-                            <NetworkSelector id="bridge-network-select" aria-labelledby="bridge-network-label"
-                                placeholder="Choose an ASI network" builtinNetworkIds={bridgeNetworkIds}
-                                variant="default" disabled={formBusy} onSwitchError={setError} />
-                        </ChainField>
-                    ) : (
-                        <ErrorMessage role="status">
-                            No ASI bridge networks are configured. Add Testnet or Internal Dev to the wallet configuration.
-                        </ErrorMessage>
-                    )}
-                    {!account && <Button onClick={() => navigate("/accounts")}>Select an ASI account</Button>}
-                    {hasBridgeNetworks && !canCheckRoutes && (
-                        <ErrorMessage role={error ? "alert" : "status"}>
-                            {error || (!deployment ? "Select ASI Testnet or ASI Internal Dev." :
-                                "Bridge API and contracts are not configured for this ASI network.")}
-                        </ErrorMessage>
-                    )}
-                    {canCheckRoutes && (config.isError || !route) && (
-                        <div>
-                            <p role="status">{routeStatus}</p>
-                            {!config.isPending && <Button variant="secondary" size="small" disabled={config.isFetching || config.isPaused}
-                                onClick={() => void config.refetch()}>Check again</Button>}
-                        </div>
-                    )}
-                    {canCheckRoutes && error && (!account || !route) && <ErrorMessage role="alert">{error}</ErrorMessage>}
+                    <FieldGroup>
+                        {hasBridgeNetworks ? (
+                            <ChainField>
+                                <Label as="span" id="bridge-network-label">ASI network</Label>
+                                <NetworkSelector id="bridge-network-select" aria-labelledby="bridge-network-label"
+                                    placeholder="Choose an ASI network" builtinNetworkIds={bridgeNetworkIds}
+                                    variant="default" disabled={formBusy} onSwitchError={setError} />
+                            </ChainField>
+                        ) : (
+                            <StatusText role="status">
+                                No ASI bridge networks are configured. Add Testnet or Internal Dev to the wallet configuration.
+                            </StatusText>
+                        )}
+                        {hasBridgeNetworks && !canCheckRoutes && (
+                            error ? <ErrorMessage role="alert">{error}</ErrorMessage> : (
+                                <StatusText role="status">
+                                    {!deployment ? "Select ASI Testnet or ASI Internal Dev." :
+                                        "Bridge API and contracts are not configured for this ASI network."}
+                                </StatusText>
+                            )
+                        )}
+                        {canCheckRoutes && (config.isError || !route) && (
+                            <>
+                                <StatusText role="status">{routeStatus}</StatusText>
+                                {!config.isPending && <div>
+                                    <Button variant="secondary" size="small" disabled={config.isFetching || config.isPaused}
+                                        onClick={() => void config.refetch()}>Check again</Button>
+                                </div>}
+                            </>
+                        )}
+                        {canCheckRoutes && error && (!account || !route) && <ErrorMessage role="alert">{error}</ErrorMessage>}
+                    </FieldGroup>
+                    {!account && <div><Button onClick={() => navigate("/accounts")}>Select an ASI account</Button></div>}
                     {account && route && source && destination && (
                         <>
-                            <ASIWalletSection account={account} />
+                            <div><ASIWalletSection account={account} /></div>
                             <RouteGrid role="group" aria-label="Bridge route">
                                 <ChainField>
-                                    <ChainFieldLabel id="bridge-source-label">Source</ChainFieldLabel>
+                                    <Label as="span" id="bridge-source-label">Source</Label>
                                     <Select id="bridge-source-chain" value={source.key} options={sourceOptions}
                                         disabled={formBusy} aria-labelledby="bridge-source-label"
                                         onChange={(key) => {
@@ -601,7 +632,7 @@ export const Bridge = () => {
                                 </ChainField>
                                 <ChainArrow aria-hidden="true"><ReceiveIcon size={24} /></ChainArrow>
                                 <ChainField>
-                                    <ChainFieldLabel id="bridge-destination-label">Destination</ChainFieldLabel>
+                                    <Label as="span" id="bridge-destination-label">Destination</Label>
                                     <Select id="bridge-destination-select" value={destination.key}
                                         options={destinations.map((item) => chainOption(item.destination))}
                                         disabled={formBusy} aria-labelledby="bridge-destination-label"
@@ -609,22 +640,32 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {!bridgeWritesEnabled && <p role="status">Bridge transfers are paused on this deployment.</p>}
-                            {!validNetwork && <ErrorMessage role="status">Select the configured {asiChain?.label} network.</ErrorMessage>}
-                            {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
-                            {hasPending && <p role="status">Check the pending source transaction before sending again.</p>}
-
-                            {!evmAddress && <EvmWalletConnect reconnecting={evm.account.isReconnecting} />}
-                            {wrongEvmNetwork && evmChain && (
-                                <Button onClick={() => evm.switchChain.switchChain({ chainId: evmChain.chainId })} loading={evm.switchChain.isPending}>
-                                    Switch to {evmChain.label}
-                                </Button>
+                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending) && (
+                                <FieldGroup>
+                                    {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
+                                    {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
+                                    {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
+                                    {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
+                                </FieldGroup>
                             )}
-                            {evm.switchChain.isError && <ErrorMessage role="alert">{errorMessage(evm.switchChain.error)}</ErrorMessage>}
+
+                            {!evmAddress && <div><EvmWalletConnect reconnecting={evm.account.isReconnecting} /></div>}
+                            {((wrongEvmNetwork && evmChain) || evm.switchChain.isError) && (
+                                <FieldGroup>
+                                    {wrongEvmNetwork && evmChain && (
+                                        <div>
+                                            <Button onClick={() => evm.switchChain.switchChain({ chainId: evmChain.chainId })} loading={evm.switchChain.isPending}>
+                                                Switch to {evmChain.label}
+                                            </Button>
+                                        </div>
+                                    )}
+                                    {evm.switchChain.isError && <ErrorMessage role="alert">{errorMessage(evm.switchChain.error)}</ErrorMessage>}
+                                </FieldGroup>
+                            )}
 
                             {recipient && (
                                 <div>
-                                    <ChainFieldLabel>Recipient address</ChainFieldLabel>
+                                    <Label as="span">Recipient address</Label>
                                     <RecipientRow>
                                         <RecipientValue id="bridge-recipient-address">{recipient}</RecipientValue>
                                         <CopyButton dataToCopy={recipient} title="Copy recipient address" size={16} />
@@ -632,35 +673,55 @@ export const Bridge = () => {
                                 </div>
                             )}
 
-                            {available !== undefined && (
-                                <div>Available to bridge {fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</div>
-                            )}
-                            {asiSource && terms.data && (
-                                <div>Maximum ASI fee {fromAtomicAmount(terms.data.fee, source.decimals)} ASI</div>
-                            )}
-                            <AmountRow>
-                                <Input id="bridge-amount-input" label="Amount" type="text" inputMode="decimal"
-                                    value={amount} onChange={(event) => { setAmount(event.target.value); setError(""); }}
-                                    placeholder="0.0" disabled={formBusy || !validNetwork} error={amountError} />
-                                <MaxButton variant="secondary" disabled={formBusy || !validNetwork || available === undefined || available <= 0n}
-                                    onClick={() => {
-                                        if (available !== undefined) setAmount(fromAtomicAmount(available, source.decimals));
-                                        setError("");
-                                    }}>Max</MaxButton>
-                            </AmountRow>
-                            {!asiSource && evmFee.data !== undefined && (
-                                <div>Estimated {approval ? "approval" : "lock"} fee {formatEther(evmFee.data)} ETH</div>
-                            )}
-                            {!asiSource && evm.state.data && (evm.state.data.gasBalance === 0n ||
-                                (evmFee.data !== undefined && evm.state.data.gasBalance < evmFee.data)) && (
-                                <p role="status">Insufficient ETH for the source network fee.</p>
-                            )}
-                            {atomicAmount !== undefined && !amountError && (
-                                <div>Recipient gets {fromAtomicAmount(
-                                    exactBridgeAmounts(atomicAmount, source.decimals, destination.decimals).destination,
-                                    destination.decimals,
-                                )} ASI</div>
-                            )}
+                            <FieldGroup>
+                                <AmountRow>
+                                    <Input id="bridge-amount-input" label="Amount" type="text" inputMode="decimal"
+                                        value={amount} onChange={(event) => { setAmount(event.target.value); setError(""); }}
+                                        placeholder="0.0" disabled={formBusy || !validNetwork} error={amountError}
+                                        wrapperStyle={{ marginBottom: 0 }} />
+                                    <MaxButton variant="secondary" disabled={formBusy || !validNetwork || available === undefined || available <= 0n}
+                                        onClick={() => {
+                                            if (available !== undefined) setAmount(fromAtomicAmount(available, source.decimals));
+                                            setError("");
+                                        }}>Max</MaxButton>
+                                </AmountRow>
+                                {(available !== undefined || (asiSource && terms.data) ||
+                                    (!asiSource && evmFee.data !== undefined) || (atomicAmount !== undefined && !amountError)) && (
+                                    <TransferSummary>
+                                        {available !== undefined && (
+                                            <div>
+                                                <dt>Available to bridge</dt>
+                                                <dd>{fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</dd>
+                                            </div>
+                                        )}
+                                        {asiSource && terms.data && (
+                                            <div>
+                                                <dt>Maximum ASI fee</dt>
+                                                <dd>{fromAtomicAmount(terms.data.fee, source.decimals)} ASI</dd>
+                                            </div>
+                                        )}
+                                        {!asiSource && evmFee.data !== undefined && (
+                                            <div>
+                                                <dt>Estimated {approval ? "approval" : "lock"} fee</dt>
+                                                <dd>{formatEther(evmFee.data)} ETH</dd>
+                                            </div>
+                                        )}
+                                        {atomicAmount !== undefined && !amountError && (
+                                            <div>
+                                                <dt>Recipient gets</dt>
+                                                <dd>{fromAtomicAmount(
+                                                    exactBridgeAmounts(atomicAmount, source.decimals, destination.decimals).destination,
+                                                    destination.decimals,
+                                                )} ASI</dd>
+                                            </div>
+                                        )}
+                                    </TransferSummary>
+                                )}
+                                {!asiSource && evm.state.data && (evm.state.data.gasBalance === 0n ||
+                                    (evmFee.data !== undefined && evm.state.data.gasBalance < evmFee.data)) && (
+                                    <StatusText role="status">Insufficient ETH for the source network fee.</StatusText>
+                                )}
+                            </FieldGroup>
                             <ActionButtons>
                                 <LockButton id="bridge-transaction-button" onClick={() => void submit()}
                                     loading={busy || asiAction.isRunning} disabled={!ready || formBusy || !bridgeWritesEnabled}>
@@ -676,14 +737,16 @@ export const Bridge = () => {
 
             {account && (route || transfers.length > 0) && (
                 <BridgeCard>
-                    <CardHeader><CardTitle>Bridge transfers</CardTitle></CardHeader>
-                    <CardContent>
+                    <CardHeader><TransferHistoryTitle as="h2">Bridge transfers</TransferHistoryTitle></CardHeader>
+                    <BridgeCardContent>
                         {activity.isError || activity.unavailable
-                            ? <p role="status">Some transfer statuses are temporarily unavailable.</p> : null}
-                        {!transfers.length && !activity.isPending && !activity.isError && <p>No bridge transfers for this account.</p>}
+                            ? <StatusText role="status">Some transfer statuses are temporarily unavailable.</StatusText> : null}
+                        {!transfers.length && !activity.isPending && !activity.isError && <StatusText>No bridge transfers for this account.</StatusText>}
                         {(activity.hasPendingEvmSource || transfers.some((item) => !terminalTransfer(item))) && (
-                            <Button variant="secondary" size="small" loading={activity.isFetching}
-                                onClick={() => void activity.refetch()}>Check status</Button>
+                            <div>
+                                <Button variant="secondary" size="small" loading={activity.isFetching}
+                                    onClick={() => void activity.refetch()}>Check status</Button>
+                            </div>
                         )}
                         {transfers.length > 0 && <TransferList>
                             {transfers.map((item) => {
@@ -708,7 +771,7 @@ export const Bridge = () => {
                                 evm.account.chainId === chain.chainId ? evm.account.connector?.uid : undefined;
                             return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId} />;
                         })}
-                    </CardContent>
+                    </BridgeCardContent>
                 </BridgeCard>
             )}
 
