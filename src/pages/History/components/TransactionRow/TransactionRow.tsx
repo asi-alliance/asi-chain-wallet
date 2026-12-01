@@ -1,8 +1,8 @@
 import { FC } from "react";
 import styled from "styled-components";
 import { Transaction } from "types/transactions";
-import { formatTransactionAmount } from "utils/transactionUtils";
 import { formatDateParts } from "utils/formatDateParts";
+import { TransactionAmount } from "../TransactionAmount";
 import { StatusBadge, TypeBadge } from "../TransactionBadges";
 import { TransactionField } from "../TransactionField";
 
@@ -73,10 +73,7 @@ export const TransactionRow: FC<ITransactionRowProps> = ({ transaction }) => {
                 />
             </TableCell>
             <TableCell>
-                {formatTransactionAmount(
-                    transaction.amount,
-                    transaction.nativeTokenDecimals,
-                )}
+                <TransactionAmount transaction={transaction} />
             </TableCell>
             <TableCell>
                 {transaction.deployId ? (

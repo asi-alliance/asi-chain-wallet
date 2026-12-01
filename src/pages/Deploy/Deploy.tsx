@@ -40,7 +40,7 @@ const ModePanel = styled.div<{ $active: boolean }>`
 
 const DeployHeader = styled.div`
     display: flex;
-    align-items: end;
+    align-items: flex-start;
     width: 100%;
     flex-wrap: wrap;
     gap: ${({ theme }) => theme.spacing["3xl"]};
@@ -63,7 +63,7 @@ const FormRow = styled.div`
     display: flex;
     flex-wrap: wrap;
     gap: ${({ theme }) => theme.spacing.xl};
-    align-items: end;
+    align-items: flex-start;
 
     @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
         flex-direction: column;
@@ -77,7 +77,22 @@ const Label = styled.label`
     margin-bottom: ${({ theme }) => theme.control.labelGap};
     font-size: ${({ theme }) => theme.typography.size.sm};
     font-weight: 500;
+    line-height: ${({ theme }) => theme.typography.lineHeight.sm};
     color: ${({ theme }) => theme.text.primary};
+`;
+
+const DeployHeaderActions = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: ${({ theme }) => theme.spacing["3xl"]};
+    padding-top: ${({ theme }) =>
+        `calc(${theme.typography.lineHeight.sm} + ${theme.control.labelGap})`};
+
+    @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
+        flex-direction: column;
+        width: 100%;
+        padding-top: 0;
+    }
 `;
 
 enum DeployPageMods {
@@ -294,16 +309,18 @@ export const Deploy: React.FC = () => {
                                                 }
                                             />
                                         </FormRow>
-                                        {isPhloTermsError && (
-                                            <Button
-                                                variant="secondary"
-                                                disabled={isPhloTermsFetching}
-                                                onClick={() => void refetchPhloTerms()}
-                                            >
-                                                Retry loading phlo terms
-                                            </Button>
-                                        )}
-                                        <ModeWidget.Actions />
+                                        <DeployHeaderActions>
+                                            {isPhloTermsError && (
+                                                <Button
+                                                    variant="secondary"
+                                                    disabled={isPhloTermsFetching}
+                                                    onClick={() => void refetchPhloTerms()}
+                                                >
+                                                    Retry loading phlo terms
+                                                </Button>
+                                            )}
+                                            <ModeWidget.Actions />
+                                        </DeployHeaderActions>
                                     </DeployHeader>
                                     <ModeWidget.Board />
                                 </CardContent>
