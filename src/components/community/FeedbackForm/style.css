@@ -87,6 +87,10 @@ form {
     border: none !important;
 }
 
+.feedback-form fieldset {
+    min-width: 0;
+}
+
 .form-header h2 {
      color: var(--text-1-color) !important;
     font-size: 1.75rem; 
@@ -189,8 +193,10 @@ form {
 }
 
 .form-field textarea {
-    min-height: 4.375rem; 
-    max-height: 9.375rem; 
+    min-height: 4.375rem;
+    max-height: 9.375rem;
+    max-width: 100%;
+    resize: vertical;
 }
 
 .feedback-form-launcher {
