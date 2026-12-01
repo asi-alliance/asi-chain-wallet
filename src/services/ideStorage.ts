@@ -5,7 +5,7 @@ export interface IDEFile {
   name: string;
   content: string;
   folderId?: string;
-  type: 'file' | 'folder';
+  type: 'file';
   modified: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -31,7 +31,7 @@ class IDEStorageService {
   private static readonly EXAMPLES_VERSION_KEY = 'asi_wallet_ide_files_version';
   private static readonly EXAMPLES_VERSION = '1.3'; // Increment when examples change
 
-  static saveFiles(files: IDEItem[]): void {
+  static saveFiles(files: IDEItem[]): boolean {
     try {
       const serialized = JSON.stringify(files, (key, value) => {
         if (value instanceof Date) {
@@ -40,9 +40,24 @@ class IDEStorageService {
         return value;
       });
       localStorage.setItem(this.STORAGE_KEY, serialized);
+      return true;
     } catch (error) {
       console.error('Error saving IDE files:', error);
+      return false;
     }
+  }
+
+  private static saveMigratedFiles(files: IDEItem[]): boolean {
+    if (!this.saveFiles(files)) {
+      return false;
+    }
+
+    try {
+      localStorage.setItem(this.EXAMPLES_VERSION_KEY, this.EXAMPLES_VERSION);
+    } catch (error) {
+      console.error('Error saving IDE examples version:', error);
+    }
+    return true;
   }
 
   static loadFiles(): IDEItem[] {
@@ -52,12 +67,11 @@ class IDEStorageService {
 
       if (!stored) {
         const defaultFiles = this.getDefaultFiles();
-        this.saveFiles(defaultFiles);
-        localStorage.setItem(this.EXAMPLES_VERSION_KEY, this.EXAMPLES_VERSION);
+        this.saveMigratedFiles(defaultFiles);
         return defaultFiles;
       }
 
-      const parsed = JSON.parse(stored, (key, value) => {
+      const parsed: IDEItem[] = JSON.parse(stored, (key, value) => {
         if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
           return new Date(value);
         }
@@ -70,9 +84,7 @@ class IDEStorageService {
 
       // Keep the user workspace and only add the bundled examples it lacks.
       const merged = this.addMissingDefaultItems(parsed);
-      this.saveFiles(merged);
-      localStorage.setItem(this.EXAMPLES_VERSION_KEY, this.EXAMPLES_VERSION);
-      return merged;
+      return this.saveMigratedFiles(merged) ? merged : parsed;
     } catch (error) {
       console.error('Error loading IDE files:', error);
       return this.getDefaultFiles();
@@ -81,11 +93,27 @@ class IDEStorageService {
 
   private static addMissingDefaultItems(items: IDEItem[]): IDEItem[] {
     const existingIds = new Set(items.map((item) => item.id));
-    const missingExamples = this.getDefaultFiles().filter(
-      (item) => !existingIds.has(item.id),
+    const rootFoldersByName = new Map(
+      items
+        .filter((item) => item.type === 'folder' && !item.parentId)
+        .map((item) => [item.name, item.id]),
     );
+    const examplesFolderId = existingIds.has(EXAMPLES_FOLDER_ID)
+      ? EXAMPLES_FOLDER_ID
+      : rootFoldersByName.get('Examples') ?? EXAMPLES_FOLDER_ID;
+    const existingExampleNames = new Set(
+      items
+        .filter((item) => item.type === 'file' && item.folderId === examplesFolderId)
+        .map((item) => item.name),
+    );
+    const missingItems = this.getDefaultFiles()
+      .filter((item) => !existingIds.has(item.id))
+      .filter((item) => item.type === 'folder'
+        ? !rootFoldersByName.has(item.name)
+        : !existingExampleNames.has(item.name))
+      .map((item) => item.type === 'file' ? { ...item, folderId: examplesFolderId } : item);
 
-    return missingExamples.length > 0 ? [...items, ...missingExamples] : items;
+    return missingItems.length > 0 ? [...items, ...missingItems] : items;
   }
 
   static getDefaultFiles(): IDEItem[] {
@@ -212,12 +240,19 @@ new return, sha256(\`rho:crypto:sha256Hash\`) in {
         id: 'token-metadata-rho',
         name: 'token-metadata.rho',
         content: `// Read the native token metadata from the on-chain TokenMetadata contract.
-// Explore returns (name, symbol, decimals).
+// Explore returns (name, symbol, decimals) or a message if the contract is absent.
 
 new return, lookup(\`rho:registry:lookup\`), metadataCh in {
   lookup!(\`rho:system:tokenMetadata\`, *metadataCh) |
-  for (@(_, TokenMetadata) <- metadataCh) {
-    @TokenMetadata!("all", *return)
+  for (@result <- metadataCh) {
+    match result {
+      (true, TokenMetadata) => {
+        @TokenMetadata!("all", *return)
+      }
+      _ => {
+        return!("TokenMetadata is not available on this network.")
+      }
+    }
   }
 }`,
         folderId: EXAMPLES_FOLDER_ID,
@@ -287,6 +322,7 @@ new return, insert(\`rho:registry:insertArbitrary\`) in {
   static exportWorkspace(files: IDEItem[]): void {
     const workspace = {
       version: '1.0',
+      examplesVersion: this.EXAMPLES_VERSION,
       exportedAt: new Date().toISOString(),
       files: files.filter(item => item.type === 'file'),
       folders: files.filter(item => item.type === 'folder')
@@ -328,7 +364,9 @@ new return, insert(\`rho:registry:insertArbitrary\`) in {
             }))
           ];
           
-          resolve(items);
+          resolve(workspace.examplesVersion === this.EXAMPLES_VERSION
+            ? items
+            : this.addMissingDefaultItems(items));
         } catch (error) {
           reject(new Error('Failed to parse workspace file'));
         }
@@ -339,7 +377,11 @@ new return, insert(\`rho:registry:insertArbitrary\`) in {
   }
 
   static saveWorkspaceState(state: any): void {
-    localStorage.setItem(this.WORKSPACE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(this.WORKSPACE_KEY, JSON.stringify(state));
+    } catch (error) {
+      console.error('Error saving IDE workspace state:', error);
+    }
   }
 
   static loadWorkspaceState(): any {

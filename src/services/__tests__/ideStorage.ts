@@ -23,6 +23,16 @@ beforeEach(() => {
   });
 });
 
+const userFile: IDEFile = {
+  id: "user-file-1",
+  name: "my-contract.rho",
+  content: "new x in { x!(1) }",
+  type: "file",
+  modified: true,
+  createdAt: new Date("2026-11-01T10:00:00.000Z"),
+  updatedAt: new Date("2026-11-01T10:00:00.000Z"),
+};
+
 describe("IDEStorageService examples", () => {
   it("seeds every bundled example on a first visit", () => {
     const items = IDEStorageService.loadFiles();
@@ -39,15 +49,6 @@ describe("IDEStorageService examples", () => {
   });
 
   it("keeps user files and adds the new examples on a version change", () => {
-    const userFile: IDEFile = {
-      id: "user-file-1",
-      name: "my-contract.rho",
-      content: "new x in { x!(1) }",
-      type: "file",
-      modified: true,
-      createdAt: new Date("2026-11-01T10:00:00.000Z"),
-      updatedAt: new Date("2026-11-01T10:00:00.000Z"),
-    };
     storage.set(FILES_KEY, JSON.stringify([userFile]));
     storage.set(VERSION_KEY, "1.2");
 
@@ -58,6 +59,56 @@ describe("IDEStorageService examples", () => {
     ).toBe("new x in { x!(1) }");
     expect(exampleNames(items)).toContain("counter.rho");
     expect(storage.get(VERSION_KEY)).toBe("1.3");
+  });
+
+  it.each(["1.2", undefined])("retries a failed migration from version %s", (version) => {
+    const savedFiles = JSON.stringify([userFile]);
+    storage.set(FILES_KEY, savedFiles);
+    if (version) {
+      storage.set(VERSION_KEY, version);
+    }
+    setItem.mockImplementationOnce(() => {
+      throw new Error("QuotaExceededError");
+    });
+    const logError = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(IDEStorageService.loadFiles()).toEqual([userFile]);
+      expect(storage.get(FILES_KEY)).toBe(savedFiles);
+      expect(storage.get(VERSION_KEY)).toBe(version);
+      expect(IDEStorageService.loadFiles()).toContainEqual(userFile);
+      expect(storage.get(VERSION_KEY)).toBe("1.3");
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
+  it("keeps a same-named user file in a custom Examples folder", () => {
+    const folder = {
+      id: "user-examples",
+      name: "Examples",
+      type: "folder",
+      createdAt: userFile.createdAt,
+      updatedAt: userFile.updatedAt,
+    };
+    const counter = { ...userFile, name: "counter.rho", folderId: folder.id };
+    storage.set(FILES_KEY, JSON.stringify([folder, counter]));
+    storage.set(VERSION_KEY, "1.2");
+
+    const items = IDEStorageService.loadFiles();
+    expect(items.filter((item) => item.name === "Examples")).toEqual([folder]);
+    expect(fileItems(items).filter((item) => item.name === "counter.rho")).toEqual([counter]);
+    expect(fileItems(items).find((item) => item.name === "hash.rho")?.folderId).toBe(folder.id);
+  });
+
+  it.each([undefined, "1.3"])("imports a backup with examples version %s", async (examplesVersion) => {
+    storage.set(VERSION_KEY, "1.3");
+    const backup = { version: "1.0", examplesVersion, files: [userFile], folders: [] };
+    const imported = await IDEStorageService.importWorkspace(
+      new File([JSON.stringify(backup)], "workspace.json"),
+    );
+
+    expect(imported).toContainEqual(userFile);
+    expect(exampleNames(imported)).toHaveLength(examplesVersion ? 0 : 6);
   });
 
   it("does not overwrite an edited example", () => {
