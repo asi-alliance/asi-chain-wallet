@@ -18,7 +18,14 @@ const renderApp = () => {
     );
 };
 
-StorageProvider.init()
+StorageProvider.init(() => {
+    root.render(
+        <p role="status">
+            Close other ASI Wallet tabs to finish updating wallet storage.
+            This tab will continue automatically.
+        </p>,
+    );
+})
     .then(() => {
         renderApp();
     })

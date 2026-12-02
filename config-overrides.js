@@ -1,4 +1,5 @@
 const webpack = require('webpack');
+const { createRequire } = require('module');
 
 require('ts-node').register({
   transpileOnly: true,
@@ -140,6 +141,7 @@ module.exports = function override(config, env) {
     ...config.resolve.fallback,
     crypto: require.resolve('crypto-browserify'),
     stream: require.resolve('stream-browserify'),
+    string_decoder: createRequire(require.resolve('stream-browserify')).resolve('string_decoder/'),
     assert: require.resolve('assert'),
     buffer: require.resolve('buffer'),
     process: require.resolve('process/browser'),

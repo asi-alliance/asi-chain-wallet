@@ -29,3 +29,10 @@ jobs:
 
       - name: Run gate
         run: npm run gate
+
+      - name: Build production bundle
+        env:
+          CI: 'false'
+          NETWORKS: >-
+            {"BuildCheck":{"ValidatorURL":"https://validator.example.invalid","ReadOnlyURL":"https://observer.example.invalid","IndexerURL":"https://indexer.example.invalid/graphql","nodeApiProfile":"rust","nativeTokenDecimals":18}}
+        run: npm run build

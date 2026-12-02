@@ -38,10 +38,11 @@ function commitTransaction(tx: IDBTransaction): Promise<void> {
     });
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+function openDatabase(onBlocked: () => void): Promise<IDBDatabase> {
     return new Promise<IDBDatabase>((resolve, reject) => {
         const request: IDBOpenDBRequest = indexedDB.open(DB_NAME, DB_VERSION);
 
+        request.onblocked = onBlocked;
         request.onupgradeneeded = (event: IDBVersionChangeEvent) => {
             createStores((event.target as IDBOpenDBRequest).result);
         };
@@ -83,8 +84,8 @@ export class IndexedDBAdapter implements StorageAdapter {
         this.dbPromise = dbPromise;
     }
 
-    static create(): IndexedDBAdapter {
-        return new IndexedDBAdapter(openDatabase());
+    static create(onBlocked: () => void): IndexedDBAdapter {
+        return new IndexedDBAdapter(openDatabase(onBlocked));
     }
 
     private ensureOpen(): void {

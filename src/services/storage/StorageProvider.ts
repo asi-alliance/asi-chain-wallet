@@ -9,13 +9,13 @@ export class StorageProvider {
   private static status: StorageStatus = StorageStatus.Pending;
   private static initPromise: Promise<void> | null = null;
 
-  static async init(): Promise<StorageStatus> {
+  static async init(onBlocked: () => void): Promise<StorageStatus> {
     if (this.initPromise) {
       await this.initPromise;
       return this.status;
     }
 
-    this.initPromise = this.performInit();
+    this.initPromise = this.performInit(onBlocked);
     await this.initPromise;
     return this.status;
   }
@@ -24,7 +24,7 @@ export class StorageProvider {
     return this.adapter;
   }
 
-  private static async performInit(): Promise<void> {
+  private static async performInit(onBlocked: () => void): Promise<void> {
     const availability = await checkIndexedDBAvailability();
 
     if (availability === StorageStatus.Unavailable) {
@@ -35,7 +35,7 @@ export class StorageProvider {
     }
 
     try {
-      const adapter = IndexedDBAdapter.create();
+      const adapter = IndexedDBAdapter.create(onBlocked);
       await adapter.ready();
       this.adapter = adapter;
       this.status = StorageStatus.Available;
