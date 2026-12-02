@@ -134,11 +134,11 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
 | `ValidatorURL` | Yes | Validator HTTP API: deploys, transfers and the validator phlo terms |
 | `ReadOnlyURL` | Yes for a complete network | Read-only node: balances, explore and status checks |
 | `IndexerURL` | Yes for a complete network | Indexer GraphQL endpoint: transaction history |
-| `nodeApiProfile` | Recommended | Node API dialect, `scala` or `rust` (validated by the SDK). Defaults to `scala` (`DEFAULT_NODE_API_PROFILE` in the SDK) |
+| `nodeApiProfile` | Recommended | Node API dialect, `rust` or the legacy `scala` (validated by the SDK). Defaults to the Wallet default, `rust` |
 | `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
 | `name` | No | Display name. Defaults to the id |
 
-**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the Scala node. A missing profile logs a startup warning and defaults to `scala`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
+**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the legacy Scala node. A missing profile logs a startup warning and defaults to the Wallet default, `rust`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
 
 `nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page works only on networks with 8 decimals, see [Bridge Configuration](#bridge-configuration).
 
@@ -160,7 +160,7 @@ Warnings keep the app running and are reported per network:
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
-- `nodeApiProfile` is missing or unsupported: the SDK default profile `scala` is used
+- `nodeApiProfile` is missing or unsupported: the Wallet default profile, `rust`, is used
 - `nativeTokenDecimals` is present but not an integer from 0 to 18: **the whole entry is skipped**
 
 A URL is accepted when it parses as a URL, uses the `http` or `https` protocol and contains a host. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
@@ -177,7 +177,7 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 - Custom networks are added, edited and deleted on the **Network Settings** page.
 - They are stored by the SDK in **IndexedDB** together with wallets and accounts, not in `localStorage`, and are shared by every wallet on the device.
-- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `scala` and the decimals to 8, as in `NETWORKS`.
+- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `rust` and the decimals to 8, as in `NETWORKS`.
 - Changing the configuration of the currently selected custom network invalidates the cached balance, history and validator phlo terms, so all three are reloaded from the new configuration.
 - Networks from `NETWORKS` are marked as default: they are not listed on Network Settings, cannot be edited or deleted, and are always available in the network selector.
 - Clearing browser storage removes custom networks along with the wallets.
