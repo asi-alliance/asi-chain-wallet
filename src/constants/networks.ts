@@ -1,5 +1,4 @@
 import {
-    DEFAULT_NODE_API_PROFILE,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     TNetworksConfig,
 } from "@asichain/asi-wallet-sdk";
@@ -9,6 +8,7 @@ import {
     INetworksEnvIssue,
     parseNetworksEnv,
 } from "config/networksEnv";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "constants/nodeApiProfiles";
 import { SdkWalletService } from "sdk/SdkWalletService";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { Network } from "types/wallet";
@@ -19,7 +19,7 @@ export const UNCONFIGURED_NETWORK: Network = {
     validatorUrl: "",
     observerUrl: "",
     indexerUrl: "",
-    nodeApiProfile: DEFAULT_NODE_API_PROFILE,
+    nodeApiProfile: DEFAULT_WALLET_NODE_API_PROFILE,
     nativeTokenDecimals: NATIVE_TOKEN_DECIMALS_AMOUNT,
     isDefault: true,
 };

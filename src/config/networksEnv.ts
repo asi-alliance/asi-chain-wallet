@@ -1,5 +1,4 @@
 import {
-    DEFAULT_NODE_API_PROFILE,
     INetworkConfig,
     INetworkEndpoints,
     isNativeTokenDecimals,
@@ -9,6 +8,7 @@ import {
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
 import type { Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
 
@@ -107,27 +107,27 @@ const readNodeApiProfile = (
     const profile = readEntryString(entry, "nodeApiProfile", networkId, issues);
 
     if (profile === null) {
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!profile) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is missing: falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is missing: falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!isNodeApiProfile(profile)) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     return profile;

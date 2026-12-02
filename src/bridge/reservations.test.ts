@@ -6,6 +6,7 @@ import { asiBridgeSourceKey, BridgeTransfer, saveBridgeTransfer, updateBridgeTra
 
 jest.mock("@asichain/asi-wallet-sdk", () => ({
     DEFAULT_PHLO_LIMIT: 10,
+    NodeApiProfile: { SCALA: "scala", RUST: "rust" },
     fromAtomicAmount: (amount: bigint) => amount.toString(),
 }));
 
