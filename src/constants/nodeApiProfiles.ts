@@ -1,9 +1,6 @@
 import { NodeApiProfile } from "@asichain/asi-wallet-sdk";
 
-/**
- * The Wallet targets the current Rust node API by default. Scala remains
- * selectable for legacy networks, but it is no longer the default.
- */
+// TODO: Remove these constants and their usages once the SDK drops support for the Scala node API profile, as API profile selection for custom networks will no longer be needed.
 export const DEFAULT_WALLET_NODE_API_PROFILE = NodeApiProfile.RUST;
 
 export interface INodeApiProfileOption {
