@@ -554,6 +554,7 @@ export const sendTransaction = createAppAsyncThunk<
                 runRegisteredOperation(
                     {
                         kind: OperationKind.TRANSFER,
+                        walletId,
                         networkId: getState().walletsStore.selectedNetwork.id,
                         accountId,
                         stage: OperationStage.SUBMITTING,
@@ -657,6 +658,7 @@ export const deployContract = createAppAsyncThunk<
                 runRegisteredOperation(
                     {
                         kind: OperationKind.DEPLOY,
+                        walletId,
                         networkId: getState().walletsStore.selectedNetwork.id,
                         accountId,
                         stage: OperationStage.SUBMITTING,
@@ -764,6 +766,7 @@ export const bridgeLock = createAppAsyncThunk<
             runRegisteredOperation(
                 {
                     kind: OperationKind.BRIDGE_ASI_LOCK,
+                    walletId,
                     networkId: network.id,
                     accountId,
                     stage: OperationStage.SIGNING,
@@ -889,8 +892,27 @@ export const previewKeyfileImport =
 
 export const exploreDeploy =
     (term: string): TAppThunk<Promise<unknown>> =>
-    (_dispatch, _getState, { walletService }) =>
-        walletService.exploreDeploy(term);
+    (dispatch, getState, { walletService }) => {
+        const { auth, walletsStore } = getState();
+
+        return dispatch(
+            runRegisteredOperation(
+                {
+                    kind: OperationKind.EXPLORE,
+                    networkId: walletsStore.selectedNetwork.id,
+                    accountId: walletsStore.selectedAccountId,
+                    walletId: auth.activeWalletId,
+                    stage: OperationStage.SUBMITTING,
+                },
+                async (operationId) => {
+                    const result = await walletService.exploreDeploy(term);
+                    dispatch(operationSettled(operationId));
+
+                    return result;
+                },
+            ),
+        );
+    };
 
 export const getTransferGasReserve =
     (): TAppThunk<bigint> =>

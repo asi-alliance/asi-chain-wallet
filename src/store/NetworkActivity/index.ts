@@ -1,7 +1,7 @@
 import { createSelector, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { generateRandomId, NetworkId } from "@asichain/asi-wallet-sdk";
 import { RootState } from "store";
-import { logout } from "store/Auth/thunks";
+import { loginWithPassword, logout } from "store/Auth/thunks";
 import {
     IPendingOperation,
     OperationStage,
@@ -82,6 +82,16 @@ const networkActivitySlice = createSlice({
         },
     },
     extraReducers: (builder) => {
+        builder.addCase(loginWithPassword.fulfilled, (state, action) => {
+            for (const operation of Object.values(state.operations)) {
+                if (
+                    operation.walletId !== null &&
+                    operation.walletId !== action.payload.wallet.id
+                ) {
+                    delete state.operations[operation.id];
+                }
+            }
+        });
         builder.addCase(logout.fulfilled, (state) => {
             state.operations = {};
         });

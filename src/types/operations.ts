@@ -1,6 +1,7 @@
 export enum OperationKind {
     TRANSFER = "transfer",
     DEPLOY = "deploy",
+    EXPLORE = "explore",
     BRIDGE_ASI_LOCK = "bridge-asi-lock",
 }
 
@@ -14,7 +15,8 @@ interface IOperationBase {
     id: string;
     kind: OperationKind;
     networkId: string;
-    accountId: string;
+    accountId: string | null;
+    walletId: string | null;
     startedAt: number;
 }
 
@@ -31,7 +33,7 @@ export type TOperation = IPendingOperation | ISubmittedOperation;
 
 export type TOperationStart = Pick<
     IPendingOperation,
-    "kind" | "networkId" | "accountId" | "stage"
+    "kind" | "networkId" | "accountId" | "walletId" | "stage"
 >;
 
 export type TOperationStageChange =
