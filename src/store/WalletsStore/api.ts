@@ -5,8 +5,10 @@ import {
 } from "@asichain/asi-wallet-sdk";
 import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
 import { Transaction } from "types/transactions";
+import { IPhloTerms, WalletStoreState } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
+import { selectIsOperationSubmitting } from "store/NetworkActivity";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
@@ -75,6 +77,43 @@ export const walletsApi = createApi({
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
+        getPhloTerms: build.query<IPhloTerms, number>({
+            queryFn: async (phloTermsRevision, { getState, extra }) => {
+                try {
+                    const { walletsStore } = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+                    const walletService = getWalletService(extra);
+
+                    if (
+                        walletsStore.phloTermsRevision !== phloTermsRevision ||
+                        getNetworkRevision(walletsStore.selectedNetwork) !==
+                            getNetworkRevision(walletService.getActiveNetwork())
+                    ) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    }
+
+                    const phloTerms = await walletService.getPhloTerms(
+                        () => !selectIsOperationSubmitting(getState() as RootState),
+                    );
+                    const currentState = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+
+                    return currentState.walletsStore.phloTermsRevision ===
+                        phloTermsRevision
+                        ? { data: phloTerms }
+                        : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                } catch (error: unknown) {
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Failed to fetch the network phlo terms",
+                        ),
+                    };
+                }
+            },
+        }),
         getBalance: build.query<string, IAccountQueryArgs>({
             queryFn: async (
                 { accountId, networkRevision },
@@ -191,6 +230,7 @@ export const walletsApi = createApi({
 });
 
 export const {
+    useGetPhloTermsQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,

@@ -5,7 +5,6 @@ import {
     DeployStatus,
     getErrorMessage,
     isIntegerInRange,
-    DEFAULT_PHLO_PRICE,
 } from "@asichain/asi-wallet-sdk";
 import { isUnknownSubmissionOutcome } from "sdk";
 import { RootState } from "store";
@@ -17,10 +16,14 @@ import {
     selectSelectedAccountId,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
     selectSelectedNetwork,
     selectWalletByAccountId,
 } from "store/WalletsStore";
-import { useGetBalanceQuery } from "store/WalletsStore/api";
+import {
+    useGetBalanceQuery,
+    useGetPhloTermsQuery,
+} from "store/WalletsStore/api";
 import {
     deployContract,
     exploreDeploy,
@@ -29,7 +32,11 @@ import {
 import { selectIsOperationSubmitting } from "store/NetworkActivity";
 import { OperationKind } from "types/operations";
 import { IUnlockedAccountMeta } from "types/wallet";
-import { canCoverDeployCost, getDeployCostAtomic } from "utils/deployFees";
+import {
+    canCoverDeployCost,
+    getDeployCostAtomic,
+    getPhloSettingsError,
+} from "utils/deployFees";
 import { useRestoredOperation } from "./useRestoredOperation";
 import {
     IPasswordPromptProps,
@@ -109,7 +116,7 @@ export interface IUseDeployContractResponse {
     pendingPhloLimit: string;
     pendingPhloPrice: string;
     isBalanceReady: boolean;
-    isPhloLimitValid: boolean;
+    isPhloSettingsValid: boolean;
     isBlockedByAnotherChainOperation: boolean;
     submittedDeployId: string;
     submittedDeployStatus: string;
@@ -153,11 +160,14 @@ export const useDeployContract = ({
             ? selectWalletByAccountId(state, selectedAccountId)
             : null,
     );
-    const networkName = useSelector(selectSelectedNetwork).name;
+    const { name: networkName, nodeApiProfile } = useSelector(
+        selectSelectedNetwork,
+    );
     const nativeTokenDecimals = useSelector(
         selectSelectedNetworkNativeTokenDecimals,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
     const isOperationSubmitting = useSelector(selectIsOperationSubmitting);
     const { currentData: balance, isError: isBalanceError } =
         useGetBalanceQuery(
@@ -167,6 +177,17 @@ export const useDeployContract = ({
         );
 
     const isBalanceReady = balance !== undefined && !isBalanceError;
+
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+    } = useGetPhloTermsQuery(phloTermsRevision);
+    const phloSettingsError = isPhloTermsError
+        ? "The network phlo terms are unavailable"
+        : phloTerms && !isPhloTermsFetching
+          ? getPhloSettingsError(phloLimit, phloPrice, phloTerms, nodeApiProfile)
+          : "The network phlo terms are still loading";
 
     const [pendingRequest, setPendingRequest] =
         useState<TPendingRequest | null>(null);
@@ -302,6 +323,7 @@ export const useDeployContract = ({
                     accountId: pendingRequest.account.id,
                     term: pendingRequest.term,
                     phloLimit: pendingRequest.phloLimit,
+                    phloPrice: pendingRequest.phloPrice,
                     password,
                 }),
             ).unwrap();
@@ -359,23 +381,25 @@ export const useDeployContract = ({
             return;
         }
 
-        const phloLimitValue = parsePhloLimit(phloLimit);
-
-        if (phloLimitValue === null) {
+        if (phloSettingsError) {
             emit({
                 type: DeployEventTypes.DEPLOY_FAILED,
-                message: "Deploy aborted: invalid phlo limit",
+                message: `Deploy aborted: ${phloSettingsError}`,
             });
 
             return;
         }
 
-        const minGasCost = getDeployCostAtomic(phloLimitValue, phloPrice);
+        const phloLimitValue = parsePhloLimit(phloLimit);
+        const phloPriceValue = phloPrice.trim();
+        const minGasCost = phloLimitValue === null
+            ? null
+            : getDeployCostAtomic(phloLimitValue, phloPriceValue);
 
-        if (minGasCost === null || phloPrice !== String(DEFAULT_PHLO_PRICE)) {
+        if (phloLimitValue === null || minGasCost === null) {
             emit({
                 type: DeployEventTypes.DEPLOY_FAILED,
-                message: "Deploy aborted: invalid phlo price",
+                message: "Deploy aborted: invalid phlo settings",
             });
 
             return;
@@ -395,7 +419,7 @@ export const useDeployContract = ({
             term,
             fileName,
             phloLimit: phloLimitValue,
-            phloPrice,
+            phloPrice: phloPriceValue,
             nativeTokenDecimals,
             networkRevision,
             walletId,
@@ -473,7 +497,7 @@ export const useDeployContract = ({
             : phloLimit,
         pendingPhloPrice: pendingDeploy?.phloPrice ?? phloPrice,
         isBalanceReady,
-        isPhloLimitValid: parsePhloLimit(phloLimit) !== null,
+        isPhloSettingsValid: !phloSettingsError,
         isBlockedByAnotherChainOperation: isOperationSubmitting && !isProcessing,
         submittedDeployId,
         submittedDeployStatus: deployWatch?.status ?? "",
