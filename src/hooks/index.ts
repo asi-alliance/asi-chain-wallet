@@ -22,6 +22,7 @@ export { useDisposableAsync } from "./useDisposableAsync";
 export { useWalletSessionAction } from "./useWalletSessionAction";
 export { useRestoredOperation } from "./useRestoredOperation";
 export { useOperationGuard } from "./useOperationGuard";
+export { useAccountSelection } from "./useAccountSelection";
 export type {
     IOperationGuardPrompt,
     IUseOperationGuard,

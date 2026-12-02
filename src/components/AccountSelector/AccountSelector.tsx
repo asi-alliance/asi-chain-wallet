@@ -2,9 +2,12 @@ import { Select } from "components/Select";
 import { ISelectOption, ISelectProps } from "components/Select/Select";
 import { CSSProperties, ReactElement, useId, useMemo } from "react";
 import { useSelector } from "react-redux";
-import { useAppDispatch } from "store/hooks";
-import { selectAccounts, selectSelectedAccountId } from "store/WalletsStore";
-import { selectAccount } from "store/WalletsStore/thunks";
+import { selectAccounts } from "store/WalletsStore";
+import {
+    OperationInProgressModal,
+    SWITCH_ACCOUNT_OPERATION_PROMPT,
+} from "components/OperationInProgressModal";
+import { useAccountSelection } from "hooks";
 import styled from "styled-components";
 import { IUnlockedAccountMeta } from "types/wallet";
 import { FilterLabel } from "styles/sharedStyledComponents";
@@ -39,9 +42,8 @@ export const AccountSelector = ({
     label = "Account",
     ...selectProps
 }: IAccountSelectorProps): ReactElement => {
-    const dispatch = useAppDispatch();
     const accounts = useSelector(selectAccounts);
-    const selectedAccountId = useSelector(selectSelectedAccountId);
+    const { selectedAccountId, requestSelect, prompt } = useAccountSelection();
     const labelId = `account-selector-label-${useId().replace(/:/g, "")}`;
 
     const accountOptions = useMemo(
@@ -81,7 +83,7 @@ export const AccountSelector = ({
             <Select
                 id="history-filter-account-select"
                 value={selectedAccountId ?? undefined}
-                onChange={(accountId) => dispatch(selectAccount(accountId))}
+                onChange={requestSelect}
                 placeholder="Select account"
                 options={accountOptions}
                 style={{
@@ -90,6 +92,10 @@ export const AccountSelector = ({
                 }}
                 {...otherSelectProps}
                 aria-labelledby={ariaLabelledBy ?? labelId}
+            />
+            <OperationInProgressModal
+                {...prompt}
+                {...SWITCH_ACCOUNT_OPERATION_PROMPT}
             />
         </FilterGroup>
     );

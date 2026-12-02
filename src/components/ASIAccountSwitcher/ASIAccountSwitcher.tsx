@@ -1,15 +1,14 @@
 import React, { CSSProperties, useMemo } from "react";
 import { useSelector } from "react-redux";
 import { useAppDispatch } from "store/hooks";
-import { selectAccounts, selectSelectedAccountId } from "store/WalletsStore";
-import { selectAccount } from "store/WalletsStore/thunks";
+import { selectAccounts } from "store/WalletsStore";
 import { walletsApi, WalletsApiTags } from "store/WalletsStore/api";
 import { AccountSwitcher, AccountView } from "components/AccountSwitcher";
 import {
     OperationInProgressModal,
     SWITCH_ACCOUNT_OPERATION_PROMPT,
 } from "components/OperationInProgressModal";
-import { useOperationGuard } from "hooks";
+import { useAccountSelection } from "hooks";
 
 interface IASIAccountSwitcherProps {
     adaptive?: boolean;
@@ -24,7 +23,6 @@ export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
 ) => {
     const dispatch = useAppDispatch();
     const accounts = useSelector(selectAccounts);
-    const selectedAccountId = useSelector(selectSelectedAccountId);
 
     const accountViews: AccountView[] = useMemo(
         () =>
@@ -47,34 +45,20 @@ export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
         );
     };
 
-    const switchAccount = (accountId: string): void => {
-        dispatch(selectAccount(accountId));
-        refreshBalances();
-    };
-
-    const switchAccountGuard = useOperationGuard(switchAccount);
-
-    const handleSelect = (accountId: string) => {
-        if (accountId === selectedAccountId) {
-            switchAccount(accountId);
-
-            return;
-        }
-
-        switchAccountGuard.run(accountId);
-    };
+    const { selectedAccountId, requestSelect, prompt } =
+        useAccountSelection(refreshBalances);
 
     return (
         <>
             <AccountSwitcher
                 accounts={accountViews}
                 selectedId={selectedAccountId ?? undefined}
-                onSelect={handleSelect}
+                onSelect={requestSelect}
                 onOpen={refreshBalances}
                 {...props}
             />
             <OperationInProgressModal
-                {...switchAccountGuard.prompt}
+                {...prompt}
                 {...SWITCH_ACCOUNT_OPERATION_PROMPT}
             />
         </>
