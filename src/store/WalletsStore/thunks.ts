@@ -150,19 +150,6 @@ export interface IAccountUpdateNamePayload extends IAccountDefaultUpdateFieldsPa
     name: string;
 }
 
-export interface IAccountUpdateNameResponse {
-    account: IAccountMeta;
-    name: string;
-}
-
-export interface IAccountDefaultGetFieldsPayload {
-    accountId: string;
-}
-
-export interface IAccountGetBalanceResponse extends IAccountDefaultGetFieldsPayload {
-    balance: string;
-}
-
 export interface ITransferPayload {
     walletId: string;
     accountId: string;

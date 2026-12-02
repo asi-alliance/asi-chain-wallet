@@ -1,0 +1,38 @@
+name: Gate
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run gate
+        run: npm run gate
+
+      - name: Build production bundle
+        env:
+          CI: 'false'
+          NETWORKS: >-
+            {"BuildCheck":{"ValidatorURL":"https://validator.example.invalid","ReadOnlyURL":"https://observer.example.invalid","IndexerURL":"https://indexer.example.invalid/graphql","nodeApiProfile":"rust","nativeTokenDecimals":18}}
+        run: npm run build

@@ -1,0 +1,51 @@
+{
+    "$schema": "https://unpkg.com/knip@6/schema.json",
+    "entry": [
+        "src/index.tsx",
+        "src/setupTests.ts",
+        "src/**/*.test.{ts,tsx}",
+        "src/**/__tests__/**/*.{ts,tsx}",
+        "src/__mocks__/**",
+        "config-overrides.js",
+        "public/service-worker.js",
+        "public/walletconnect-error-handler.js",
+        "tests-automation/**/*.js"
+    ],
+    "project": ["src/**/*.{ts,tsx}", "public/*.js"],
+    "webdriver-io": {
+        "config": ["tests-automation/wdio.*.conf.js"]
+    },
+    "paths": {
+        "hooks/*": [
+            "src/hooks/*"
+        ],
+        "contracts/*": [
+            "src/contracts/*"
+        ],
+        "components/*": [
+            "src/components/*"
+        ],
+        "store/*": [
+            "src/store/*"
+        ],
+        "sdk/*": [
+            "src/sdk/*"
+        ]
+    },
+    "ignoreExportsUsedInFile": true,
+    "ignoreDependencies": [
+        "ajv",
+        "assert",
+        "buffer",
+        "webpack",
+        "@testing-library/user-event",
+        "@wdio/visual-service",
+        "chromedriver",
+        "selenium-webdriver",
+        "glob"
+    ],
+    "ignoreBinaries": ["eslint"],
+    "ignoreIssues": {
+        "src/components/BridgeWalletSelector/**": ["exports", "types"]
+    }
+}
