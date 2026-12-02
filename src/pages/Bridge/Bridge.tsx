@@ -468,7 +468,17 @@ export const Bridge: React.FC = () => {
 
     const isLockSubmitting = useRestoredOperation(
         OperationKind.BRIDGE_ASI_LOCK,
-        setTxHash,
+        {
+            onRestore: setTxHash,
+            onScopeChange: (): void => {
+                setPendingLock(null);
+                setShowConfirmation(false);
+
+                setTxHash("");
+                setLockError("");
+            },
+            onFailure: setLockError,
+        },
     );
 
     const busy =

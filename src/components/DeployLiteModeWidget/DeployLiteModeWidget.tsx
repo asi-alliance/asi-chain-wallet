@@ -257,6 +257,7 @@ const DeployLiteModeWidgetRoot: React.FC<IDeployLiteModeWidgetProps> = ({
 
     const handleDeployEvent = (event: TDeployEvent): void => {
         switch (event.type) {
+            case DeployEventTypes.DEPLOY_OUTPUT_CLEARED:
             case DeployEventTypes.DEPLOY_STARTED:
             case DeployEventTypes.EXPLORE_STARTED:
                 resetOutput();

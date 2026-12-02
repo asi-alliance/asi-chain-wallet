@@ -1,6 +1,7 @@
 import { TAppThunk } from "store/appThunk";
 import { operationSettled, operationStarted } from "store/NetworkActivity";
 import { TOperationStart } from "types/operations";
+import { notifySubmissionFailure } from "./helpers";
 
 export const runRegisteredOperation =
     <TResult>(
@@ -16,6 +17,8 @@ export const runRegisteredOperation =
         try {
             return await run(operationId);
         } catch (error: unknown) {
+            notifySubmissionFailure(operationId, error);
+
             dispatch(operationSettled(operationId));
 
             throw error;

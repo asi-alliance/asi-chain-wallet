@@ -43,6 +43,7 @@ const MAX_PHLO_LIMIT = Number.MAX_SAFE_INTEGER;
 
 export enum DeployEventTypes {
     DEPLOY_STARTED = "deploy-started",
+    DEPLOY_OUTPUT_CLEARED = "deploy-output-cleared",
     DEPLOY_SUBMITTED = "deploy-submitted",
     DEPLOY_STATUS = "deploy-status",
     DEPLOY_CONFIRMED = "deploy-confirmed",
@@ -54,6 +55,7 @@ export enum DeployEventTypes {
 }
 
 export type TDeployEvent =
+    | { type: DeployEventTypes.DEPLOY_OUTPUT_CLEARED }
     | { type: DeployEventTypes.DEPLOY_STARTED; fileName?: string }
     | { type: DeployEventTypes.DEPLOY_SUBMITTED; deployId: string }
     | { type: DeployEventTypes.DEPLOY_STATUS; status: DeployStatus }
@@ -202,9 +204,27 @@ export const useDeployContract = ({
 
     const isDeploySubmitting = useRestoredOperation(
         OperationKind.DEPLOY,
-        (deployId: string) => {
-            setSubmittedDeployId(deployId);
-            emit({ type: DeployEventTypes.DEPLOY_SUBMITTED, deployId });
+        {
+            onRestore: (deployId: string): void => {
+                setSubmittedDeployId(deployId);
+                emit({ type: DeployEventTypes.DEPLOY_SUBMITTED, deployId });
+            },
+            onScopeChange: (): void => {
+                setPendingRequest(null);
+                confirmationSubmittedRef.current = false;
+                setSubmittedDeployId("");
+
+                emit({ type: DeployEventTypes.DEPLOY_OUTPUT_CLEARED });
+            },
+            onFailure: (message: string, error: unknown): void => {
+                if (isUnknownSubmissionOutcome(error)) {
+                    emit({ type: DeployEventTypes.DEPLOY_UNRESOLVED, message });
+
+                    return;
+                }
+
+                emit({ type: DeployEventTypes.DEPLOY_FAILED, message });
+            },
         },
     );
 

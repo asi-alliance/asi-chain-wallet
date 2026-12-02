@@ -429,8 +429,19 @@ export const Send: React.FC = () => {
 
     const isTransferSubmitting = useRestoredOperation(
         OperationKind.TRANSFER,
-        setTxHash,
+        {
+            onRestore: setTxHash,
+            onScopeChange: (): void => {
+                setPendingTransfer(null);
+                confirmationInFlightRef.current = false;
+
+                setTxHash("");
+                setValidationError("");
+            },
+            onFailure: setValidationError,
+        },
     );
+
     const isSending = sendAction.isRunning || isTransferSubmitting;
     const isFormFrozen = !!pendingTransfer || isSending;
     const confirmationGasReserve =

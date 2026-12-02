@@ -4,6 +4,8 @@ import {
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
     selectIsNetworkSettingsLocked,
+    selectSelectedAccountId,
+    selectSelectedNetworkId,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
 import {
@@ -928,3 +930,20 @@ export const checkWalletUnlocked =
     (walletId: string): TAppThunk<boolean> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.isWalletUnlocked(walletId);
+
+export const captureWalletSelectionGuard =
+    (): TAppThunk<() => boolean> =>
+    (_dispatch, getState) => {
+        const state: RootState = getState();
+        const accountId = selectSelectedAccountId(state);
+        const networkId = selectSelectedNetworkId(state);
+
+        return (): boolean => {
+            const currentState: RootState = getState();
+
+            return (
+                selectSelectedAccountId(currentState) === accountId &&
+                selectSelectedNetworkId(currentState) === networkId
+            );
+        };
+    };
