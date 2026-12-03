@@ -365,9 +365,8 @@ export class RChainService {
                     throw new Error("Validator shard does not match the configured shard.");
                 }
                 return shard;
-            }).catch(error => {
+            }).finally(() => {
                 this.shardRequest = undefined;
-                throw error;
             });
         }
         return this.shardRequest;

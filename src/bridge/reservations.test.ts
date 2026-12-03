@@ -4,9 +4,12 @@ import { SdkWalletService } from "sdk/SdkWalletService";
 import { deserialize, serialize } from "v8";
 import { asiBridgeSourceKey, BridgeTransfer, saveBridgeTransfer, updateBridgeTransfer } from "./activity";
 
+const mockSwitchNetwork = jest.fn();
+
 jest.mock("constants/networks", () => ({ NETWORKS: [] }));
 
 jest.mock("@asichain/asi-wallet-sdk", () => ({
+    ApiClientManager: { getInstance: () => ({ switchNetwork: mockSwitchNetwork }) },
     DEFAULT_PHLO_LIMIT: 10,
     NodeApiProfile: { SCALA: "scala", RUST: "rust" },
     fromAtomicAmount: (amount: bigint) => amount.toString(),
@@ -29,6 +32,7 @@ const sdk = {
     toExactAtomicAmount: (amount: string) => BigInt(amount),
     transfer: jest.fn(),
     deploy: jest.fn(),
+    signDeploy: jest.fn(),
 };
 const wallet = new SdkWalletService();
 
@@ -40,6 +44,22 @@ beforeEach(() => {
     wallet.attachClient(sdk as unknown as Client);
     sdk.getAvailableBalance.mockResolvedValue(100n);
     sdk.getReservations.mockResolvedValue([]);
+});
+
+test("refreshes the selected SDK network before signing for the verified bridge shard", async () => {
+    let signingShard = "root";
+    mockSwitchNetwork.mockImplementation(() => { signingShard = "named"; });
+    sdk.signDeploy.mockImplementation(async ({ shardId }) => {
+        if (shardId !== signingShard) throw new Error("Signing shard differs from the selected network");
+        return { data: { shardId } };
+    });
+    const request = { walletId: "wallet", accountId: "account", term: "Nil", shardId: "named" };
+
+    await expect(wallet.signBridgeDeploy("testnet", request)).resolves.toMatchObject({ data: { shardId: "named" } });
+    expect(mockSwitchNetwork).toHaveBeenCalledWith("testnet");
+    await expect(wallet.signBridgeDeploy("internal-dev", request)).rejects.toThrow(/network changed/);
+    expect(mockSwitchNetwork).toHaveBeenCalledTimes(1);
+    expect(sdk.signDeploy).toHaveBeenCalledTimes(1);
 });
 
 test("keeps the full ASI bridge hold after SDK expiry and avoids counting a live SDK reservation twice", async () => {

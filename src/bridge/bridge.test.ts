@@ -81,6 +81,16 @@ test("validates the exact full-minimum v2 quote and fails closed on incompatible
     await expect(validateBridgeQuote(toEvm, BigInt(amount))).rejects.toThrow(/temporarily unavailable/);
 });
 
+test.each(["outbound", "inbound"])("requires an explicit ASI shard for %s bridge quotes", async (direction) => {
+    const unpinnedAsi = { ...asi, shardId: undefined };
+    const route = direction === "outbound"
+        ? { ...toEvm, source: unpinnedAsi }
+        : { ...toAsi, destination: unpinnedAsi };
+
+    await expect(validateBridgeQuote(route, 1n)).rejects.toThrow(/Configure the ASI shard/);
+    expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test("tracks older records by their actual transaction identifier and route", async () => {
     const valid = {
         source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,

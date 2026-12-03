@@ -550,11 +550,18 @@ export class SdkWalletService {
         );
     }
 
-    public signDeploy(
-        request: ISignDeployRequest,
+    public async signBridgeDeploy(
+        networkId: NetworkId,
+        request: ISignDeployRequest & { shardId: string },
         password?: string,
     ): Promise<SignedResult> {
-        return this.requireClient().signDeploy(request, password);
+        const client = this.requireClient();
+        if (client.getCurrentNetworkId() !== networkId) {
+            throw new Error("The ASI network changed. Review the transfer and try again.");
+        }
+        // Signing must use a fresh session after the bridge checks the validator and observer.
+        ApiClientManager.getInstance().switchNetwork(networkId);
+        return client.signDeploy(request, password);
     }
 
     public addTransactionReservation(

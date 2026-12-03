@@ -716,7 +716,7 @@ export const bridgeLock = ({
     }
 
     const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId);
-    const signed = await walletService.signDeploy({
+    const signed = await walletService.signBridgeDeploy(network.id, {
         walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
     }, password);
     assertCurrent();

@@ -55,7 +55,7 @@ describe("RChainService deploy submission on axios 1.x", () => {
         });
     });
 
-    it("resolves the validator shard once for repeated preparations and refreshes it for a new service", async () => {
+    it("shares an in-flight shard lookup and refreshes it for the next preparation", async () => {
         const get = jest.fn().mockResolvedValueOnce({ data: { shardId: "first" } })
             .mockResolvedValueOnce({ data: { shardId: "second" } });
         (axios.create as jest.Mock).mockImplementation(() => ({ request: requestMock(), get }));
@@ -65,10 +65,25 @@ describe("RChainService deploy submission on axios 1.x", () => {
         const prepared = await Promise.all([service.prepareDeploy("Nil", sign), service.prepareDeploy("Nil", sign)]);
         expect(prepared.map(tx => tx.webDeploy.data.shardId)).toEqual(["first", "first"]);
         expect(get).toHaveBeenCalledTimes(1);
-        await expect(createService().prepareDeploy("Nil", sign)).resolves.toMatchObject({
+        await expect(service.prepareDeploy("Nil", sign)).resolves.toMatchObject({
             webDeploy: { data: { shardId: "second" } },
         });
         expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    it("rechecks the validator after falling back to a configured shard", async () => {
+        const get = jest.fn().mockRejectedValueOnce(new Error("Status unavailable"))
+            .mockResolvedValueOnce({ data: { shardId: "other" } });
+        (axios.create as jest.Mock).mockImplementation(() => ({ request: requestMock(), get }));
+        requestMock().mockResolvedValue({ data: [{ blockNumber: 8 }] });
+        const sign = jest.fn().mockResolvedValue(signedDeploy);
+        const service = new RChainService("https://validator.test", undefined, undefined, "root");
+
+        await expect(service.prepareDeploy("Nil", sign)).resolves.toMatchObject({
+            webDeploy: { data: { shardId: "root" } },
+        });
+        await expect(service.prepareDeploy("Nil", sign)).rejects.toThrow(/does not match the configured shard/);
+        expect(sign).toHaveBeenCalledTimes(1);
     });
 
     it("surfaces an HTTP refusal with its status and body", async () => {
