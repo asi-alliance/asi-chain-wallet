@@ -160,9 +160,9 @@ const FeedbackForm = (): ReactElement | null => {
         }
     };
 
-    // if (!configured) {
-    //     return null;
-    // }
+    if (!configured) {
+        return null;
+    }
 
     return (
         <Fragment>
