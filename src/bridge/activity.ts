@@ -1,4 +1,4 @@
-import { AsiBridgeChain, BridgeChain, BridgeEnvironment, BridgeRoute, EvmBridgeChain, bridgeRouteById, routeBinding } from "./routes";
+import { AsiBridgeChain, BridgeChain, BridgeEnvironment, BridgeRoute, EvmBridgeChain, bridgeRouteById, routeBinding, withAsiShard } from "./routes";
 
 export type BridgeTransferStatus =
     | "prepared" | "pending" | "unknown" | "source-unverified" | "source-confirmed" | "source-failed"
@@ -60,7 +60,11 @@ export function transferRoute(item: BridgeTransfer): BridgeRoute | undefined {
     const stored = item.routeSnapshot;
     if (stored) return { ...stored, source: restoreChain(stored.source), destination: restoreChain(stored.destination) };
     const current = bridgeRouteById(item.environment ?? "public-testnet", item.routeId);
-    if (current && item.binding === routeBinding(current)) return current;
+    if (!current) return;
+    if (item.binding === routeBinding(current)) return current;
+    // Entries written before route snapshots may still reference the legacy default.
+    const legacy = withAsiShard(current, "root");
+    if (item.binding === routeBinding(legacy)) return legacy;
 }
 
 function environmentKey(environment: BridgeEnvironment, key: string): string {

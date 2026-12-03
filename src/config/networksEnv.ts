@@ -192,6 +192,7 @@ export const toSdkNetworkConfig = (
     ExplorerURL: network.explorerUrl,
     FaucetURL: network.faucetUrl,
     nodeApiProfile: network.nodeApiProfile,
+    shardId: network.shardId,
     nativeTokenDecimals: network.nativeTokenDecimals,
 });
 
@@ -360,6 +361,16 @@ export const parseNetworksEnv = (
             return;
         }
 
+        const { shardId } = entry;
+        if (shardId !== undefined && (typeof shardId !== "string" || !shardId.trim())) {
+            issues.push({
+                level: "error",
+                networkId,
+                message: "shardId must be a non-empty string when set",
+            });
+            return;
+        }
+
         networks.push({
             id: networkId,
             name:
@@ -375,6 +386,7 @@ export const parseNetworksEnv = (
                 readNetworkUrl(entry, "FaucetURL", networkId, issues) ||
                 undefined,
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
+            shardId: shardId?.trim(),
             nativeTokenDecimals,
             isDefault: true,
         });

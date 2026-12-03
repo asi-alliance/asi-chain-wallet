@@ -20,6 +20,7 @@ import {
     bridgeWritesEnabled,
     configuredBridgeNetworkIds,
     isBridgeEvmAddress,
+    withAsiShard,
 } from "bridge/routes";
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
@@ -458,7 +459,7 @@ export const Bridge = () => {
     const hasPending = asiSource
         ? transfers.some((item) => awaitingSource(item.status) && item.sourceKey === sourceKey)
         : activity.hasPendingEvmSource;
-    const ready = !!route && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
+    const ready = !!route && !!asiChain?.shardId && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
         !!config.data && !config.isError && !!atomicAmount && !amountError &&
         available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
         !!terms.data && !terms.isError &&
@@ -525,14 +526,14 @@ export const Bridge = () => {
             const sourceKey = bridgeSourceKey(route, sender);
             await withBridgeSourceLock(sourceKey, async () => {
                 await requireClearBridgeSource(sourceKey);
-                await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
                 let transfer: BridgeTransfer | undefined;
                 const hash = await submitEvmBridge(
                     evmLock, connectorId, approval, () => assertSelection(currentRevision),
                     approval ? undefined : {
                         prepare: async (nonce, startBlock) => {
                             const pending: BridgeTransfer = {
-                                ...newBridgeTransfer(route, account.address, atomicAmount, sender, recipient, ""),
+                                ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
                                 evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
                             };
                             await saveBridgeTransfer(pending, true);
@@ -576,6 +577,7 @@ export const Bridge = () => {
 
     const formBusy = busy || asiAction.isRunning || !!confirmation;
     const formError = error ||
+        (bridgeWritesEnabled && asiChain && !asiChain.shardId ? "Configure the ASI shard for this bridge deployment before sending." : "") ||
         (terms.isError ? errorMessage(terms.error) : "") || (balance.isError ? "ASI source balance is unavailable." : "") ||
         (evm.state.isError ? errorMessage(evm.state.error) : "") ||
         (evmFee.isError ? errorMessage(evmFee.error) : "");

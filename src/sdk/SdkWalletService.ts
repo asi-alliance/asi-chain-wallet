@@ -123,6 +123,7 @@ export class SdkWalletService {
             explorerUrl: record.config.ExplorerURL,
             faucetUrl: record.config.FaucetURL,
             nodeApiProfile: record.config.nodeApiProfile,
+            shardId: record.config.shardId,
             nativeTokenDecimals: record.config.nativeTokenDecimals,
             isDefault: record.isDefault,
         };
@@ -550,11 +551,21 @@ export class SdkWalletService {
         );
     }
 
-    public signDeploy(
-        request: ISignDeployRequest,
+    public async signBridgeDeploy(
+        networkId: NetworkId,
+        request: ISignDeployRequest & { shardId: string },
         password?: string,
     ): Promise<SignedResult> {
-        return this.requireClient().signDeploy(request, password);
+        const client = this.requireClient();
+        if (client.getCurrentNetworkId() !== networkId) {
+            throw new Error("The ASI network changed. Review the transfer and try again.");
+        }
+        const api = ApiClientManager.getInstance();
+        // Keep an active SDK operation on its current session. Signing still checks the requested shard.
+        if (!api.isNetworkBusy(networkId)) {
+            api.switchNetwork(networkId);
+        }
+        return client.signDeploy(request, password);
     }
 
     public addTransactionReservation(

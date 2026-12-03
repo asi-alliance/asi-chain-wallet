@@ -142,7 +142,7 @@ export interface INetworkFormValues {
 
 type TNetworkUrlField = keyof Omit<
     INetworkSettings,
-    "nodeApiProfile" | "nativeTokenDecimals"
+    "nodeApiProfile" | "nativeTokenDecimals" | "shardId"
 >;
 
 export type TNetworkFormFieldKey =
@@ -220,6 +220,7 @@ export const normalizeNetworkFormValues = ({
         explorerUrl: config.explorerUrl?.trim() || undefined,
         faucetUrl: config.faucetUrl?.trim() || undefined,
         nodeApiProfile: config.nodeApiProfile,
+        shardId: config.shardId,
         nativeTokenDecimals: config.nativeTokenDecimals,
     },
 });

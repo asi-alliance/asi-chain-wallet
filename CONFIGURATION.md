@@ -136,6 +136,7 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
 | `FaucetURL` | No | HTTP(S) link to show in the menu when this network is selected |
 | `BridgeBackendURL` | For bridge access | Bridge API base for the built-in `testnet` and `internal-dev` networks. See [Bridge Configuration](#bridge-configuration) |
 | `nodeApiProfile` | Recommended | Node API dialect, `rust` or the legacy `scala` (validated by the SDK). Defaults to the Wallet default, `rust` |
+| `shardId` | No | Signing shard for standard transfers and deploys. The SDK uses this value when the validator omits its shard and checks for a match when the validator reports it |
 | `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
 | `name` | No | Display name. Defaults to the id |
 
@@ -186,6 +187,8 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 ## Bridge Configuration
 
 The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
+
+For each deployment that sends transfers, set `shardId` in its `NETWORKS` entry or use `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet and `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. If both settings are present, they must agree. Both ASI nodes must report that shard before either direction can send.
 
 A bridge API base can be an HTTP(S) URL without credentials, a query string or a fragment. It can also be a same-origin path such as `/internal-bridge-api` with a reverse proxy serving that path.
 

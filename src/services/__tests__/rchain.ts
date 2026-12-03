@@ -55,6 +55,38 @@ describe("RChainService deploy submission on axios 1.x", () => {
         });
     });
 
+    it("shares an in-flight shard lookup and refreshes it for the next preparation", async () => {
+        const get = jest.fn().mockResolvedValueOnce({ data: { shardId: "first", minPhloPrice: "100000000000" } })
+            .mockResolvedValueOnce({ data: { shardId: "second", minPhloPrice: "2" } });
+        (axios.create as jest.Mock).mockImplementation(() => ({ request: requestMock(), get }));
+        requestMock().mockResolvedValue({ data: [{ blockNumber: 8 }] });
+        const sign = jest.fn().mockResolvedValue(signedDeploy);
+        const service = createService();
+        const prepared = await Promise.all([service.prepareDeploy("Nil", sign), service.prepareDeploy("Nil", sign)]);
+        expect(prepared.map(tx => tx.webDeploy.data.shardId)).toEqual(["first", "first"]);
+        expect(prepared.map(tx => tx.webDeploy.data.phloPrice)).toEqual([100_000_000_000, 100_000_000_000]);
+        expect(get).toHaveBeenCalledTimes(1);
+        await expect(service.prepareDeploy("Nil", sign)).resolves.toMatchObject({
+            webDeploy: { data: { shardId: "second", phloPrice: 2 } },
+        });
+        expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    it("rechecks the validator after falling back to a configured shard", async () => {
+        const get = jest.fn().mockRejectedValueOnce(new Error("Status unavailable"))
+            .mockResolvedValueOnce({ data: { shardId: "other" } });
+        (axios.create as jest.Mock).mockImplementation(() => ({ request: requestMock(), get }));
+        requestMock().mockResolvedValue({ data: [{ blockNumber: 8 }] });
+        const sign = jest.fn().mockResolvedValue(signedDeploy);
+        const service = new RChainService("https://validator.test", undefined, undefined, "root");
+
+        await expect(service.prepareDeploy("Nil", sign)).resolves.toMatchObject({
+            webDeploy: { data: { shardId: "root" } },
+        });
+        await expect(service.prepareDeploy("Nil", sign)).rejects.toThrow(/does not match the configured shard/);
+        expect(sign).toHaveBeenCalledTimes(1);
+    });
+
     it("surfaces an HTTP refusal with its status and body", async () => {
         requestMock().mockRejectedValue({
             response: {

@@ -19,7 +19,7 @@ import {
     saveBridgeTransfer,
     updateBridgeTransfer,
 } from "bridge/activity";
-import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled } from "bridge/routes";
+import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -705,6 +705,9 @@ export const bridgeLock = ({
         validateBridgeQuote(route, atomicAmount),
     ]);
     assertCurrent();
+    if (terms.shardId !== updatedTerms.shardId) {
+        throw new Error("The ASI shard changed. Review the transfer before signing.");
+    }
     if (terms.limit !== updatedTerms.limit || terms.price !== updatedTerms.price) {
         throw new Error("The ASI fee changed. Review the updated transfer fee before signing.");
     }
@@ -713,12 +716,13 @@ export const bridgeLock = ({
     }
 
     const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId);
-    const signed = await walletService.signDeploy({
-        walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: route.source.shardId,
+    const signed = await walletService.signBridgeDeploy(network.id, {
+        walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
     }, password);
     assertCurrent();
     const deployId = normalizeTxId("asi", signed.signature);
-    if (!deployId || signed.data.phloPrice !== terms.price.toString()) {
+    if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
+        signed.data.shardId !== updatedTerms.shardId) {
         throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
     }
     const invalidate = () => dispatch(walletsApi.util.invalidateTags([
@@ -727,7 +731,7 @@ export const bridgeLock = ({
     ]));
     const pendingAmount = atomicAmount + terms.fee;
     const transfer = {
-        ...newBridgeTransfer(route, account.address, atomicAmount, account.address, recipient, deployId),
+        ...newBridgeTransfer(withAsiShard(route, updatedTerms.shardId), account.address, atomicAmount, account.address, recipient, deployId),
         status: "prepared" as const,
         observerUrl: network.observerUrl,
         validatorUrl: network.validatorUrl,
