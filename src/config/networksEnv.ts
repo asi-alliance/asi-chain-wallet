@@ -1,6 +1,7 @@
 import {
     INetworkConfig,
     INetworkEndpoints,
+    INetworkServiceUrls,
     isNativeTokenDecimals,
     isNodeApiProfile,
     isSameNetworkConfig,
@@ -9,7 +10,7 @@ import {
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
 import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
-import type { Network } from "../types/wallet";
+import type { INetworkSettings, Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
 
 type TNetworkEnvEntry = Record<string, unknown>;
@@ -74,7 +75,7 @@ const readEntryString = (
 
 const readNetworkUrl = (
     entry: TNetworkEnvEntry,
-    field: keyof INetworkEndpoints,
+    field: keyof (INetworkEndpoints & INetworkServiceUrls),
     networkId: string,
     issues: INetworksEnvIssue[],
 ): string => {
@@ -157,10 +158,15 @@ const readNativeTokenDecimals = (
     return decimals;
 };
 
-export const toSdkNetworkConfig = (network: Network): INetworkConfig => ({
+export const toSdkNetworkConfig = (
+    network: INetworkSettings,
+): INetworkConfig => ({
     ValidatorURL: network.validatorUrl,
     ReadOnlyURL: network.observerUrl,
     IndexerURL: network.indexerUrl,
+    BridgeBackendURL: network.bridgeBackendUrl,
+    ExplorerURL: network.explorerUrl,
+    FaucetURL: network.faucetUrl,
     nodeApiProfile: network.nodeApiProfile,
     nativeTokenDecimals: network.nativeTokenDecimals,
 });
@@ -337,6 +343,15 @@ export const parseNetworksEnv = (
             validatorUrl,
             observerUrl,
             indexerUrl,
+            bridgeBackendUrl:
+                readNetworkUrl(entry, "BridgeBackendURL", networkId, issues) ||
+                undefined,
+            explorerUrl:
+                readNetworkUrl(entry, "ExplorerURL", networkId, issues) ||
+                undefined,
+            faucetUrl:
+                readNetworkUrl(entry, "FaucetURL", networkId, issues) ||
+                undefined,
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
             nativeTokenDecimals,
             isDefault: true,

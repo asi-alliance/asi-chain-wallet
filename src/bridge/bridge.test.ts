@@ -272,16 +272,34 @@ test("reports an unverified ASI outcome only after the observer finalized beyond
 
 test("selects independent bridge deployments based on the wallet network", () => {
     const previous = process.env;
+    const publicNetworkConfig = {
+        ValidatorURL: asiNodes.validatorUrl,
+        ReadOnlyURL: asiNodes.observerUrl,
+        IndexerURL: "https://indexer.example",
+        nodeApiProfile: "rust",
+        nativeTokenDecimals: 18,
+        BridgeBackendURL: "https://public.example/bridge-api",
+    };
+    const networks = {
+        testnet: publicNetworkConfig,
+        "internal-dev": {
+            ...publicNetworkConfig,
+            ValidatorURL: "https://internal-validator.example",
+            BridgeBackendURL: "https://internal.example/bridge-api",
+        },
+    };
+
     process.env = {
         ...previous,
-        REACT_APP_BRIDGE_API_BASE: "https://public.example/bridge-api",
+        NETWORKS: JSON.stringify(networks),
+        REACT_APP_BRIDGE_API_BASE: "https://legacy-public.example/bridge-api",
         REACT_APP_ASI_CHAIN_ID: "0",
         REACT_APP_ASI_BRIDGE_URI: asi.bridgeUri,
         REACT_APP_SEPOLIA_BRIDGE_ADDRESS: evm.bridge,
         REACT_APP_SEPOLIA_TOKEN_ADDRESS: evm.token,
         REACT_APP_BASE_SEPOLIA_BRIDGE_ADDRESS: evm.bridge,
         REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS: evm.token,
-        REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE: "/internal-bridge-api",
+        REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE: "https://legacy-internal.example/bridge-api",
         REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID: "0",
         REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI: "rho:id:internalfixture",
         REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_BRIDGE_ADDRESS: evm.token,
@@ -289,7 +307,12 @@ test("selects independent bridge deployments based on the wallet network", () =>
     };
     try {
         jest.isolateModules(() => {
-            const { bridgeDeploymentForNetwork, bridgeRouteById, asiNetworkMatches: matches } = require("./routes");
+            const {
+                bridgeDeploymentForNetwork,
+                bridgeRouteById,
+                configuredBridgeNetworkIds,
+                asiNetworkMatches: matches,
+            } = require("./routes");
             const network = {
                 id: "testnet", isDefault: true, nativeTokenDecimals: 18, nodeApiProfile: "rust",
                 ...asiNodes,
@@ -300,22 +323,36 @@ test("selects independent bridge deployments based on the wallet network", () =>
             ]);
             const internalNetwork = { ...network, id: "internal-dev" };
             const internal = bridgeDeploymentForNetwork(internalNetwork);
+
+            expect(configuredBridgeNetworkIds).toEqual(["testnet", "internal-dev"]);
             expect(internal.routes.map((route: BridgeRoute) => route.id)).toEqual([
                 "asi:baseSepolia", "baseSepolia:asi",
             ]);
             const route = bridgeRouteById("internal-dev", "asi:baseSepolia");
-            expect(route.apiBase).toBe("/internal-bridge-api");
+            expect(route.apiBase).toBe(networks["internal-dev"].BridgeBackendURL);
             expect(route.destination.bridge).toBe(evm.token);
             expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n });
             expect(matches(route.source, internalNetwork)).toBe(true);
             expect(matches(route.source, network)).toBe(false);
             expect(bridgeDeploymentForNetwork({ ...network, isDefault: false })).toBeUndefined();
             expect(bridgeDeploymentForNetwork({ ...network, id: "DevNet" })).toBeUndefined();
-            expect(bridgeRouteById("public-testnet", "asi:baseSepolia").apiBase).toBe("https://public.example/bridge-api");
+            expect(
+                bridgeRouteById("public-testnet", "asi:baseSepolia").apiBase,
+            ).toBe(publicNetworkConfig.BridgeBackendURL);
         });
-        process.env.REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE = "";
+
+        process.env.NETWORKS = JSON.stringify({
+            ...networks,
+            "internal-dev": {
+                ...networks["internal-dev"],
+                BridgeBackendURL: undefined,
+            },
+        });
+
         jest.isolateModules(() => {
-            const { bridgeDeployments } = require("./routes");
+            const { bridgeDeployments, configuredBridgeNetworkIds } = require("./routes");
+
+            expect(configuredBridgeNetworkIds).toEqual(["testnet"]);
             expect(bridgeDeployments["internal-dev"].routes).toEqual([]);
             expect(bridgeDeployments["public-testnet"].routes).toHaveLength(4);
         });
