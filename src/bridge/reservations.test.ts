@@ -4,6 +4,8 @@ import { SdkWalletService } from "sdk/SdkWalletService";
 import { deserialize, serialize } from "v8";
 import { asiBridgeSourceKey, BridgeTransfer, saveBridgeTransfer, updateBridgeTransfer } from "./activity";
 
+jest.mock("constants/networks", () => ({ NETWORKS: [] }));
+
 jest.mock("@asichain/asi-wallet-sdk", () => ({
     DEFAULT_PHLO_LIMIT: 10,
     NodeApiProfile: { SCALA: "scala", RUST: "rust" },

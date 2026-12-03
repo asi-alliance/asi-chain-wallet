@@ -28,14 +28,20 @@ export interface Deploy {
     timestamp: number;
 }
 
-export interface Network {
-    id: string;
-    name: string;
+export interface INetworkSettings {
     validatorUrl: string;
     observerUrl: string;
     indexerUrl: string;
+    bridgeBackendUrl?: string;
+    explorerUrl?: string;
+    faucetUrl?: string;
     nodeApiProfile: NodeApiProfile;
     nativeTokenDecimals: number;
+}
+
+export interface Network extends INetworkSettings {
+    id: string;
+    name: string;
     isDefault: boolean;
 }
 

@@ -6,6 +6,7 @@ import { useSelector } from "react-redux";
 import { VisuallyHidden } from "components/Foundation";
 import { NetworkSelector } from "components/NetworkSelector";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectNetworkExternalLinks } from "store/WalletsStore";
 
 const DesktopNavStyled = styled.nav`
     height: ${({ theme }) => theme.layout.navigationHeight};
@@ -161,17 +162,6 @@ const formatRelativeTime = (date: Date) => {
     return `${Math.floor(seconds / 86400)} days ago`;
 };
 
-const externalLinksSet = [
-    {
-        path: `${process.env.REACT_APP_EXPLORER_URL}`,
-        label: "Explorer",
-    },
-    {
-        path: `${process.env.REACT_APP_FAUCET_URL}`,
-        label: "Faucet",
-    },
-];
-
 const openExternalLink = (url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
 };
@@ -194,6 +184,7 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
 }) => {
     const navigate = useNavigate();
     const location = useLocation();
+    const externalLinks = useSelector(selectNetworkExternalLinks);
     const isNetworkOperationPending = useSelector(
         selectIsNetworkOperationPending,
     );
@@ -217,12 +208,12 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
                     </NavLink>
                 ))}
 
-                <DelimiterIcon />
+                {externalLinks.length > 0 && <DelimiterIcon />}
 
-                {externalLinksSet.map((item) => (
+                {externalLinks.map((item) => (
                     <ExternalNavLink
                         $active={false}
-                        key={item.path}
+                        key={item.label}
                         type="button"
                         className="text-1"
                         aria-label={`${item.label} (opens in a new tab)`}
