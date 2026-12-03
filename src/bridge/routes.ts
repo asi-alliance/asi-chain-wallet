@@ -94,6 +94,9 @@ interface DeploymentSettings {
     baseSepoliaToken?: string;
 }
 
+const testnet = NETWORKS.find(({ id }) => id === asiDeployments["public-testnet"].networkId);
+const internalDev = NETWORKS.find(({ id }) => id === asiDeployments["internal-dev"].networkId);
+
 function createBridgeDeployment(environment: BridgeEnvironment, settings: DeploymentSettings): BridgeDeployment {
     const { apiBase } = settings;
     const asiRouteId = readRouteId(settings.asiRouteId);
@@ -124,11 +127,10 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
 
 export const bridgeDeployments = {
     "public-testnet": createBridgeDeployment("public-testnet", {
-        apiBase: NETWORKS.find(({ id }) => id === asiDeployments["public-testnet"].networkId)
-            ?.bridgeBackendUrl,
+        apiBase: testnet?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID,
+        asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID?.trim() || testnet?.shardId,
         asiExplorerUrl: process.env.REACT_APP_BRIDGE_ASI_EXPLORER_URL,
         sepoliaBridge: process.env.REACT_APP_SEPOLIA_BRIDGE_ADDRESS,
         sepoliaToken: process.env.REACT_APP_SEPOLIA_TOKEN_ADDRESS,
@@ -136,11 +138,10 @@ export const bridgeDeployments = {
         baseSepoliaToken: process.env.REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
     "internal-dev": createBridgeDeployment("internal-dev", {
-        apiBase: NETWORKS.find(({ id }) => id === asiDeployments["internal-dev"].networkId)
-            ?.bridgeBackendUrl,
+        apiBase: internalDev?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID,
+        asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID?.trim() || internalDev?.shardId,
         asiExplorerUrl: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_EXPLORER_URL,
         sepoliaBridge: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_BRIDGE_ADDRESS,
         sepoliaToken: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_TOKEN_ADDRESS,

@@ -193,12 +193,12 @@ test("only the built-in Native18 Rust testnet passes the bridge network guard", 
 const asiNodes = { validatorUrl: "https://validator.example", observerUrl: "https://observer.example" };
 
 function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice,
-    validatorShard = "root", observerShard = validatorShard) {
+    validatorShard = "root", observerShard = validatorShard, maxPhloLimit: number | string = 20_000_000) {
     fetchMock.mockImplementation(async (path: string) => {
         const validator = path.startsWith(asiNodes.validatorUrl);
         return response({
             networkId: "ASItestnet", shardId: validator ? validatorShard : observerShard, nativeTokenDecimals: 18,
-            minPhloPrice: validator ? validatorPrice : observerPrice, maxPhloLimit: 20_000_000,
+            minPhloPrice: validator ? validatorPrice : observerPrice, maxPhloLimit,
             isValidator: validator, isReadOnly: !validator,
         });
     });
@@ -226,6 +226,20 @@ test("discovers a named shard from both nodes and enforces an optional route pin
     await expect(getAsiDeployTerms(asiNodes, asi)).rejects.toThrow(/bridge deployment/);
     serveAsiNodes("100000000000", "100000000000", "named", "other");
     await expect(getAsiDeployTerms(asiNodes, route)).rejects.toThrow(/different shards/);
+});
+
+test("checks the wallet's configured shard alongside the bridge shard", async () => {
+    const network = { ...asiNodes, shardId: "named" };
+    await expect(getAsiDeployTerms(network, asi)).rejects.toThrow(/configured for different shards/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const route = { ...asi, shardId: undefined };
+    serveAsiNodes("100000000000");
+    await expect(getAsiDeployTerms(network, route)).rejects.toThrow(/bridge deployment/);
+});
+
+test("bounds a large validator limit before converting it to a number", async () => {
+    serveAsiNodes("100000000000", undefined, "root", "root", "9007199254740993");
+    await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toMatchObject({ limit: 5_000_000_000 });
 });
 
 test("rejects a validator or observer from the other deployment despite identical network IDs", async () => {
@@ -299,6 +313,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
         IndexerURL: "https://indexer.example",
         nodeApiProfile: "rust",
         nativeTokenDecimals: 18,
+        shardId: "wallet-shard",
         BridgeBackendURL: "https://public.example/bridge-api",
     };
     const networks = {
@@ -315,6 +330,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
         NETWORKS: JSON.stringify(networks),
         REACT_APP_BRIDGE_API_BASE: "https://legacy-public.example/bridge-api",
         REACT_APP_ASI_CHAIN_ID: "0",
+        REACT_APP_BRIDGE_ASI_SHARD_ID: " ",
         REACT_APP_ASI_BRIDGE_URI: asi.bridgeUri,
         REACT_APP_SEPOLIA_BRIDGE_ADDRESS: evm.bridge,
         REACT_APP_SEPOLIA_TOKEN_ADDRESS: evm.token,
@@ -322,6 +338,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
         REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS: evm.token,
         REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE: "https://legacy-internal.example/bridge-api",
         REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID: "0",
+        REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID: "internal-shard",
         REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI: "rho:id:internalfixture",
         REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_BRIDGE_ADDRESS: evm.token,
         REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS: evm.bridge,
@@ -354,7 +371,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
             expect(route.apiBase).toBe(networks["internal-dev"].BridgeBackendURL);
             expect(NETWORKS_CONFIG["internal-dev"].BridgeBackendURL).toBeUndefined();
             expect(route.destination.bridge).toBe(evm.token);
-            expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n });
+            expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n, shardId: "internal-shard" });
             expect(matches(route.source, internalNetwork)).toBe(true);
             expect(matches(route.source, network)).toBe(false);
             expect(bridgeDeploymentForNetwork({ ...network, isDefault: false })).toBeUndefined();
@@ -362,6 +379,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
             expect(
                 bridgeRouteById("public-testnet", "asi:baseSepolia").apiBase,
             ).toBe(publicNetworkConfig.BridgeBackendURL);
+            expect(bridgeRouteById("public-testnet", "asi:baseSepolia").source.shardId).toBe("wallet-shard");
         });
 
         process.env.NETWORKS = JSON.stringify({

@@ -188,7 +188,7 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
 
-For each deployment that sends transfers, set its ASI shard using `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet or `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. The wallet requires both ASI nodes to report that shard before either direction can send.
+For each deployment that sends transfers, set `shardId` in its `NETWORKS` entry or use `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet and `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. If both settings are present, they must agree. Both ASI nodes must report that shard before either direction can send.
 
 A bridge API base can be an HTTP(S) URL without credentials, a query string or a fragment. It can also be a same-origin path such as `/internal-bridge-api` with a reverse proxy serving that path.
 

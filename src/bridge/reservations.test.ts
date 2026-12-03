@@ -5,11 +5,12 @@ import { deserialize, serialize } from "v8";
 import { asiBridgeSourceKey, BridgeTransfer, saveBridgeTransfer, updateBridgeTransfer } from "./activity";
 
 const mockSwitchNetwork = jest.fn();
+const mockIsNetworkBusy = jest.fn();
 
 jest.mock("constants/networks", () => ({ NETWORKS: [] }));
 
 jest.mock("@asichain/asi-wallet-sdk", () => ({
-    ApiClientManager: { getInstance: () => ({ switchNetwork: mockSwitchNetwork }) },
+    ApiClientManager: { getInstance: () => ({ switchNetwork: mockSwitchNetwork, isNetworkBusy: mockIsNetworkBusy }) },
     DEFAULT_PHLO_LIMIT: 10,
     NodeApiProfile: { SCALA: "scala", RUST: "rust" },
     fromAtomicAmount: (amount: bigint) => amount.toString(),
@@ -60,6 +61,15 @@ test("refreshes the selected SDK network before signing for the verified bridge 
     await expect(wallet.signBridgeDeploy("internal-dev", request)).rejects.toThrow(/network changed/);
     expect(mockSwitchNetwork).toHaveBeenCalledTimes(1);
     expect(sdk.signDeploy).toHaveBeenCalledTimes(1);
+});
+
+test("signs on a compatible busy SDK session without resetting it", async () => {
+    mockIsNetworkBusy.mockReturnValue(true);
+    sdk.signDeploy.mockResolvedValue({ data: { shardId: "named" } });
+    const request = { walletId: "wallet", accountId: "account", term: "Nil", shardId: "named" };
+    await expect(wallet.signBridgeDeploy("testnet", request)).resolves.toMatchObject({ data: { shardId: "named" } });
+    expect(mockSwitchNetwork).not.toHaveBeenCalled();
+    expect(sdk.signDeploy).toHaveBeenCalledWith(request, undefined);
 });
 
 test("keeps the full ASI bridge hold after SDK expiry and avoids counting a live SDK reservation twice", async () => {

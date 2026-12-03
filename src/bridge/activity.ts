@@ -60,15 +60,11 @@ export function transferRoute(item: BridgeTransfer): BridgeRoute | undefined {
     const stored = item.routeSnapshot;
     if (stored) return { ...stored, source: restoreChain(stored.source), destination: restoreChain(stored.destination) };
     const current = bridgeRouteById(item.environment ?? "public-testnet", item.routeId);
-    if (current && item.binding === routeBinding(current)) return current;
-    if (current) {
-        const asi = current.source.kind === "asi" ? current.source : current.destination;
-        if (asi.kind === "asi" && asi.shardId === undefined) {
-            // Entries written before route snapshots used the legacy root default.
-            const legacy = withAsiShard(current, "root");
-            if (item.binding === routeBinding(legacy)) return legacy;
-        }
-    }
+    if (!current) return;
+    if (item.binding === routeBinding(current)) return current;
+    // Entries written before route snapshots may still reference the legacy default.
+    const legacy = withAsiShard(current, "root");
+    if (item.binding === routeBinding(legacy)) return legacy;
 }
 
 function environmentKey(environment: BridgeEnvironment, key: string): string {

@@ -50,20 +50,24 @@ async function getAsiNodeStatus(base: string, chain: AsiBridgeChain, role: "vali
 }
 
 export async function getAsiDeployTerms(
-    network: Pick<Network, "validatorUrl" | "observerUrl">,
+    network: Pick<Network, "validatorUrl" | "observerUrl" | "shardId">,
     chain: AsiBridgeChain,
 ): Promise<AsiDeployTerms> {
+    if (network.shardId !== undefined && chain.shardId !== undefined && network.shardId !== chain.shardId) {
+        throw new Error("The ASI network and bridge are configured for different shards.");
+    }
+    const deployment = chain.shardId === undefined ? { ...chain, shardId: network.shardId } : chain;
     const [validator, observer] = await Promise.all([
-        getAsiNodeStatus(network.validatorUrl, chain, "validator"),
-        getAsiNodeStatus(network.observerUrl, chain, "observer"),
+        getAsiNodeStatus(network.validatorUrl, deployment, "validator"),
+        getAsiNodeStatus(network.observerUrl, deployment, "observer"),
     ]);
     if (validator.shardId !== observer.shardId) throw new Error("ASI validator and observer report different shards.");
     const price = readBridgeAmount(validator.minPhloPrice);
     const cap = readBridgeAmount(validator.maxPhloLimit ?? DEFAULT_PHLO_LIMIT);
-    if (!cap || cap > BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (!cap) {
         throw new Error("ASI validator reported invalid phlo settings.");
     }
-    const limit = Math.min(REQUESTED_PHLO_LIMIT, Number(cap));
+    const limit = cap < BigInt(REQUESTED_PHLO_LIMIT) ? Number(cap) : REQUESTED_PHLO_LIMIT;
     const deployLifespan = validator.deployLifespan;
     const terms: AsiDeployTerms = { shardId: validator.shardId, price, limit, fee: readBridgeAmount(price * BigInt(limit)) };
     if (typeof deployLifespan === "number" && Number.isSafeInteger(deployLifespan) && deployLifespan > 0) {

@@ -8,11 +8,13 @@ import { newBridgeTransfer, readBridgeTransfers, readPendingBridgeSource, requir
 import { getEvmLockStatus } from "./evm";
 import { getAsiLockStatus } from "./asi";
 import { getBridgeDelivery } from "./api";
+import { bridgeRouteById, withAsiShard } from "./routes";
 import type { BridgeRoute } from "./routes";
 
 jest.mock("./evm", () => ({ getEvmLockStatus: jest.fn() }));
 jest.mock("./asi", () => ({ getAsiLockStatus: jest.fn() }));
 jest.mock("./api", () => ({ getBridgeDelivery: jest.fn() }));
+jest.mock("./routes", () => ({ ...jest.requireActual("./routes"), bridgeRouteById: jest.fn() }));
 jest.mock("store/hooks", () => ({ useAppDispatch: () => jest.fn() }));
 jest.mock("store/WalletsStore/thunks", () => ({ releaseAsiBridgeReservation: jest.fn() }));
 
@@ -31,6 +33,16 @@ const route: BridgeRoute = {
 };
 const sender = "1111sender";
 const recipient = "0x3333333333333333333333333333333333333333";
+
+test("restores a snapshotless transfer on root after the configured shard changes", () => {
+    const legacy = newBridgeTransfer(route, sender, 1n, sender, recipient, "ab".repeat(64));
+    const { routeSnapshot: _snapshot, ...transfer } = legacy;
+    const current = withAsiShard(route, "named");
+    (bridgeRouteById as jest.Mock).mockReturnValue(current);
+    expect(transferRoute(transfer)).toEqual(route);
+    (bridgeRouteById as jest.Mock).mockReturnValue({ ...current, destination: { ...current.destination, routeId: 1 } });
+    expect(transferRoute(transfer)).toBeUndefined();
+});
 
 beforeEach(() => {
     Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: new IDBFactory() });

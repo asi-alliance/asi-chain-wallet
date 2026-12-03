@@ -721,7 +721,8 @@ export const bridgeLock = ({
     }, password);
     assertCurrent();
     const deployId = normalizeTxId("asi", signed.signature);
-    if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.shardId !== updatedTerms.shardId) {
+    if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
+        signed.data.shardId !== updatedTerms.shardId) {
         throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
     }
     const invalidate = () => dispatch(walletsApi.util.invalidateTags([

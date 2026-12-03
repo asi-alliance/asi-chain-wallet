@@ -560,8 +560,11 @@ export class SdkWalletService {
         if (client.getCurrentNetworkId() !== networkId) {
             throw new Error("The ASI network changed. Review the transfer and try again.");
         }
-        // Signing must use a fresh session after the bridge checks the validator and observer.
-        ApiClientManager.getInstance().switchNetwork(networkId);
+        const api = ApiClientManager.getInstance();
+        // Keep an active SDK operation on its current session. Signing still checks the requested shard.
+        if (!api.isNetworkBusy(networkId)) {
+            api.switchNetwork(networkId);
+        }
         return client.signDeploy(request, password);
     }
 
