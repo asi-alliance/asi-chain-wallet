@@ -123,6 +123,7 @@ export class SdkWalletService {
             explorerUrl: record.config.ExplorerURL,
             faucetUrl: record.config.FaucetURL,
             nodeApiProfile: record.config.nodeApiProfile,
+            shardId: record.config.shardId,
             nativeTokenDecimals: record.config.nativeTokenDecimals,
             isDefault: record.isDefault,
         };

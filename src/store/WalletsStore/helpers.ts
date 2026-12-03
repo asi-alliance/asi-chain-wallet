@@ -48,6 +48,7 @@ export const getNetworkRevision = ({
     observerUrl,
     indexerUrl,
     nodeApiProfile,
+    shardId,
     nativeTokenDecimals,
 }: Network): string =>
     JSON.stringify([
@@ -56,6 +57,7 @@ export const getNetworkRevision = ({
         observerUrl,
         indexerUrl,
         nodeApiProfile,
+        shardId,
         nativeTokenDecimals,
     ]);
 

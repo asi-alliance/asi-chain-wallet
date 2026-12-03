@@ -36,6 +36,7 @@ export interface INetworkSettings {
     explorerUrl?: string;
     faucetUrl?: string;
     nodeApiProfile: NodeApiProfile;
+    shardId?: string;
     nativeTokenDecimals: number;
 }
 
