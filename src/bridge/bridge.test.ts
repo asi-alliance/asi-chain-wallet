@@ -4,6 +4,7 @@ import { asiLockResult, buildAsiBridgeLock, getAsiDeployTerms, getAsiLockStatus,
 import { asiNetworkMatches } from "./routes";
 import type { AsiBridgeChain, BridgeRoute, EvmBridgeChain } from "./routes";
 import type { SignedResult } from "@asichain/asi-wallet-sdk";
+import { parseNetworksEnv } from "config/networksEnv";
 
 const asi: AsiBridgeChain = {
     kind: "asi", key: "asi", label: "ASI Testnet", decimals: 18, routeId: 0,
@@ -285,7 +286,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
         "internal-dev": {
             ...publicNetworkConfig,
             ValidatorURL: "https://internal-validator.example",
-            BridgeBackendURL: "https://internal.example/bridge-api",
+            BridgeBackendURL: "/internal-bridge-api",
         },
     };
 
@@ -313,6 +314,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
                 configuredBridgeNetworkIds,
                 asiNetworkMatches: matches,
             } = require("./routes");
+            const { NETWORKS_CONFIG } = require("constants/networks");
             const network = {
                 id: "testnet", isDefault: true, nativeTokenDecimals: 18, nodeApiProfile: "rust",
                 ...asiNodes,
@@ -330,6 +332,7 @@ test("selects independent bridge deployments based on the wallet network", () =>
             ]);
             const route = bridgeRouteById("internal-dev", "asi:baseSepolia");
             expect(route.apiBase).toBe(networks["internal-dev"].BridgeBackendURL);
+            expect(NETWORKS_CONFIG["internal-dev"].BridgeBackendURL).toBeUndefined();
             expect(route.destination.bridge).toBe(evm.token);
             expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n });
             expect(matches(route.source, internalNetwork)).toBe(true);
@@ -359,6 +362,33 @@ test("selects independent bridge deployments based on the wallet network", () =>
     } finally {
         process.env = previous;
     }
+});
+
+test.each([
+    "https://bridge.example/api?mode=test",
+    "https://bridge.example/api?",
+    "https://bridge.example/api#section",
+    "https://bridge.example/api#",
+    "https://user:password@bridge.example/api",
+    "//bridge.example/api",
+])("reports an invalid bridge base in NETWORKS", (BridgeBackendURL) => {
+    const { networks, issues } = parseNetworksEnv(JSON.stringify({
+        testnet: {
+            ValidatorURL: asiNodes.validatorUrl,
+            ReadOnlyURL: asiNodes.observerUrl,
+            IndexerURL: "https://indexer.example",
+            nodeApiProfile: "rust",
+            nativeTokenDecimals: 18,
+            BridgeBackendURL,
+        },
+    }));
+
+    expect(networks[0].bridgeBackendUrl).toBeUndefined();
+    expect(issues).toEqual([{
+        level: "warning",
+        networkId: "testnet",
+        message: expect.stringContaining("BridgeBackendURL was ignored"),
+    }]);
 });
 
 test("does not reuse a public API configuration or delivery lookup for Internal Dev", async () => {

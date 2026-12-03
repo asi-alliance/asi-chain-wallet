@@ -12,6 +12,7 @@ import {
 import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
 import type { INetworkSettings, Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
+import { readBridgeApiBase } from "./bridgeUrls";
 
 type TNetworkEnvEntry = Record<string, unknown>;
 
@@ -75,7 +76,7 @@ const readEntryString = (
 
 const readNetworkUrl = (
     entry: TNetworkEnvEntry,
-    field: keyof (INetworkEndpoints & INetworkServiceUrls),
+    field: keyof (INetworkEndpoints & Omit<INetworkServiceUrls, "BridgeBackendURL">),
     networkId: string,
     issues: INetworksEnvIssue[],
 ): string => {
@@ -98,6 +99,26 @@ const readNetworkUrl = (
     }
 
     return url;
+};
+
+const readBridgeBackendUrl = (
+    entry: TNetworkEnvEntry,
+    networkId: string,
+    issues: INetworksEnvIssue[],
+): string | undefined => {
+    const url = readEntryString(entry, "BridgeBackendURL", networkId, issues);
+    if (!url) return;
+
+    const apiBase = readBridgeApiBase(url);
+    if (!apiBase) {
+        issues.push({
+            level: "warning",
+            networkId,
+            message: "BridgeBackendURL was ignored. Use a same-origin path or an HTTP(S) URL without credentials, query parameters or a fragment.",
+        });
+    }
+
+    return apiBase;
 };
 
 const readNodeApiProfile = (
@@ -164,7 +185,10 @@ export const toSdkNetworkConfig = (
     ValidatorURL: network.validatorUrl,
     ReadOnlyURL: network.observerUrl,
     IndexerURL: network.indexerUrl,
-    BridgeBackendURL: network.bridgeBackendUrl,
+    // Relative bridge paths are used by the wallet. The SDK accepts absolute URLs.
+    BridgeBackendURL: network.bridgeBackendUrl?.startsWith("/")
+        ? undefined
+        : network.bridgeBackendUrl,
     ExplorerURL: network.explorerUrl,
     FaucetURL: network.faucetUrl,
     nodeApiProfile: network.nodeApiProfile,
@@ -343,9 +367,7 @@ export const parseNetworksEnv = (
             validatorUrl,
             observerUrl,
             indexerUrl,
-            bridgeBackendUrl:
-                readNetworkUrl(entry, "BridgeBackendURL", networkId, issues) ||
-                undefined,
+            bridgeBackendUrl: readBridgeBackendUrl(entry, networkId, issues),
             explorerUrl:
                 readNetworkUrl(entry, "ExplorerURL", networkId, issues) ||
                 undefined,
