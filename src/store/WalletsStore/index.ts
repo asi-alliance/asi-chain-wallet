@@ -32,6 +32,7 @@ import {
 import {
     addWalletToWalletsStore,
     applyActiveWalletSession,
+    getNetworkExternalLinks,
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
     toLockedWalletMeta,
@@ -374,6 +375,15 @@ export const selectSelectedAccount = (state: RootState) => {
 export const selectNetworks = (state: RootState) => state.walletsStore.networks;
 export const selectSelectedNetwork = (state: RootState) =>
     state.walletsStore.selectedNetwork;
+
+export const selectNetworkExternalLinks = createSelector(
+    [
+        (state: RootState) => selectSelectedNetwork(state).explorerUrl,
+        (state: RootState) => selectSelectedNetwork(state).faucetUrl,
+    ],
+    getNetworkExternalLinks,
+);
+
 export const selectSelectedNetworkId = (state: RootState) =>
     state.walletsStore.selectedNetwork.id;
 export const selectSelectedNetworkNativeTokenDecimals = (state: RootState) =>

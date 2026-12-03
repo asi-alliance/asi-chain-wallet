@@ -15,8 +15,12 @@ import { Label } from "components/Input/Input";
 import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
 import {
-    asiNetworkMatches, bridgeDeploymentForNetwork, bridgeNetworkIds,
-    bridgeWritesEnabled, isBridgeEvmAddress, withAsiShard,
+    asiNetworkMatches,
+    bridgeDeploymentForNetwork,
+    bridgeWritesEnabled,
+    configuredBridgeNetworkIds,
+    isBridgeEvmAddress,
+    withAsiShard,
 } from "bridge/routes";
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
@@ -32,7 +36,12 @@ import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
 import { useAppDispatch } from "store/hooks";
 import { networkOperationFinished, networkOperationStarted } from "store/NetworkActivity";
-import { selectActiveWallet, selectNetworks, selectSelectedAccount, selectSelectedNetwork, selectSelectedNetworkRevision } from "store/WalletsStore";
+import {
+    selectActiveWallet,
+    selectSelectedAccount,
+    selectSelectedNetwork,
+    selectSelectedNetworkRevision,
+} from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
 import { bridgeLock } from "store/WalletsStore/thunks";
 
@@ -306,7 +315,7 @@ export const Bridge = () => {
     const wallet = useSelector(selectActiveWallet);
     const account = useSelector(selectSelectedAccount);
     const network = useSelector(selectSelectedNetwork);
-    const hasBridgeNetworks = useSelector(selectNetworks).some((candidate) => !!bridgeDeploymentForNetwork(candidate));
+    const hasBridgeNetworks = configuredBridgeNetworkIds.length > 0;
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const [routeId, setRouteId] = useState<string>();
     const [amount, setAmount] = useState("");
@@ -588,12 +597,13 @@ export const Bridge = () => {
                             <ChainField>
                                 <Label as="span" id="bridge-network-label">ASI network</Label>
                                 <NetworkSelector id="bridge-network-select" aria-labelledby="bridge-network-label"
-                                    placeholder="Choose an ASI network" builtinNetworkIds={bridgeNetworkIds}
+                                    placeholder="Choose an ASI network"
+                                    builtinNetworkIds={configuredBridgeNetworkIds}
                                     variant="default" disabled={formBusy} onSwitchError={setError} />
                             </ChainField>
                         ) : (
                             <StatusText role="status">
-                                No ASI bridge networks are configured. Add Testnet or Internal Dev to the wallet configuration.
+                                Configure a bridge backend URL for Testnet or Internal Dev.
                             </StatusText>
                         )}
                         {hasBridgeNetworks && !canCheckRoutes && (

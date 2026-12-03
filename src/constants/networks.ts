@@ -7,9 +7,9 @@ import {
     getNetworksEnvErrorMessage,
     INetworksEnvIssue,
     parseNetworksEnv,
+    toSdkNetworkConfig,
 } from "config/networksEnv";
 import { DEFAULT_WALLET_NODE_API_PROFILE } from "constants/nodeApiProfiles";
-import { SdkWalletService } from "sdk/SdkWalletService";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { Network } from "types/wallet";
 
@@ -34,7 +34,7 @@ const buildNetworksConfig = (): TNetworksConfig => {
     const config: TNetworksConfig = {};
 
     NETWORKS.forEach((network: Network) => {
-        config[network.id] = SdkWalletService.toNetworkConfig(network);
+        config[network.id] = toSdkNetworkConfig(network);
     });
 
     return config;

@@ -108,7 +108,7 @@ The production build does not depend on it: [config-overrides.js](config-overrid
 
 [config-overrides.js](config-overrides.js) (react-app-rewired) is where the non-default build behaviour lives:
 
-- parses `.env.local` or `.env` and inlines `NETWORKS`, `NODE_ENV`, `REACT_APP_EXPLORER_URL` and `REACT_APP_FAUCET_URL` through `DefinePlugin`
+- parses `.env.local` or `.env` and inlines `NETWORKS` and `NODE_ENV` through `DefinePlugin`
 - validates `NETWORKS` with [src/config/networksEnv.ts](src/config/networksEnv.ts), loaded through `ts-node`, and throws on any error (for example duplicate networks), which aborts `npm start` and `npm run build`
 - excludes `__mocks__`, `__tests__`, `*.test.*`, `*.spec.*` and `setupTests.ts` from the compiled bundle
 - provides browser polyfills for `crypto`, `stream`, `assert`, `buffer` and `process`, and disables Node-only modules

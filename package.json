@@ -103,6 +103,11 @@
     "wdio-lambdatest-service": "^4.0.0",
     "webdriverio": "^9.18.4"
   },
+  "jest": {
+    "moduleNameMapper": {
+      "^@asichain/asi-wallet-sdk$": "<rootDir>/node_modules/@asichain/asi-wallet-sdk/dist/index.cjs"
+    }
+  },
   "browserslist": {
     "production": [
       ">0.2%",

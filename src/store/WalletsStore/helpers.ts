@@ -10,7 +10,7 @@ import {
     WalletStoreState,
 } from "types/wallet";
 import { Transaction } from "types/transactions";
-import { TransactionStatus } from "@asichain/asi-wallet-sdk";
+import { isValidUrl, TransactionStatus } from "@asichain/asi-wallet-sdk";
 
 export interface IUnlockedWalletAndAccountPathFromMeta {
     wallet: IUnlockedWalletMeta;
@@ -58,6 +58,23 @@ export const getNetworkRevision = ({
         nodeApiProfile,
         nativeTokenDecimals,
     ]);
+
+export const getNetworkExternalLinks = (
+    explorerUrl?: string,
+    faucetUrl?: string,
+): { label: string; path: string }[] => {
+    const links: { label: string; path: string }[] = [];
+
+    if (typeof explorerUrl === "string" && isValidUrl(explorerUrl)) {
+        links.push({ label: "Explorer", path: explorerUrl });
+    }
+
+    if (typeof faucetUrl === "string" && isValidUrl(faucetUrl)) {
+        links.push({ label: "Faucet", path: faucetUrl });
+    }
+
+    return links;
+};
 
 export const getUnlockedWalletAndAccountFromWalletsMeta = (
     walletsMeta: IWalletMeta[],

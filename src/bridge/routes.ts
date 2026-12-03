@@ -1,5 +1,7 @@
 import { isAddress, zeroAddress } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
+import { readHttpUrl } from "config/bridgeUrls";
+import { NETWORKS } from "constants/networks";
 import type { Network } from "types/wallet";
 
 const DECIMALS = 18;
@@ -63,26 +65,6 @@ export function isBridgeEvmAddress(value: string): value is `0x${string}` {
     return isAddress(value) && value.toLowerCase() !== zeroAddress;
 }
 
-function readHttpUrl(value?: string): string | undefined {
-    const input = value?.trim();
-    if (!input) return;
-    try {
-        const url = new URL(input);
-        if ((url.protocol === "https:" || url.protocol === "http:") &&
-            !url.username && !url.password && !url.search && !url.hash) {
-            return url.href.replace(/\/$/, "");
-        }
-    } catch {
-        return;
-    }
-}
-
-function readApiBase(value?: string): string | undefined {
-    const input = value?.trim();
-    if (input && /^\/(?!\/)[a-zA-Z0-9_/-]+$/.test(input)) return input.replace(/\/$/, "");
-    return readHttpUrl(input);
-}
-
 function evmChain(
     key: string,
     chain: typeof sepolia | typeof baseSepolia,
@@ -113,7 +95,7 @@ interface DeploymentSettings {
 }
 
 function createBridgeDeployment(environment: BridgeEnvironment, settings: DeploymentSettings): BridgeDeployment {
-    const apiBase = readApiBase(settings.apiBase);
+    const { apiBase } = settings;
     const asiRouteId = readRouteId(settings.asiRouteId);
     const bridgeUri = settings.asiBridgeUri?.trim();
     if (!apiBase || asiRouteId === undefined || !bridgeUri || !/^rho:id:[a-z0-9]+$/i.test(bridgeUri)) {
@@ -142,7 +124,8 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
 
 export const bridgeDeployments = {
     "public-testnet": createBridgeDeployment("public-testnet", {
-        apiBase: process.env.REACT_APP_BRIDGE_API_BASE,
+        apiBase: NETWORKS.find(({ id }) => id === asiDeployments["public-testnet"].networkId)
+            ?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_ASI_BRIDGE_URI,
         asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID,
@@ -153,7 +136,8 @@ export const bridgeDeployments = {
         baseSepoliaToken: process.env.REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
     "internal-dev": createBridgeDeployment("internal-dev", {
-        apiBase: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE,
+        apiBase: NETWORKS.find(({ id }) => id === asiDeployments["internal-dev"].networkId)
+            ?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI,
         asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID,
@@ -164,6 +148,10 @@ export const bridgeDeployments = {
         baseSepoliaToken: process.env.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
 };
+
+export const configuredBridgeNetworkIds = Object.values(bridgeDeployments)
+    .filter(({ apiBase }) => !!apiBase)
+    .map(({ environment }) => asiDeployments[environment].networkId);
 
 export function bridgeDeploymentForNetwork(network: Network): BridgeDeployment | undefined {
     if (!network.isDefault) return;
