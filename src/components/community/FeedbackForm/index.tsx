@@ -1,14 +1,28 @@
 import DropdownList, { OptionType } from "../DropdownList";
 import FeedbackFormTriggerIcon from "../assets/asi-feedback-logo.png";
-import { Fragment, useState, ReactElement, ChangeEvent } from "react";
+import { useState, ReactElement, ChangeEvent, Fragment } from "react";
+import { Button } from "components/Button";
+import styled from "styled-components";
 import {
     endpoints,
     FEEDBACK_FORM_SOURCE,
     SUCCESS_SCREEN_TIMEOUT,
-    MINIMUM_FEEDBACK_TEXT_LENGTH,
 } from "./meta";
 import "./style.css";
 import { getCaptchaFetch } from "utils/captchaFetch";
+
+const FeedbackFormHolder = styled.div`
+    --feedback-surface: ${({ theme }) => theme.surface};
+    --feedback-border: ${({ theme }) => theme.border};
+    --feedback-field-background: ${({ theme }) => theme.control.fieldBackground};
+    --feedback-field-border: ${({ theme }) => theme.control.fieldBorder};
+    --feedback-text: ${({ theme }) => theme.text.primary};
+    --feedback-accent: ${({ theme }) => theme.primary};
+    --feedback-hover: ${({ theme }) => theme.hoverSurface};
+    --feedback-danger: ${({ theme }) => theme.dangerText};
+    --feedback-success: ${({ theme }) => theme.success};
+    --feedback-shadow: ${({ theme }) => theme.shadow};
+`;
 
 enum FeedbackCategory {
     QUESTION = "question",
@@ -33,12 +47,16 @@ const initialFormFields: TFormFields = {
     category: FeedbackCategory.QUESTION,
 };
 
-const FeedbackForm = (): ReactElement => {
+const FeedbackForm = (): ReactElement | null => {
     const [isRequestHandling, setIsRequestHandling] = useState(false);
     const [isRequestSent, setIsRequestSent] = useState(false);
-    const [isFormDisplayed, setIsFormDisplayed] = useState<boolean>(false);
+    const [isRequestErrored, setIsRequestErrored] = useState(false);
+    const [isFormDisplayed, setIsFormDisplayed] = useState(false);
     const [formFields, setFormFields] =
         useState<TFormFields>(initialFormFields);
+
+    const configured = Boolean(endpoints.FEEDBACK);
+    const captchaFetch = configured ? getCaptchaFetch() : fetch;
 
     const options: OptionType[] = [
         { value: FeedbackCategory.QUESTION, title: "Question" },
@@ -52,8 +70,7 @@ const FeedbackForm = (): ReactElement => {
     const isSubmitAvailable =
         !!formFields.name &&
         isEmailValid(formFields.email) &&
-        !!formFields.feedback &&
-        formFields.feedback?.trim()?.length >= MINIMUM_FEEDBACK_TEXT_LENGTH &&
+        !!formFields.feedback.trim() &&
         !!formFields.category;
 
     const toggleFormVisibility = () => {
@@ -75,10 +92,6 @@ const FeedbackForm = (): ReactElement => {
         }));
     };
 
-    const resetForm = () => {
-        setFormFields(initialFormFields);
-    };
-
     const showAlert = async () => {
         setIsRequestSent(true);
 
@@ -89,8 +102,6 @@ const FeedbackForm = (): ReactElement => {
         setIsRequestSent(false);
     };
 
-    const captchaFetch = getCaptchaFetch();
-
     const sendFeedback = async () => {
         if (isRequestHandling) {
             return;
@@ -98,6 +109,8 @@ const FeedbackForm = (): ReactElement => {
 
         try {
             setIsRequestHandling(true);
+            setIsRequestErrored(false);
+
             const response = await captchaFetch(endpoints.FEEDBACK, {
                 method: "POST",
                 mode: "cors",
@@ -122,24 +135,39 @@ const FeedbackForm = (): ReactElement => {
                 throw new Error("Failed to send feedback");
             }
 
+            const result = await response.json().catch((error: unknown) => {
+                if (error instanceof SyntaxError) {
+                    return null;
+                }
+
+                throw error;
+            });
+
+            if (result?.status === "failed") {
+                throw new Error("Failed to send feedback");
+            }
+
+            setFormFields(initialFormFields);
             setIsFormDisplayed(false);
 
             await showAlert();
         } catch (error) {
             console.error("Error on feedback request:", error);
 
-            setIsFormDisplayed(false);
+            setIsRequestErrored(true);
         } finally {
-            resetForm();
-
             setIsRequestHandling(false);
         }
     };
 
+    // if (!configured) {
+    //     return null;
+    // }
+
     return (
         <Fragment>
             <div id="captchaContainer" />
-            <div className="feedback-form-holder">
+            <FeedbackFormHolder className="feedback-form-holder">
                 <div
                     className={`feedback-form ${!isFormDisplayed ? "hidden" : ""}`}
                 >
@@ -178,6 +206,7 @@ const FeedbackForm = (): ReactElement => {
                                 <label htmlFor="category">Support category</label>
                                 <DropdownList
                                     options={options}
+                                    value={formFields.category}
                                     onSelect={selectCategory}
                                 />
                             </div>
@@ -218,23 +247,20 @@ const FeedbackForm = (): ReactElement => {
                                 />
                             </div>
                         </fieldset>
-                        <div
-                            className={`submit-btn-container ${isSubmitAvailable ? "gradient-border" : ""
-                                }`}
+                        {isRequestErrored && (
+                            <div className="error-alert" role="alert">
+                                Something went wrong. Please try again.
+                            </div>
+                        )}
+                        <Button
+                            type="button"
+                            fullWidth
+                            loading={isRequestHandling}
+                            disabled={!isSubmitAvailable}
+                            onClick={sendFeedback}
                         >
-                            <button
-                                className="submit-button"
-                                type="button"
-                                disabled={!isSubmitAvailable || isRequestHandling}
-                                onClick={sendFeedback}
-                            >
-                                {isRequestHandling ? (
-                                    <span>Loading...</span>
-                                ) : (
-                                    <span>Submit</span>
-                                )}
-                            </button>
-                        </div>
+                            Submit
+                        </Button>
                     </form>
                 </div>
                 <div className={`ready-alert ${!isRequestSent ? "hidden" : ""}`}>
@@ -249,7 +275,7 @@ const FeedbackForm = (): ReactElement => {
                         <img src={FeedbackFormTriggerIcon} alt="feedback" />
                     </button>
                 </div>
-            </div>
+            </FeedbackFormHolder>
         </Fragment>
     );
 };
