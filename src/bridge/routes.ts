@@ -25,7 +25,7 @@ export interface AsiBridgeChain extends BaseBridgeChain {
     kind: "asi";
     networkId: string;
     bridgeUri: string;
-    shardId: string;
+    shardId?: string;
     minPhloPrice: bigint;
 }
 
@@ -124,7 +124,7 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
     const asi: AsiBridgeChain = {
         kind: "asi", key: "asi", ...asiDeployments[environment], routeId: asiRouteId,
         decimals: DECIMALS, bridgeUri,
-        shardId: settings.asiShardId?.trim() || "root",
+        shardId: settings.asiShardId?.trim() || undefined,
         txUrl: explorer ? (id) => `${explorer}/transaction/${encodeURIComponent(id)}` : undefined,
     };
     const evmChains = [
@@ -183,7 +183,15 @@ export function asiNetworkMatches(chain: AsiBridgeChain, network: Network): bool
 
 export function routeBinding(route: BridgeRoute): string {
     return [route.source, route.destination].map((chain) => chain.kind === "asi"
-        ? `${chain.routeId}:${chain.decimals}:${chain.networkId}:${chain.shardId}:${chain.bridgeUri}`
+        ? `${chain.routeId}:${chain.decimals}:${chain.networkId}:${chain.shardId ?? ""}:${chain.bridgeUri}`
         : `${chain.routeId}:${chain.decimals}:${chain.chainId}:${chain.bridge.toLowerCase()}:${chain.token.toLowerCase()}`
     ).join("→");
+}
+
+export function withAsiShard(route: BridgeRoute, shardId: string): BridgeRoute {
+    return {
+        ...route,
+        source: route.source.kind === "asi" ? { ...route.source, shardId } : route.source,
+        destination: route.destination.kind === "asi" ? { ...route.destination, shardId } : route.destination,
+    };
 }

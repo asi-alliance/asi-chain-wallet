@@ -16,7 +16,7 @@ import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
 import {
     asiNetworkMatches, bridgeDeploymentForNetwork, bridgeNetworkIds,
-    bridgeWritesEnabled, isBridgeEvmAddress,
+    bridgeWritesEnabled, isBridgeEvmAddress, withAsiShard,
 } from "bridge/routes";
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
@@ -517,14 +517,14 @@ export const Bridge = () => {
             const sourceKey = bridgeSourceKey(route, sender);
             await withBridgeSourceLock(sourceKey, async () => {
                 await requireClearBridgeSource(sourceKey);
-                await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
                 let transfer: BridgeTransfer | undefined;
                 const hash = await submitEvmBridge(
                     evmLock, connectorId, approval, () => assertSelection(currentRevision),
                     approval ? undefined : {
                         prepare: async (nonce, startBlock) => {
                             const pending: BridgeTransfer = {
-                                ...newBridgeTransfer(route, account.address, atomicAmount, sender, recipient, ""),
+                                ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
                                 evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
                             };
                             await saveBridgeTransfer(pending, true);

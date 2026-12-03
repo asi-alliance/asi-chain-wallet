@@ -66,13 +66,13 @@ export class RChainService {
     private readOnlyUrl: string;
     private adminUrl?: string;
     private graphqlUrl: string;
-    private shardId: string;
+    private shardRequest?: Promise<string>;
 
     constructor(
         nodeUrl: string,
         readOnlyUrl?: string,
         adminUrl?: string,
-        shardId: string = "root",
+        private readonly configuredShard?: string,
         graphqlUrl?: string,
     ) {
         if (!nodeUrl || !nodeUrl.trim()) {
@@ -91,7 +91,6 @@ export class RChainService {
         this.graphqlUrl =
             (graphqlUrl && graphqlUrl.trim()) ||
             "http://18.142.221.192:8080/v1/graphql";
-        this.shardId = shardId;
 
         // Validator client for state-changing operations (only if nodeUrl is provided)
         this.validatorClient = axios.create({
@@ -356,6 +355,24 @@ export class RChainService {
     `;
     }
 
+    private async resolveShard(): Promise<string> {
+        if (!this.shardRequest) {
+            this.shardRequest = this.validatorClient.get("/api/status").then(response => response.data?.shardId, () => undefined)
+            .then((reported: unknown) => {
+                const shard = typeof reported === "string" && reported.trim() ? reported : this.configuredShard;
+                if (!shard?.trim()) throw new Error("Validator status is missing shardId.");
+                if (this.configuredShard !== undefined && shard !== this.configuredShard) {
+                    throw new Error("Validator shard does not match the configured shard.");
+                }
+                return shard;
+            }).catch(error => {
+                this.shardRequest = undefined;
+                throw error;
+            });
+        }
+        return this.shardRequest;
+    }
+
     async prepareDeploy(
         rholangCode: string,
         sign: TDeploySigner,
@@ -373,7 +390,7 @@ export class RChainService {
             phloPrice: 1,
             validAfterBlockNumber: blockNumber,
             timestamp: Date.now(),
-            shardId: this.shardId,
+            shardId: await this.resolveShard(),
         };
 
         const signature = await sign(deployData);

@@ -181,11 +181,12 @@ test("only the built-in Native18 Rust testnet passes the bridge network guard", 
 
 const asiNodes = { validatorUrl: "https://validator.example", observerUrl: "https://observer.example" };
 
-function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice) {
+function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice,
+    validatorShard = "root", observerShard = validatorShard) {
     fetchMock.mockImplementation(async (path: string) => {
         const validator = path.startsWith(asiNodes.validatorUrl);
         return response({
-            networkId: "ASItestnet", shardId: "root", nativeTokenDecimals: 18,
+            networkId: "ASItestnet", shardId: validator ? validatorShard : observerShard, nativeTokenDecimals: 18,
             minPhloPrice: validator ? validatorPrice : observerPrice, maxPhloLimit: 20_000_000,
             isValidator: validator, isReadOnly: !validator,
         });
@@ -195,16 +196,25 @@ function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice) {
 test("takes the fee from the correct network and builds a Native18 lock with a numeric minimum", async () => {
     serveAsiNodes("100000000000");
     await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toEqual({
-        price: 100_000_000_000n, limit: 20_000_000, fee: 2_000_000_000_000_000_000n,
+        shardId: "root", price: 100_000_000_000n, limit: 20_000_000, fee: 2_000_000_000_000_000_000n,
     });
     serveAsiNodes("1");
     await expect(getAsiDeployTerms(asiNodes, {
         ...asi, label: "ASI Internal Dev", networkId: "internal-dev", minPhloPrice: 1n,
-    })).resolves.toEqual({ price: 1n, limit: 20_000_000, fee: 20_000_000n });
+    })).resolves.toEqual({ shardId: "root", price: 1n, limit: 20_000_000, fee: 20_000_000n });
     expect(buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId)).toContain(
         '(*deployId).toString().hexToBytes(), 1n',
     );
     expect(() => buildAsiBridgeLock(asi, 1n, "invalid", evm.routeId)).toThrow();
+});
+
+test("discovers a named shard from both nodes and enforces an optional route pin", async () => {
+    const route = { ...asi, shardId: undefined };
+    serveAsiNodes("100000000000", "100000000000", "named");
+    await expect(getAsiDeployTerms(asiNodes, route)).resolves.toMatchObject({ shardId: "named" });
+    await expect(getAsiDeployTerms(asiNodes, asi)).rejects.toThrow(/bridge deployment/);
+    serveAsiNodes("100000000000", "100000000000", "named", "other");
+    await expect(getAsiDeployTerms(asiNodes, route)).rejects.toThrow(/different shards/);
 });
 
 test("rejects a validator or observer from the other deployment despite identical network IDs", async () => {
