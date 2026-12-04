@@ -1,15 +1,11 @@
 import axios, { AxiosInstance } from "axios";
 import {
-    ASI_RESOURCE_POLICY_HEX,
-    createOwnerDirectOffer,
-    decodeResourcePolicyHex,
     DEFAULT_PHLO_LIMIT,
-    FIXED_FEE_REV,
+    SignerService,
     SignedResult,
 } from "@asichain/asi-wallet-sdk";
 import { ec as EC } from "elliptic";
 import { blake2b } from "blakejs";
-import { keccak256 } from "js-sha3";
 
 // Global balance cache to prevent excessive API calls
 const globalBalanceCache: Map<string, { balance: string; timestamp: number }> =
@@ -45,43 +41,19 @@ export const createPrivateKeySigner =
     (privateKey: string): TDeploySigner =>
     async (deployData: Deploy): Promise<IDeploySignature> => {
         const keyPair = new EC("secp256k1").keyFromPrivate(privateKey, "hex");
-        const offer = await createOwnerDirectOffer(
-            {
-                body: {
-                    term: deployData.term,
-                    timestamp: deployData.timestamp,
-                    validAfterBlockNumber: deployData.validAfterBlockNumber,
-                    shardId: deployData.shardId ?? "root",
-                },
-                phloLimit: deployData.phloLimit,
-                phloPrice: deployData.phloPrice,
-                genesisSchedule: decodeResourcePolicyHex(ASI_RESOURCE_POLICY_HEX).schedule,
-            },
-            {
-                publicKey: new Uint8Array(keyPair.getPublic("array")),
-                sign: (hash: Uint8Array) =>
-                    new Uint8Array(keyPair.sign(Array.from(hash), { canonical: true }).toDER()),
-            },
-            {
-                blake2b256: (data: Uint8Array) => blake2b(data, undefined, 32),
-                keccak256: (data: Uint8Array) => new Uint8Array(keccak256.arrayBuffer(data)),
-            },
+        const data = { ...deployData, shardId: deployData.shardId ?? "root" };
+        const hash = blake2b(SignerService.deployDataProtobufSerialize(data), undefined, 32);
+        return SignerService.finishDeploy(
+            data,
+            new Uint8Array(keyPair.getPublic("array")),
+            new Uint8Array(keyPair.sign(Array.from(hash), { canonical: true }).toDER()),
         );
-
-        return {
-            data: deployData,
-            deployer: keyPair.getPublic("hex"),
-            signature: Array.from(offer.signature, (byte) => byte.toString(16).padStart(2, "0")).join(""),
-            sigAlgorithm: "secp256k1",
-            deployId: offer.deployIdHex,
-            deployDataProtoBase64: offer.deployDataProtoBase64,
-        };
     };
 
-export const BRIDGE_LOCK_PHLO_LIMIT: number = 5_000_000_000;
+export const BRIDGE_LOCK_PHLO_LIMIT: number = DEFAULT_PHLO_LIMIT;
 export const BRIDGE_LOCK_PHLO_PRICE: number = 1;
 export const BRIDGE_LOCK_MAX_GAS_COST: bigint =
-    BigInt(BRIDGE_LOCK_PHLO_LIMIT) * BigInt(BRIDGE_LOCK_PHLO_PRICE) + BigInt(FIXED_FEE_REV);
+    BigInt(BRIDGE_LOCK_PHLO_LIMIT) * BigInt(BRIDGE_LOCK_PHLO_PRICE);
 
 export class RChainService {
     private validatorClient: AxiosInstance;
@@ -245,20 +217,15 @@ export class RChainService {
             return cached.balance;
         }
 
-        const checkBalanceRho = `
-      new return, rl(\`rho:registry:lookup\`), ASIVaultCh, vaultCh in {
-        rl!(\`rho:rchain:asiVault\`, *ASIVaultCh) |
-        for (@(_, ASIVault) <- ASIVaultCh) {
-          @ASIVault!("findOrCreate", "${revAddress}", *vaultCh) |
-          for (@maybeVault <- vaultCh) {
-            match maybeVault {
-              (true, vault) => @vault!("balance", *return)
-              (false, err)  => return!(err)
+        const checkBalanceRho = `new return, wallet(\`rho:rev:wallet\`), balanceCh in {
+            wallet!("balance", ${JSON.stringify(revAddress)}, *balanceCh) |
+            for (@result <- balanceCh) {
+                match result {
+                    (true, balance) => return!(balance)
+                    (false, reason) => return!(reason)
+                }
             }
-          }
-        }
-      }
-    `;
+        }`;
 
         try {
             const result = await this.exploreDeployData(checkBalanceRho);
@@ -367,14 +334,12 @@ export class RChainService {
           deployerId(\`rho:system:deployerId\`),
           rl(\`rho:registry:lookup\`),
           VaultAddress(\`rho:vault:address\`),
-          SystemVaultCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
-        rl!(\`rho:vault:system\`, *SystemVaultCh) |
+          bridgeCh, fromAddrCh, ret in {
         rl!(\`${bridgeUri}\`, *bridgeCh) |
-        for (@(_, SystemVault) <- SystemVaultCh; bridge <- bridgeCh) {
+        for (bridge <- bridgeCh) {
           VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
-          @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
-          for (@fromAddr <- fromAddrCh; fromAuthKey <- fromAuthKeyCh) {
-            bridge!("lock", (fromAddr, ${amountBaseUnits}, "${recipient}", ${destChainId}), *fromAuthKey, *ret) |
+          for (@fromAddr <- fromAddrCh) {
+            bridge!("lock", (fromAddr, ${amountBaseUnits}, "${recipient}", ${destChainId}, (*deployId).toString().hexToBytes()), *deployerId, *ret) |
             for (@result <- ret) { deployId!(result) }
           }
         }
@@ -431,8 +396,21 @@ export class RChainService {
         try {
             let result;
             try {
-                result = await this.rnodeHttp("deploy/offered", {
-                    deployDataProtoBase64: signedDeploy.deployDataProtoBase64,
+                const verified = SignerService.finishDeploy(
+                    signedDeploy.data,
+                    Uint8Array.from(signedDeploy.deployer.match(/.{2}/g) ?? [], (byte) => parseInt(byte, 16)),
+                    Uint8Array.from(signedDeploy.signature.match(/.{2}/g) ?? [], (byte) => parseInt(byte, 16)),
+                );
+                if (signedDeploy.sigAlgorithm !== verified.sigAlgorithm ||
+                    signedDeploy.deployId !== verified.deployId ||
+                    signedDeploy.deployDataProtoBase64 !== verified.deployDataProtoBase64) {
+                    throw new Error("Signed deploy bytes or identity do not match the request");
+                }
+                result = await this.rnodeHttp("deploy", {
+                    data: verified.data,
+                    deployer: verified.deployer,
+                    signature: verified.signature,
+                    sigAlgorithm: verified.sigAlgorithm,
                 });
             } catch (error: any) {
                 console.error("Deploy failed to send:", error);

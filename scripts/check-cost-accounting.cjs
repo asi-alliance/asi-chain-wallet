@@ -12,23 +12,35 @@ async function main() {
     service.rnodeHttp = async (path, data) => {
         requests.push({ path, data });
         if (path === "blocks/1") return [{ blockInfo: { blockNumber: 42 } }];
-        if (path === "deploy/offered") return prepared.deployId;
+        if (path === "deploy") return prepared.deployId;
         throw new Error(`Unexpected request: ${path}`);
     };
     const sign = createPrivateKeySigner("42".repeat(32));
     const prepared = await service.prepareDeploy("Nil", sign);
-    assert.match(prepared.deployId, /^[0-9a-f]{64}$/);
-    assert.notEqual(prepared.deployId, prepared.webDeploy.signature);
+    assert.match(prepared.deployId, /^30[0-9a-f]+$/);
+    assert.equal(prepared.deployId, prepared.webDeploy.signature);
     assert.equal(prepared.webDeploy.data.validAfterBlockNumber, 42);
     assert.equal(prepared.webDeploy.data.phloLimit, DEFAULT_PHLO_LIMIT);
     assert.ok(Buffer.from(prepared.webDeploy.deployDataProtoBase64, "base64").length > 0);
     await service.submitDeploy(prepared.webDeploy);
     assert.deepEqual(requests[1], {
-        path: "deploy/offered",
-        data: { deployDataProtoBase64: prepared.webDeploy.deployDataProtoBase64 },
+        path: "deploy",
+        data: {
+            data: prepared.webDeploy.data,
+            deployer: prepared.webDeploy.deployer,
+            signature: prepared.webDeploy.signature,
+            sigAlgorithm: prepared.webDeploy.sigAlgorithm,
+        },
     });
-    assert.equal(BRIDGE_LOCK_MAX_GAS_COST, 5000000001n);
-    service.exploreDeployData = async () => [{ ExprBigInt: { data: "9007199254740993" } }];
+    assert.equal(BRIDGE_LOCK_MAX_GAS_COST, BigInt(DEFAULT_PHLO_LIMIT));
+    const requestCount = requests.length;
+    await assert.rejects(service.submitDeploy({ ...prepared.webDeploy, deployId: "00" }), /identity/);
+    assert.equal(requests.length, requestCount);
+    service.exploreDeployData = async (term) => {
+        assert.match(term, /rho:rev:wallet/);
+        assert.doesNotMatch(term, /findOrCreate/);
+        return [{ ExprInt: { data: "9007199254740993" } }];
+    };
     assert.equal(await service.getBalance("fixture", true), "9007199254740993");
     console.log("Cost-accounting adapter checks passed.");
 }

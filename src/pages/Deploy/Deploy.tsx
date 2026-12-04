@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
-import { DEFAULT_PHLO_PRICE, isIntegerInRange } from "@asichain/asi-wallet-sdk";
+import { DEFAULT_PHLO_LIMIT, DEFAULT_PHLO_PRICE, isIntegerInRange } from "@asichain/asi-wallet-sdk";
 import { RootState } from "store";
 import {
     selectAccountById,
@@ -78,8 +78,6 @@ enum DeployPageMods {
     PRO = "pro",
 }
 
-const DEFAULT_PHLO_LIMIT = "100000000";
-
 const deployPageModsOptions: ISelectOption[] = [
     {
         id: DeployPageMods.LITE,
@@ -121,7 +119,7 @@ export const Deploy: React.FC = () => {
         DeployPageMods.LITE,
     );
     const [hasOpenedPro, setHasOpenedPro] = useState(false);
-    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT);
+    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT.toString());
     const modeFocusPendingRef = useRef(false);
 
     useLayoutEffect(() => {
