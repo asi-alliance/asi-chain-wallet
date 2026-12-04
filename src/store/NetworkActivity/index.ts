@@ -8,6 +8,7 @@ import {
     IPendingOperation,
     OperationKind,
     OperationStage,
+    TEvmApprovalIssue,
     TOperation,
     TOperationLookup,
     TOperationStageChange,
@@ -17,6 +18,7 @@ import {
 interface NetworkActivityState {
     busyNetworkIds: NetworkId[];
     operations: Record<string, TOperation>;
+    evmApprovalIssues: Partial<Record<string, TEvmApprovalIssue>>;
 }
 
 interface INetworkBusyChangedPayload {
@@ -27,6 +29,7 @@ interface INetworkBusyChangedPayload {
 const initialState: NetworkActivityState = {
     busyNetworkIds: [],
     operations: {},
+    evmApprovalIssues: {},
 };
 
 const isBridgeOperation = (operation: TOperation): boolean =>
@@ -87,6 +90,37 @@ const networkActivitySlice = createSlice({
         },
         operationSettled: (state, action: PayloadAction<string>) => {
             delete state.operations[action.payload];
+        },
+        evmApprovalNonceObserved: (
+            state,
+            action: PayloadAction<{ id: string; nonce: number }>,
+        ) => {
+            const { id, nonce } = action.payload;
+            const operation = state.operations[id];
+
+            if (operation?.stage === OperationStage.AWAITING_EVM_APPROVAL) {
+                operation.nonce = nonce;
+            }
+        },
+        evmApprovalFinished: (
+            state,
+            action: PayloadAction<{ id: string; issue?: TEvmApprovalIssue }>,
+        ) => {
+            const { id, issue } = action.payload;
+            const operation = state.operations[id];
+
+            if (operation?.stage !== OperationStage.AWAITING_EVM_APPROVAL) {
+                return;
+            }
+
+            if (issue) {
+                state.evmApprovalIssues[operation.scope] = issue;
+            }
+
+            delete state.operations[id];
+        },
+        evmApprovalIssueCleared: (state, action: PayloadAction<string>) => {
+            delete state.evmApprovalIssues[action.payload];
         },
     },
     extraReducers: (builder) => {
@@ -155,8 +189,13 @@ export const selectHasEvmApprovalInProgress = (
         (operation: TOperation) =>
             operation.kind === OperationKind.BRIDGE_EVM_APPROVE &&
             operation.networkId === networkId &&
-            operation.accountId === accountId,
+            operation.accountId?.toLowerCase() === accountId.toLowerCase(),
     );
+
+export const selectEvmApprovalIssue = (
+    state: RootState,
+    scope: string,
+): TEvmApprovalIssue | undefined => state.networkActivity.evmApprovalIssues[scope];
 
 const selectHasRegisteredOperations = (state: RootState): boolean =>
     Object.keys(state.networkActivity.operations).length > 0;
@@ -207,6 +246,9 @@ export const {
     operationStarted,
     operationStageChanged,
     operationSettled,
+    evmApprovalNonceObserved,
+    evmApprovalFinished,
+    evmApprovalIssueCleared,
 } = networkActivitySlice.actions;
 
 export default networkActivitySlice.reducer;

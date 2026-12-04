@@ -7,10 +7,12 @@ import {
 } from "bridge/activity";
 import { BridgeDeliveryScan, getBridgeDelivery } from "bridge/api";
 import { getAsiLockStatus } from "bridge/asi";
-import { getEvmLockStatus, waitForEvmApproval } from "bridge/evm";
+import { getEvmLockStatus, observeEvmApproval } from "bridge/evm";
 import { BridgeEnvironment } from "bridge/routes";
 import { useAppDispatch } from "store/hooks";
 import {
+    evmApprovalFinished,
+    evmApprovalNonceObserved,
     operationSettled,
     selectBridgeSourceOperations,
     selectEvmApprovalsAwaitingReceipt,
@@ -75,24 +77,47 @@ export const useBridgeOperationTracking = (): void => {
     const queryClient = useQueryClient();
     const scans = useRef(new Map<string, BridgeDeliveryScan>());
 
+    useEffect(() => {
+        const timers = approvals.map(({ id, expiresAt }) =>
+            window.setTimeout(() => {
+                dispatch(evmApprovalFinished({ id, issue: "unverified" }));
+            }, Math.max(0, expiresAt - Date.now())),
+        );
+
+        return () => {
+            timers.forEach((timer) => window.clearTimeout(timer));
+        };
+    }, [approvals, dispatch]);
+
     useQueries({
-        queries: approvals.map(({ id, chainId, transactionId }) => ({
-            queryKey: ["bridge-approval-tracking", id],
+        queries: approvals.map((operation) => ({
+            queryKey: ["bridge-approval-tracking", operation.id],
             queryFn: async () => {
-                const confirmed = await waitForEvmApproval(
-                    chainId,
-                    transactionId,
-                );
+                const { id, chainId, expiresAt } = operation;
 
-                dispatch(operationSettled(id));
+                if (Date.now() >= expiresAt) {
+                    dispatch(evmApprovalFinished({ id, issue: "unverified" }));
 
-                if (confirmed) {
+                    return null;
+                }
+
+                const result = await observeEvmApproval(operation, (nonce) => {
+                    dispatch(evmApprovalNonceObserved({ id, nonce }));
+                });
+
+                if (Date.now() >= expiresAt) {
+                    dispatch(evmApprovalFinished({ id, issue: "unverified" }));
+                } else if (result === "failed") {
+                    dispatch(evmApprovalFinished({ id, issue: result }));
+                } else if (result === "confirmed") {
+                    dispatch(evmApprovalFinished({ id }));
+
                     void queryClient.invalidateQueries({
                         queryKey: ["bridge-evm", chainId],
                     });
                 }
 
-                return confirmed;
+                return result ?? null;
             },
             refetchInterval: 6_000,
             refetchIntervalInBackground: true,

@@ -40,11 +40,23 @@ export interface IBridgeSourceOperation extends IOperationBase {
     bridgeTransferId: string;
 }
 
-export interface IEvmApprovalOperation extends IOperationBase {
-    stage: OperationStage.AWAITING_EVM_APPROVAL;
+export interface IEvmApprovalTracking {
+    scope: string;
     chainId: EvmBridgeChain["chainId"];
     transactionId: `0x${string}`;
+    sender: `0x${string}`;
+    token: `0x${string}`;
+    input: `0x${string}`;
+    startBlock: string;
+    expiresAt: number;
 }
+
+export interface IEvmApprovalOperation extends IOperationBase, IEvmApprovalTracking {
+    stage: OperationStage.AWAITING_EVM_APPROVAL;
+    nonce?: number;
+}
+
+export type TEvmApprovalIssue = "failed" | "unverified";
 
 export type TOperation =
     | IPendingOperation
@@ -61,7 +73,7 @@ export type TOperationStageChange =
     | Pick<IPendingOperation, "id" | "stage">
     | Pick<ISubmittedOperation, "id" | "stage" | "transactionId">
     | Pick<IBridgeSourceOperation, "id" | "stage" | "bridgeTransferId">
-    | Pick<IEvmApprovalOperation, "id" | "stage" | "chainId" | "transactionId">;
+    | (Pick<IEvmApprovalOperation, "id" | "stage"> & IEvmApprovalTracking);
 
 export type TOperationLookup = Pick<
     TOperation,

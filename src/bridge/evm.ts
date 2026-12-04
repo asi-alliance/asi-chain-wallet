@@ -1,12 +1,13 @@
 import { getAccount, getConnectorClient, getPublicClient } from "wagmi/actions";
 import {
-    BaseError, Chain, encodeFunctionData, Hash, parseEventLogs, TransactionReceiptNotFoundError,
-    UserRejectedRequestError, WaitForTransactionReceiptTimeoutError,
+    BaseError, Chain, encodeFunctionData, Hash, parseEventLogs, TransactionNotFoundError,
+    TransactionReceiptNotFoundError, UserRejectedRequestError, WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { sendTransaction } from "viem/actions";
 import { estimateL1Fee } from "viem/op-stack";
 import { baseSepolia, sepolia } from "viem/chains";
 import { BridgeABI, TokenABI } from "contracts/bridgeContracts";
+import type { IEvmApprovalOperation, IEvmApprovalTracking } from "types/operations";
 import { wagmiConfig } from "wagmiConfig";
 import { BridgeTransfer } from "./activity";
 import { normalizeTxId } from "./api";
@@ -77,14 +78,16 @@ export async function estimateEvmBridgeFee(lock: EvmLockDetails, vault: `0x${str
     return executionFee + await estimateL1Fee<Chain, undefined, typeof baseSepolia>(client, { ...request, chain: baseSepolia });
 }
 
-export async function submitEvmBridge(
+interface IEvmLockJournal {
+    prepare: (nonce: number, startBlock: bigint) => Promise<void>;
+    markSubmitting: () => Promise<void>;
+    abort: () => Promise<void>;
+}
+
+async function submitEvmTransaction(
     lock: EvmLockDetails, connectorId: string, approve: boolean, assertCurrent: () => void,
-    journal?: {
-        prepare: (nonce: number, startBlock: bigint) => Promise<void>;
-        markSubmitting: () => Promise<void>;
-        abort: () => Promise<void>;
-    },
-): Promise<Hash> {
+    journal?: IEvmLockJournal,
+) {
     const state = await getEvmBridgeState(lock.chain, lock.sender);
     if (state.balance < lock.amount || state.gasBalance === 0n) {
         throw new Error("Insufficient EVM token balance or native gas balance.");
@@ -121,11 +124,15 @@ export async function submitEvmBridge(
         }
         return wallet.request(args as Parameters<typeof wallet.request>[0], options);
     };
+
     try {
-        return await sendTransaction({ ...wallet, request }, {
-            ...evmRequest(lock, state.vault, approve),
+        const transaction = evmRequest(lock, state.vault, approve);
+        const transactionId = await sendTransaction({ ...wallet, request }, {
+            ...transaction,
             chain: lock.chain.chainId === baseSepolia.id ? baseSepolia : sepolia, nonce,
         });
+
+        return { transactionId, input: transaction.data };
     } catch (error) {
         const rejected = error instanceof BaseError && error.walk((cause) => cause instanceof UserRejectedRequestError);
         if (!requestStarted || rejected) await journal?.abort();
@@ -133,19 +140,38 @@ export async function submitEvmBridge(
     }
 }
 
-export async function waitForEvmApproval(
-    chainId: EvmBridgeChain["chainId"],
-    hash: Hash,
-): Promise<boolean> {
-    let cancelled = false;
+export async function submitEvmBridge(
+    lock: EvmLockDetails, connectorId: string, approve: boolean, assertCurrent: () => void,
+    journal?: IEvmLockJournal,
+): Promise<Hash> {
+    const { transactionId } = await submitEvmTransaction(lock, connectorId, approve, assertCurrent, journal);
 
-    const receipt = await clientFor({ chainId }).waitForTransactionReceipt({
-        hash,
-        timeout: 30_000,
-        onReplaced: ({ reason }) => { cancelled = reason !== "repriced"; },
-    });
+    return transactionId;
+}
 
-    return !cancelled && receipt.status === "success";
+export function evmApprovalScope(chain: EvmBridgeChain, sender: `0x${string}`): string {
+    return [chain.chainId, sender, chain.token, chain.bridge].join(":").toLowerCase();
+}
+
+export async function submitEvmApproval(
+    lock: EvmLockDetails,
+    connectorId: string,
+    assertCurrent: () => void,
+): Promise<IEvmApprovalTracking> {
+    const { chain, sender } = lock;
+    const startBlock = await clientFor(chain).getBlockNumber();
+    const { transactionId, input } = await submitEvmTransaction(lock, connectorId, true, assertCurrent);
+
+    return {
+        scope: evmApprovalScope(chain, sender),
+        chainId: chain.chainId,
+        transactionId,
+        sender,
+        token: chain.token,
+        input,
+        startBlock: startBlock.toString(),
+        expiresAt: Date.now() + 5 * 60_000,
+    };
 }
 
 export async function verifyEvmRecoveryHash(chain: EvmBridgeChain, item: BridgeTransfer, input: string): Promise<Hash> {
@@ -182,15 +208,16 @@ export async function cancelEvmBridgeLock(chain: EvmBridgeChain, item: BridgeTra
     });
 }
 
-async function recoverEvmReceipt(chain: EvmBridgeChain, item: BridgeTransfer) {
-    const client = clientFor(chain);
-    const address = item.sender as `0x${string}`;
-    const nonce = item.evmNonce;
-    const start = item.evmStartBlock;
-    if (nonce === undefined || start === undefined) return;
-    const safe = await client.getBlock({ blockTag: "safe" });
-    let low = BigInt(start) + 1n;
-    let high = safe.number;
+async function findEvmTransactionByNonce(
+    client: ReturnType<typeof clientFor>,
+    address: `0x${string}`,
+    nonce: number,
+    startBlock: string,
+    blockTag: "latest" | "safe",
+) {
+    const head = await client.getBlock({ blockTag });
+    let low = BigInt(startBlock) + 1n;
+    let high = head.number;
     if (low > high || await client.getTransactionCount({ address, blockNumber: high }) <= nonce) return;
 
     // Account nonce at the end of a block is monotonic. Find the first block that consumed it.
@@ -200,9 +227,73 @@ async function recoverEvmReceipt(chain: EvmBridgeChain, item: BridgeTransfer) {
         else low = mid + 1n;
     }
     const block = await client.getBlock({ blockNumber: low, includeTransactions: true });
-    const tx = block.transactions.find((candidate) =>
+
+    return block.transactions.find((candidate) =>
         candidate.from.toLowerCase() === address.toLowerCase() && candidate.nonce === nonce);
-    if (tx) return client.getTransactionReceipt({ hash: tx.hash });
+}
+
+async function findEvmReceipt(client: ReturnType<typeof clientFor>, hash: Hash) {
+    try {
+        return await client.getTransactionReceipt({ hash });
+    } catch (failure: unknown) {
+        if (failure instanceof TransactionReceiptNotFoundError) {
+            return;
+        }
+
+        throw failure;
+    }
+}
+
+export async function observeEvmApproval(
+    operation: IEvmApprovalOperation,
+    onNonceObserved: (nonce: number) => void,
+): Promise<"confirmed" | "failed" | undefined> {
+    const { transactionId, sender, token, input, startBlock } = operation;
+    const client = clientFor(operation);
+    const originalReceipt = await findEvmReceipt(client, transactionId);
+
+    if (originalReceipt) {
+        return originalReceipt.status === "success" ? "confirmed" : "failed";
+    }
+
+    let nonce = operation.nonce;
+
+    if (nonce === undefined) {
+        const original = await client.getTransaction({ hash: transactionId }).catch((failure: unknown) => {
+            if (failure instanceof TransactionNotFoundError) {
+                return;
+            }
+
+            throw failure;
+        });
+
+        if (
+            original?.nonce === undefined ||
+            original.from.toLowerCase() !== sender.toLowerCase()
+        ) {
+            return;
+        }
+
+        nonce = original.nonce;
+        onNonceObserved(nonce);
+    }
+
+    const transaction = await findEvmTransactionByNonce(client, sender, nonce, startBlock, "latest");
+
+    if (!transaction) {
+        return;
+    }
+
+    const receipt = await findEvmReceipt(client, transaction.hash);
+
+    if (!receipt || receipt.blockHash !== transaction.blockHash) {
+        return;
+    }
+
+    return receipt.status === "success" &&
+        transaction.to?.toLowerCase() === token.toLowerCase() &&
+        transaction.input.toLowerCase() === input.toLowerCase() &&
+        transaction.value === 0n ? "confirmed" : "failed";
 }
 
 export async function getEvmLockStatus(
@@ -219,17 +310,24 @@ export async function getEvmLockStatus(
             throw failure;
         });
     } else if (hash) {
-        receipt = await client.getTransactionReceipt({ hash }).catch((failure: unknown) => {
-            if (failure instanceof TransactionReceiptNotFoundError) return;
-            throw failure;
-        });
+        receipt = await findEvmReceipt(client, hash);
     }
     if (receipt) {
         // Once confirmed, the journal stops polling the source. Wait for the safe head first.
         const safe = await client.getBlock({ blockTag: "safe" });
         if (receipt.blockNumber > safe.number) return;
-    } else {
-        receipt = await recoverEvmReceipt(chain, item);
+    } else if (item.evmNonce !== undefined && item.evmStartBlock !== undefined) {
+        const transaction = await findEvmTransactionByNonce(
+            client,
+            item.sender as `0x${string}`,
+            item.evmNonce,
+            item.evmStartBlock,
+            "safe",
+        );
+
+        if (transaction) {
+            receipt = await client.getTransactionReceipt({ hash: transaction.hash });
+        }
     }
     if (!receipt) return;
     const tx = await client.getTransaction({ hash: receipt.transactionHash });

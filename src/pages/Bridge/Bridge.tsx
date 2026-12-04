@@ -30,15 +30,23 @@ import {
     awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
 } from "bridge/activity";
-import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash, waitForEvmApproval } from "bridge/evm";
+import {
+    cancelEvmBridgeLock,
+    estimateEvmBridgeFee,
+    evmApprovalScope,
+    submitEvmApproval,
+    submitEvmBridge,
+    verifyEvmRecoveryHash,
+} from "bridge/evm";
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
 import type { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
 import {
-    operationSettled,
+    evmApprovalIssueCleared,
     operationStageChanged,
+    selectEvmApprovalIssue,
     selectHasEvmApprovalInProgress,
 } from "store/NetworkActivity";
 import { runRegisteredOperation } from "store/NetworkActivity/thunks";
@@ -379,6 +387,12 @@ export const Bridge = () => {
     const validNetwork = !!asiChain && asiNetworkMatches(asiChain, network);
     const evm = useEvmBridge(evmChain, source?.kind === "evm" && !!account && validNetwork);
     const evmAddress = evm.account.address;
+    const approvalScope = source?.kind === "evm" && evmAddress
+        ? evmApprovalScope(source, evmAddress)
+        : undefined;
+    const approvalIssue = useSelector((state: RootState) =>
+        approvalScope ? selectEvmApprovalIssue(state, approvalScope) : undefined,
+    );
     const isApprovalPending = useSelector(
         (state: RootState): boolean =>
             source?.kind === "evm" &&
@@ -389,6 +403,14 @@ export const Bridge = () => {
                 evmAddress,
             ),
     );
+    let approvalError = "";
+
+    if (!isApprovalPending && approvalIssue === "failed") {
+        approvalError = "Token approval failed or was replaced.";
+    } else if (!isApprovalPending && approvalIssue === "unverified") {
+        approvalError = "Token approval could not be confirmed. Check your EVM wallet before trying again.";
+    }
+
     const recipient = (asiSource ? evmAddress : account?.address) ?? "";
     const sender = (asiSource ? account?.address : evmAddress) ?? "";
     const validRecipient = asiSource ? isBridgeEvmAddress(recipient) : isAsiAddress(recipient);
@@ -569,14 +591,32 @@ export const Bridge = () => {
                                 validateBridgeQuote(route, atomicAmount),
                                 getAsiDeployTerms(network, asiChain),
                             ]);
+
+                            dispatch(evmApprovalIssueCleared(evmApprovalScope(chain, sender)));
+
+                            if (approval) {
+                                const tracking = await submitEvmApproval(evmLock, connectorId, assertCurrent);
+
+                                dispatch(
+                                    operationStageChanged({
+                                        ...tracking,
+                                        id: operationId,
+                                        stage: OperationStage.AWAITING_EVM_APPROVAL,
+                                    }),
+                                );
+
+                                return;
+                            }
+
                             let transfer: BridgeTransfer | undefined;
+
                             try {
                                 const hash = await submitEvmBridge(
                                     evmLock,
                                     connectorId,
-                                    approval,
+                                    false,
                                     assertCurrent,
-                                    approval ? undefined : {
+                                    {
                                         prepare: async (nonce, startBlock) => {
                                             const pending: BridgeTransfer = {
                                                 ...newBridgeTransfer(
@@ -625,46 +665,6 @@ export const Bridge = () => {
                                         },
                                     },
                                 );
-
-                                if (approval) {
-                                    dispatch(
-                                        operationStageChanged({
-                                            id: operationId,
-                                            stage: OperationStage.AWAITING_CONFIRMATION,
-                                            transactionId: hash,
-                                        }),
-                                    );
-
-                                    let confirmed: boolean;
-
-                                    try {
-                                        confirmed = await waitForEvmApproval(
-                                            chain.chainId,
-                                            hash,
-                                        );
-                                    } catch {
-                                        dispatch(
-                                            operationStageChanged({
-                                                id: operationId,
-                                                stage: OperationStage.AWAITING_EVM_APPROVAL,
-                                                transactionId: hash,
-                                                chainId: chain.chainId,
-                                            }),
-                                        );
-
-                                        return;
-                                    }
-
-                                    if (!confirmed) {
-                                        throw new Error("Token approval failed or was replaced.");
-                                    }
-
-                                    dispatch(operationSettled(operationId));
-
-                                    await evm.state.refetch();
-
-                                    return;
-                                }
 
                                 try {
                                     if (transfer) {
@@ -782,11 +782,12 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending || isApprovalPending) && (
+                            {(!bridgeWritesEnabled || !validNetwork || formError || approvalError || hasPending || isApprovalPending) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
+                                    {approvalError && <ErrorMessage role="alert">{approvalError}</ErrorMessage>}
                                     {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
                                     {isApprovalPending && (
                                         <StatusText role="status">
