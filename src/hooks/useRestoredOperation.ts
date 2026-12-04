@@ -34,7 +34,11 @@ export const useRestoredOperation = (
     );
 
     const scope: string = JSON.stringify([kind, networkId, accountId]);
-    const tracked = useRef({ scope, id: operation?.id ?? null });
+    const tracked = useRef({
+        scope,
+        id: operation?.id ?? null,
+        restoreAfterFailure: false,
+    });
     const callbacksRef = useRef(callbacks);
 
     useLayoutEffect(() => {
@@ -43,9 +47,21 @@ export const useRestoredOperation = (
 
     useLayoutEffect(() => {
         if (tracked.current.scope !== scope) {
-            tracked.current = { scope, id: operation?.id ?? null };
+            tracked.current = {
+                scope,
+                id: operation?.id ?? null,
+                restoreAfterFailure: false,
+            };
 
             callbacksRef.current.onScopeChange();
+        }
+
+        if (
+            tracked.current.restoreAfterFailure &&
+            operation?.id !== tracked.current.id
+        ) {
+            tracked.current.id = operation?.id ?? null;
+            tracked.current.restoreAfterFailure = false;
         }
 
         if (!operation || operation.id !== tracked.current.id) {
@@ -62,7 +78,7 @@ export const useRestoredOperation = (
         return subscribeToSubmissionFailure(
             operation.id,
             (error: unknown): void => {
-                tracked.current.id = null;
+                tracked.current.restoreAfterFailure = true;
 
                 callbacksRef.current.onFailure(
                     getWalletActionErrorMessage(error, "Operation failed"),
@@ -73,6 +89,7 @@ export const useRestoredOperation = (
     }, [operation, scope]);
 
     return (
-        !!operation && operation.stage !== OperationStage.AWAITING_CONFIRMATION
+        operation?.stage === OperationStage.SIGNING ||
+        operation?.stage === OperationStage.SUBMITTING
     );
 };

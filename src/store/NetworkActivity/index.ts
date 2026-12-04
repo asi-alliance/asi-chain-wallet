@@ -3,7 +3,9 @@ import { generateRandomId, NetworkId } from "@asichain/asi-wallet-sdk";
 import { RootState } from "store";
 import { loginWithPassword, logout } from "store/Auth/thunks";
 import {
+    IBridgeSourceOperation,
     IPendingOperation,
+    OperationKind,
     OperationStage,
     TOperation,
     TOperationLookup,
@@ -25,6 +27,11 @@ const initialState: NetworkActivityState = {
     busyNetworkIds: [],
     operations: {},
 };
+
+const isBridgeOperation = (operation: TOperation): boolean =>
+    operation.kind === OperationKind.BRIDGE_ASI_LOCK ||
+    operation.kind === OperationKind.BRIDGE_EVM_APPROVE ||
+    operation.kind === OperationKind.BRIDGE_EVM_LOCK;
 
 const networkActivitySlice = createSlice({
     name: "network-activity",
@@ -85,6 +92,7 @@ const networkActivitySlice = createSlice({
         builder.addCase(loginWithPassword.fulfilled, (state, action) => {
             for (const operation of Object.values(state.operations)) {
                 if (
+                    !isBridgeOperation(operation) &&
                     operation.walletId !== null &&
                     operation.walletId !== action.payload.wallet.id
                 ) {
@@ -93,7 +101,11 @@ const networkActivitySlice = createSlice({
             }
         });
         builder.addCase(logout.fulfilled, (state) => {
-            state.operations = {};
+            for (const operation of Object.values(state.operations)) {
+                if (!isBridgeOperation(operation)) {
+                    delete state.operations[operation.id];
+                }
+            }
         });
     },
 });
@@ -115,13 +127,23 @@ export const selectActiveOperations = createSelector(
         Object.values(operations),
 );
 
+export const selectBridgeSourceOperations = createSelector(
+    [selectActiveOperations],
+    (operations): IBridgeSourceOperation[] =>
+        operations.filter(
+            (operation): operation is IBridgeSourceOperation =>
+                operation.stage === OperationStage.AWAITING_BRIDGE_SOURCE,
+        ),
+);
+
 const selectHasRegisteredOperations = (state: RootState): boolean =>
     Object.keys(state.networkActivity.operations).length > 0;
 
 const selectHasSubmittingOperations = (state: RootState): boolean =>
     selectActiveOperations(state).some(
         (operation: TOperation) =>
-            operation.stage !== OperationStage.AWAITING_CONFIRMATION,
+            operation.stage === OperationStage.SIGNING ||
+            operation.stage === OperationStage.SUBMITTING,
     );
 
 const selectIsSelectedNetworkBusy = (state: RootState): boolean =>

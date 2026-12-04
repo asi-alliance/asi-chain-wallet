@@ -41,7 +41,10 @@ import { connectSdkClient } from "store/SdkClient/thunks";
 import { ProtectedRoute } from "components/ProtectedRoute";
 import { useOperationUnloadGuard } from "hooks";
 import { bridgeDeploymentForNetwork } from "bridge/routes";
-import { useBridgeActivity } from "hooks/useBridgeActivity";
+import {
+    useBridgeActivity,
+    useBridgeOperationTracking,
+} from "hooks/useBridgeActivity";
 
 const AppContent: React.FC = () => {
     const dispatch = useAppDispatch();
@@ -62,6 +65,7 @@ const AppContent: React.FC = () => {
         ? bridgeDeploymentForNetwork(network)?.environment : undefined;
     useBridgeActivity(recoveryEnvironment, recoveryAccount?.address, wallet?.id, recoveryAccount?.id, undefined, true);
 
+    useBridgeOperationTracking();
     useOperationUnloadGuard();
 
     const loadWallets = async (): Promise<void> => {

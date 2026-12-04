@@ -12,7 +12,7 @@ export interface IOperationPromptContent {
 export const LOGOUT_OPERATION_PROMPT: IOperationPromptContent = {
     title: "Operation in progress",
     message:
-        "An operation is still in progress. Logging out stops tracking it in the wallet and may interrupt a transaction that is still being submitted.",
+        "An operation is still in progress. Logging out may interrupt an ASI wallet submission. A request already sent to an external wallet can still be approved there.",
     confirmLabel: "Log out anyway",
 };
 

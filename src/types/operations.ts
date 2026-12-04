@@ -11,6 +11,7 @@ export enum OperationStage {
     SIGNING = "signing",
     SUBMITTING = "submitting",
     AWAITING_CONFIRMATION = "awaiting-confirmation",
+    AWAITING_BRIDGE_SOURCE = "awaiting-bridge-source",
 }
 
 interface IOperationBase {
@@ -31,7 +32,15 @@ export interface ISubmittedOperation extends IOperationBase {
     transactionId: string;
 }
 
-export type TOperation = IPendingOperation | ISubmittedOperation;
+export interface IBridgeSourceOperation extends IOperationBase {
+    stage: OperationStage.AWAITING_BRIDGE_SOURCE;
+    bridgeTransferId: string;
+}
+
+export type TOperation =
+    | IPendingOperation
+    | ISubmittedOperation
+    | IBridgeSourceOperation;
 
 export type TOperationStart = Pick<
     IPendingOperation,
@@ -40,7 +49,8 @@ export type TOperationStart = Pick<
 
 export type TOperationStageChange =
     | Pick<IPendingOperation, "id" | "stage">
-    | Pick<ISubmittedOperation, "id" | "stage" | "transactionId">;
+    | Pick<ISubmittedOperation, "id" | "stage" | "transactionId">
+    | Pick<IBridgeSourceOperation, "id" | "stage" | "bridgeTransferId">;
 
 export type TOperationLookup = Pick<
     TOperation,

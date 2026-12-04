@@ -1,6 +1,10 @@
 import { TAppThunk } from "store/appThunk";
-import { operationSettled, operationStarted } from "store/NetworkActivity";
-import { TOperationStart } from "types/operations";
+import {
+    operationSettled,
+    operationStarted,
+    selectOperationById,
+} from "store/NetworkActivity";
+import { OperationStage, TOperationStart } from "types/operations";
 import { notifySubmissionFailure } from "./helpers";
 
 export const runRegisteredOperation =
@@ -8,7 +12,7 @@ export const runRegisteredOperation =
         operation: TOperationStart,
         run: (operationId: string) => Promise<TResult>,
     ): TAppThunk<Promise<TResult>> =>
-    async (dispatch) => {
+    async (dispatch, getState) => {
         const startAction = operationStarted(operation);
         const operationId: string = startAction.payload.id;
 
@@ -19,7 +23,16 @@ export const runRegisteredOperation =
         } catch (error: unknown) {
             notifySubmissionFailure(operationId, error);
 
-            dispatch(operationSettled(operationId));
+            const currentOperation = selectOperationById(
+                getState(),
+                operationId,
+            );
+
+            if (
+                currentOperation?.stage !== OperationStage.AWAITING_BRIDGE_SOURCE
+            ) {
+                dispatch(operationSettled(operationId));
+            }
 
             throw error;
         }

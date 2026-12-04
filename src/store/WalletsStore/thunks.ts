@@ -6,7 +6,6 @@ import {
     selectActiveWallet,
     selectIsNetworkSettingsLocked,
     selectSelectedAccountId,
-    selectSelectedNetworkId,
     selectSelectedAccount,
     selectSelectedNetworkRevision,
 } from ".";
@@ -902,14 +901,25 @@ export const bridgeLock = ({
                 );
 
                 const outcome = await submitAsiBridgeLock(network.validatorUrl, signed, deployId);
-                await updateBridgeTransfer(current, outcome);
+                try {
+                    await updateBridgeTransfer(current, outcome);
+                } finally {
+                    if (outcome.status !== "source-failed") {
+                        dispatch(
+                            operationStageChanged({
+                                id: operationId,
+                                stage: OperationStage.AWAITING_BRIDGE_SOURCE,
+                                bridgeTransferId: transfer.id,
+                            }),
+                        );
+                    }
+                }
+
                 if (outcome.status === "source-failed" && current.reservationId) {
                     await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId));
                 }
                 invalidate();
                 if (outcome.status === "source-failed") throw new Error(outcome.detail);
-
-                dispatch(operationSettled(operationId));
             },
         ),
     );
@@ -992,14 +1002,16 @@ export const captureWalletSelectionGuard =
     (_dispatch, getState) => {
         const state: RootState = getState();
         const accountId = selectSelectedAccountId(state);
-        const networkId = selectSelectedNetworkId(state);
+        const walletId = selectActiveWallet(state)?.id;
+        const networkRevision = selectSelectedNetworkRevision(state);
 
         return (): boolean => {
             const currentState: RootState = getState();
 
             return (
                 selectSelectedAccountId(currentState) === accountId &&
-                selectSelectedNetworkId(currentState) === networkId
+                selectActiveWallet(currentState)?.id === walletId &&
+                selectSelectedNetworkRevision(currentState) === networkRevision
             );
         };
     };

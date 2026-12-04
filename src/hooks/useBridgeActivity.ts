@@ -1,14 +1,19 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSelector } from "react-redux";
 import {
     asiBridgeSourceKey, awaitingSource, BridgeTransfer, bridgeActivityEvent, readBridgeTransfers, readPendingBridgeSource, terminalTransfer,
-    transferRoute, updateBridgeTransfer,
+    readBridgeTransfer, transferRoute, updateBridgeTransfer,
 } from "bridge/activity";
 import { BridgeDeliveryScan, getBridgeDelivery } from "bridge/api";
 import { getAsiLockStatus } from "bridge/asi";
 import { getEvmLockStatus } from "bridge/evm";
 import { BridgeEnvironment } from "bridge/routes";
 import { useAppDispatch } from "store/hooks";
+import {
+    operationSettled,
+    selectBridgeSourceOperations,
+} from "store/NetworkActivity";
 import { releaseAsiBridgeReservation } from "store/WalletsStore/thunks";
 
 async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
@@ -58,6 +63,82 @@ async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
     const delivery = await getBridgeDelivery(route, item.txId, item.bridgeGuid, scan);
     if (item.status !== "delivered" || delivery?.status === "delivered") return delivery;
 }
+
+export const useBridgeOperationTracking = (): void => {
+    const dispatch = useAppDispatch();
+    const operations = useSelector(selectBridgeSourceOperations);
+    const scans = useRef(new Map<string, BridgeDeliveryScan>());
+
+    useQuery({
+        queryKey: ["bridge-operation-tracking", operations.map(({ id }) => id)],
+        queryFn: async () => {
+            const activeIds = new Set(operations.map(({ id }) => id));
+
+            for (const id of scans.current.keys()) {
+                if (!activeIds.has(id)) {
+                    scans.current.delete(id);
+                }
+            }
+
+            await Promise.allSettled(operations.map(async (operation) => {
+                const transfer = await readBridgeTransfer(
+                    operation.bridgeTransferId,
+                );
+
+                if (!transfer) {
+                    return;
+                }
+
+                if (!awaitingSource(transfer.status)) {
+                    dispatch(operationSettled(operation.id));
+
+                    return;
+                }
+
+                const scan = scans.current.get(operation.id) ?? {};
+                scans.current.set(operation.id, scan);
+
+                const observation = await observe(transfer, scan);
+
+                if (!observation) {
+                    return;
+                }
+
+                const updated = await updateBridgeTransfer(transfer, {
+                    detail: undefined,
+                    ...observation,
+                });
+
+                if (!updated || awaitingSource(observation.status)) {
+                    return;
+                }
+
+                dispatch(operationSettled(operation.id));
+
+                if (
+                    transfer.reservationId &&
+                    operation.walletId &&
+                    operation.accountId
+                ) {
+                    await dispatch(
+                        releaseAsiBridgeReservation(
+                            operation.walletId,
+                            operation.accountId,
+                            transfer.reservationId,
+                        ),
+                    );
+                }
+            }));
+
+            return null;
+        },
+        enabled: operations.length > 0,
+        refetchInterval: 6_000,
+        refetchIntervalInBackground: true,
+        notifyOnChangeProps: [],
+        retry: false,
+    });
+};
 
 export function useBridgeActivity(
     bridgeEnvironment?: BridgeEnvironment, owner?: string, walletId?: string, accountId?: string, evmSourceKey?: string,
