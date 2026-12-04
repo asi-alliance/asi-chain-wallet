@@ -45,6 +45,16 @@ async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
         }
         return;
     }
+    // Older journal rows may have a source confirmation without its GUID.
+    if (route.environment === "public-testnet" && !item.bridgeGuid) {
+        const receipt = route.source.kind === "evm"
+            ? await getEvmLockStatus(route.source, route.destination.routeId, item)
+            : item.observerUrl && await getAsiLockStatus(item.observerUrl, item.txId, item.deployExpiresAfter);
+        if (receipt && receipt.status === "source-confirmed" && receipt.bridgeGuid) {
+            return { status: item.status, bridgeGuid: receipt.bridgeGuid };
+        }
+        return;
+    }
     const delivery = await getBridgeDelivery(route, item.txId, item.bridgeGuid, scan);
     if (item.status !== "delivered" || delivery?.status === "delivered") return delivery;
 }

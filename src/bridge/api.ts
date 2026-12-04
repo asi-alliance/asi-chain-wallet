@@ -198,14 +198,18 @@ async function findBridgeMessage(
 export async function getBridgeDelivery(
     route: BridgeRoute, txId: string, guid?: string, scan: BridgeDeliveryScan = {},
 ): Promise<BridgeDelivery | undefined> {
+    // Public ingress exposes individual messages by GUID. History lists are operator endpoints.
+    const publicRoute = route.environment === "public-testnet";
+    if (publicRoute && !guid) return;
     let direct: BridgeDelivery | undefined;
     let directUnavailable = false;
     if (guid) {
         try {
             const message = object(await getData(route.apiBase, `messages/${encodeURIComponent(guid)}`, undefined, true));
             direct = matchBridgeMessage(message, route, txId, message?.relayed === true, guid);
-            if (direct?.status === "delivered" && direct.destinationTx) return direct;
+            if (publicRoute || (direct?.status === "delivered" && direct.destinationTx)) return direct;
         } catch {
+            if (publicRoute) throw new Error("Bridge delivery status is temporarily unavailable.");
             directUnavailable = true;
         }
     }
