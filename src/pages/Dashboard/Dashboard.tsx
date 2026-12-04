@@ -25,10 +25,14 @@ import {
 } from "components";
 import { useNavigate } from "react-router-dom";
 import { AccountCard } from "components/AccountCard";
+import {
+    OperationInProgressModal,
+    SWITCH_ACCOUNT_OPERATION_PROMPT,
+} from "components/OperationInProgressModal";
 import { buildUrlWithParams } from "utils/navigationUtils";
 import { HistoryIcon, ReceiveIcon, SendIcon } from "components/Icons";
 import { ACCOUNT_DATA_POLLING_INTERVAL_MS } from "constants/polling";
-import { useScreen } from "hooks";
+import { useAccountSelection, useScreen } from "hooks";
 import { AccountSelector } from "components/AccountSelector";
 
 const DashboardContainer = styled.div`
@@ -90,6 +94,7 @@ const CustomAccountCard = styled(AccountCard)`
 `;
 
 export const Dashboard: React.FC = () => {
+    const accountSelection = useAccountSelection();
     const navigate = useNavigate();
     const selectedAccount = useSelector(selectSelectedAccount);
     const accounts = useSelector(selectAccounts);
@@ -171,7 +176,11 @@ export const Dashboard: React.FC = () => {
         <div>
             <VisuallyHidden as="h1">Wallet</VisuallyHidden>
             <DashboardContainer>
-                <CustomAccountCard account={selectedAccount} fullMode={false} />
+                <CustomAccountCard
+                    account={selectedAccount}
+                    fullMode={false}
+                    onSelect={accountSelection.requestSelect}
+                />
                 <Card>
                     <CardContent>
                         <ContentHeader>
@@ -222,6 +231,10 @@ export const Dashboard: React.FC = () => {
                     </CardContent>
                 </Card>
             </DashboardContainer>
+            <OperationInProgressModal
+                {...accountSelection.prompt}
+                {...SWITCH_ACCOUNT_OPERATION_PROMPT}
+            />
         </div>
     );
 };

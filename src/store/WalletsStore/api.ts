@@ -8,7 +8,7 @@ import { Transaction } from "types/transactions";
 import { IPhloTerms, WalletStoreState } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
-import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectIsOperationSubmitting } from "store/NetworkActivity";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
@@ -94,7 +94,7 @@ export const walletsApi = createApi({
                     }
 
                     const phloTerms = await walletService.getPhloTerms(
-                        () => !selectIsNetworkOperationPending(getState() as RootState),
+                        () => !selectIsOperationSubmitting(getState() as RootState),
                     );
                     const currentState = getState() as {
                         walletsStore: WalletStoreState;

@@ -30,20 +30,38 @@ import {
     awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
 } from "bridge/activity";
-import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash, waitForEvmApproval } from "bridge/evm";
+import {
+    cancelEvmBridgeLock,
+    estimateEvmBridgeFee,
+    evmApprovalScope,
+    submitEvmApproval,
+    submitEvmBridge,
+    verifyEvmRecoveryHash,
+} from "bridge/evm";
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
+import type { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
-import { networkOperationFinished, networkOperationStarted } from "store/NetworkActivity";
+import {
+    evmApprovalIssueCleared,
+    operationStageChanged,
+    selectEvmApprovalIssue,
+    selectHasEvmApprovalInProgress,
+} from "store/NetworkActivity";
+import { runRegisteredOperation } from "store/NetworkActivity/thunks";
 import {
     selectActiveWallet,
     selectSelectedAccount,
     selectSelectedNetwork,
     selectSelectedNetworkRevision,
 } from "store/WalletsStore";
+import { OperationKind, OperationStage } from "types/operations";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
-import { bridgeLock } from "store/WalletsStore/thunks";
+import {
+    bridgeLock,
+    captureWalletSelectionGuard,
+} from "store/WalletsStore/thunks";
 
 const BridgeContainer = styled.div`
     display: grid;
@@ -369,6 +387,30 @@ export const Bridge = () => {
     const validNetwork = !!asiChain && asiNetworkMatches(asiChain, network);
     const evm = useEvmBridge(evmChain, source?.kind === "evm" && !!account && validNetwork);
     const evmAddress = evm.account.address;
+    const approvalScope = source?.kind === "evm" && evmAddress
+        ? evmApprovalScope(source, evmAddress)
+        : undefined;
+    const approvalIssue = useSelector((state: RootState) =>
+        approvalScope ? selectEvmApprovalIssue(state, approvalScope) : undefined,
+    );
+    const isApprovalPending = useSelector(
+        (state: RootState): boolean =>
+            source?.kind === "evm" &&
+            !!evmAddress &&
+            selectHasEvmApprovalInProgress(
+                state,
+                `evm:${source.chainId}`,
+                evmAddress,
+            ),
+    );
+    let approvalError = "";
+
+    if (!isApprovalPending && approvalIssue === "failed") {
+        approvalError = "Token approval failed or was replaced.";
+    } else if (!isApprovalPending && approvalIssue === "unverified") {
+        approvalError = "Token approval could not be confirmed. Check your EVM wallet before trying again.";
+    }
+
     const recipient = (asiSource ? evmAddress : account?.address) ?? "";
     const sender = (asiSource ? account?.address : evmAddress) ?? "";
     const validRecipient = asiSource ? isBridgeEvmAddress(recipient) : isAsiAddress(recipient);
@@ -376,7 +418,6 @@ export const Bridge = () => {
     const revision = useRef(0);
     useLayoutEffect(() => {
         revision.current += 1;
-        return () => { revision.current += 1; };
     }, [route?.id, amount, recipient, sender, networkRevision, account?.id, wallet?.id,
         evm.account.connector?.uid, evm.account.chainId]);
 
@@ -461,7 +502,8 @@ export const Bridge = () => {
         : activity.hasPendingEvmSource;
     const ready = !!route && !!asiChain?.shardId && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
         !!config.data && !config.isError && !!atomicAmount && !amountError &&
-        available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
+        available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError &&
+        !hasPending && !isApprovalPending &&
         !!terms.data && !terms.isError &&
         (asiSource ? !balance.isError :
             !!evm.state.data && !evm.state.isError && evm.state.data.gasBalance > 0n &&
@@ -480,7 +522,6 @@ export const Bridge = () => {
             }
             assertSelection(confirmation.revision);
             guard.current = true;
-            dispatch(networkOperationStarted());
             try {
                 await withBridgeSourceLock(bridgeSourceKey(route, account.address), () => dispatch(bridgeLock({
                     walletId: wallet.id, accountId: account.id, routeId: route.id, environment: route.environment,
@@ -490,7 +531,6 @@ export const Bridge = () => {
                 })));
             } finally {
                 guard.current = false;
-                dispatch(networkOperationFinished());
             }
         },
         onSuccess: () => { cancelConfirmation(); setAmount(""); },
@@ -503,8 +543,6 @@ export const Bridge = () => {
         guard.current = true;
         setBusy(true);
         setError("");
-        const isEvm = source?.kind === "evm";
-        if (isEvm) dispatch(networkOperationStarted());
         try {
             if (source?.kind === "asi") {
                 const freshTerms = await getAsiDeployTerms(network, source);
@@ -524,52 +562,145 @@ export const Bridge = () => {
             const { chain, sender } = evmLock;
             const connectorId = evm.account.connector.uid;
             const sourceKey = bridgeSourceKey(route, sender);
-            await withBridgeSourceLock(sourceKey, async () => {
-                await requireClearBridgeSource(sourceKey);
-                const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
-                let transfer: BridgeTransfer | undefined;
-                const hash = await submitEvmBridge(
-                    evmLock, connectorId, approval, () => assertSelection(currentRevision),
-                    approval ? undefined : {
-                        prepare: async (nonce, startBlock) => {
-                            const pending: BridgeTransfer = {
-                                ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
-                                evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
-                            };
-                            await saveBridgeTransfer(pending, true);
-                            transfer = pending;
-                        },
-                        markSubmitting: async () => {
-                            const changes = {
-                                status: "unknown" as const, detail: "The wallet has not acknowledged the EVM lock yet.",
-                            };
-                            if (!transfer || !await updateBridgeTransfer(transfer, changes)) {
-                                throw new Error("This bridge submission was interrupted before sending.");
-                            }
-                            transfer = { ...transfer, ...changes };
-                        },
-                        abort: async () => {
-                            if (transfer) await updateBridgeTransfer(transfer, { status: "source-failed", detail: "EVM lock was not submitted." });
-                        },
+            const isCurrentSelection = dispatch(captureWalletSelectionGuard());
+            const assertCurrent = (): void => {
+                assertSelection(currentRevision);
+
+                if (!isCurrentSelection()) {
+                    throw new Error(
+                        "The ASI account or network changed. Review the transfer and try again.",
+                    );
+                }
+            };
+
+            await dispatch(
+                runRegisteredOperation(
+                    {
+                        kind: approval
+                            ? OperationKind.BRIDGE_EVM_APPROVE
+                            : OperationKind.BRIDGE_EVM_LOCK,
+                        networkId: `evm:${chain.chainId}`,
+                        accountId: sender,
+                        walletId: wallet?.id ?? null,
+                        stage: OperationStage.SIGNING,
                     },
-                );
-                if (approval) {
-                    await waitForEvmApproval(chain, hash);
-                    await evm.state.refetch();
-                    return;
-                }
-                try {
-                    if (transfer) await updateBridgeTransfer(transfer, { status: "pending", txId: hash, detail: undefined });
-                } catch {
-                    throw new Error(`EVM transaction ${hash} was submitted. Bridge history could not save it.`);
-                }
-                if (revision.current === currentRevision) setAmount("");
-                void evm.state.refetch();
-            });
+                    async (operationId: string): Promise<void> => {
+                        await withBridgeSourceLock(sourceKey, async () => {
+                            await requireClearBridgeSource(sourceKey);
+                            const [, asiTerms] = await Promise.all([
+                                validateBridgeQuote(route, atomicAmount),
+                                getAsiDeployTerms(network, asiChain),
+                            ]);
+
+                            dispatch(evmApprovalIssueCleared(evmApprovalScope(chain, sender)));
+
+                            if (approval) {
+                                const tracking = await submitEvmApproval(evmLock, connectorId, assertCurrent);
+
+                                dispatch(
+                                    operationStageChanged({
+                                        ...tracking,
+                                        id: operationId,
+                                        stage: OperationStage.AWAITING_EVM_APPROVAL,
+                                    }),
+                                );
+
+                                return;
+                            }
+
+                            let transfer: BridgeTransfer | undefined;
+
+                            try {
+                                const hash = await submitEvmBridge(
+                                    evmLock,
+                                    connectorId,
+                                    false,
+                                    assertCurrent,
+                                    {
+                                        prepare: async (nonce, startBlock) => {
+                                            const pending: BridgeTransfer = {
+                                                ...newBridgeTransfer(
+                                                    withAsiShard(route, asiTerms.shardId),
+                                                    account.address,
+                                                    atomicAmount,
+                                                    sender,
+                                                    recipient,
+                                                    "",
+                                                ),
+                                                evmNonce: nonce,
+                                                evmStartBlock: startBlock.toString(),
+                                                status: "prepared",
+                                            };
+
+                                            await saveBridgeTransfer(pending, true);
+                                            transfer = pending;
+                                        },
+                                        markSubmitting: async () => {
+                                            const changes = {
+                                                status: "unknown" as const,
+                                                detail: "The wallet has not acknowledged the EVM lock yet.",
+                                            };
+
+                                            if (
+                                                !transfer ||
+                                                !await updateBridgeTransfer(transfer, changes)
+                                            ) {
+                                                throw new Error("This bridge submission was interrupted before sending.");
+                                            }
+
+                                            transfer = { ...transfer, ...changes };
+                                        },
+                                        abort: async () => {
+                                            if (!transfer) {
+                                                return;
+                                            }
+
+                                            const aborted = transfer;
+                                            transfer = undefined;
+
+                                            await updateBridgeTransfer(aborted, {
+                                                status: "source-failed",
+                                                detail: "EVM lock was not submitted.",
+                                            });
+                                        },
+                                    },
+                                );
+
+                                try {
+                                    if (transfer) {
+                                        await updateBridgeTransfer(transfer, {
+                                            status: "pending",
+                                            txId: hash,
+                                            detail: undefined,
+                                        });
+                                    }
+                                } catch {
+                                    throw new Error(`EVM transaction ${hash} was submitted. Bridge history could not save it.`);
+                                }
+
+                                if (revision.current === currentRevision) {
+                                    setAmount("");
+                                }
+
+                                void evm.state.refetch();
+                            } finally {
+                                if (transfer?.status === "unknown") {
+                                    dispatch(
+                                        operationStageChanged({
+                                            id: operationId,
+                                            stage: OperationStage.AWAITING_BRIDGE_SOURCE,
+                                            bridgeTransferId: transfer.id,
+                                        }),
+                                    );
+                                }
+                            }
+                        });
+                    },
+                ),
+            );
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
-            if (isEvm) dispatch(networkOperationFinished());
             setBusy(false);
             guard.current = false;
         }
@@ -651,12 +782,18 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending) && (
+                            {(!bridgeWritesEnabled || !validNetwork || formError || approvalError || hasPending || isApprovalPending) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
+                                    {approvalError && <ErrorMessage role="alert">{approvalError}</ErrorMessage>}
                                     {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
+                                    {isApprovalPending && (
+                                        <StatusText role="status">
+                                            Waiting for token approval confirmation.
+                                        </StatusText>
+                                    )}
                                 </FieldGroup>
                             )}
 

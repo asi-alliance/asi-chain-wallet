@@ -5,7 +5,10 @@ import {
     isWalletLockedError,
 } from "sdk";
 import { useAppDispatch } from "store/hooks";
-import { checkWalletUnlocked } from "store/WalletsStore/thunks";
+import {
+    captureWalletSelectionGuard,
+    checkWalletUnlocked,
+} from "store/WalletsStore/thunks";
 
 const DEFAULT_ERROR_FALLBACK = "Operation failed";
 const WALLET_NOT_OPENED_MESSAGE = "Wallet is not opened. Please login again.";
@@ -69,12 +72,21 @@ export const useWalletSessionAction = <TResult>({
         setIsRunning(true);
         setPasswordError("");
 
+        const isCurrentSelection = dispatch(captureWalletSelectionGuard());
+
         try {
             const result: TResult = await action(password);
 
             setIsPasswordPromptOpen(false);
-            onSuccess?.(result);
+
+            if (isCurrentSelection()) {
+                onSuccess?.(result);
+            }
         } catch (error: unknown) {
+            if (!isCurrentSelection()) {
+                return;
+            }
+
             if (password === undefined && isWalletLockedError(error)) {
                 openPasswordPrompt();
 

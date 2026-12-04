@@ -659,6 +659,10 @@ const DeployProModeWidgetRoot: React.FC<IDeployProModeWidgetProps> = ({
 
     const handleDeployEvent = (event: TDeployEvent): void => {
         switch (event.type) {
+            case DeployEventTypes.DEPLOY_OUTPUT_CLEARED:
+                setConsoleMessages([]);
+
+                return;
             case DeployEventTypes.DEPLOY_STARTED:
                 addConsoleMessage(
                     ConsoleMessageMods.INFO,

@@ -160,6 +160,17 @@ export function readBridgeTransfers(owner: string, environment: BridgeEnvironmen
     }, () => []);
 }
 
+export function readBridgeTransfer(id: string): Promise<BridgeTransfer | undefined> {
+    return transaction<BridgeTransfer | undefined>(
+        "readonly",
+        (store, finish) => {
+            const request: IDBRequest<BridgeTransfer | undefined> = store.get(id);
+            request.onsuccess = () => finish(request.result);
+        },
+        () => undefined,
+    );
+}
+
 function sourceHasPending(store: IDBObjectStore, sourceKey: string, finish: (pending: boolean) => void) {
     pendingForSource(store, sourceKey, (items) => finish(items.length > 0));
 }

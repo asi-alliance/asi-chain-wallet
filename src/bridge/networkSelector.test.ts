@@ -21,7 +21,7 @@ jest.mock("store/WalletsStore/thunks", () => ({
 
 jest.mock("store/NetworkActivity", () => ({
     selectBusyNetworkIds: (state: { busyNetworkIds: string[] }) => state.busyNetworkIds,
-    selectIsNetworkOperationPending: () => false,
+    selectHasOperationInProgress: () => false,
 }));
 
 jest.mock("components/Select", () => {
