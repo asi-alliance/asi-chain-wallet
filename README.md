@@ -132,7 +132,7 @@ All bridge parameters (route ids, bridge addresses, token addresses, RPC and RES
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.2.0` in `package.json`; 2.2.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.3.0` in `package.json`; 2.3.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, the validator phlo terms and their checks, node refusal reasons, explore, deploy status watching, transaction history, the network registry with node API profiles, custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -209,7 +209,7 @@ npm start
 
 > **Important**: use `npm install --legacy-peer-deps`; the dependency tree does not resolve with strict peer dependencies.
 
-> **Important**: the application does not start with an empty `.env`. A missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs, and a missing bridge variable throws while the bridge module is loaded. See [CONFIGURATION.md](CONFIGURATION.md).
+> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
 
 The wallet will be available at [http://localhost:3000](http://localhost:3000).
 

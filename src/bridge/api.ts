@@ -113,6 +113,10 @@ export function getApiRoute(route: BridgeRoute, config: BridgeApiConfig) {
 }
 
 export async function validateBridgeQuote(route: BridgeRoute, amount: bigint): Promise<void> {
+    const asiChain = route.source.kind === "asi" ? route.source : route.destination;
+    if (asiChain.kind !== "asi" || !asiChain.shardId) {
+        throw new Error("Configure the ASI shard for this bridge deployment before sending.");
+    }
     const endpoints = getApiRoute(route, await loadBridgeConfig(route.apiBase));
     const expected = exactBridgeAmounts(amount, route.source.decimals, route.destination.decimals);
     const query = new URLSearchParams({

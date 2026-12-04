@@ -21,7 +21,7 @@ import {
     saveBridgeTransfer,
     updateBridgeTransfer,
 } from "bridge/activity";
-import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled } from "bridge/routes";
+import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -776,18 +776,40 @@ export const bridgeLock = ({
             },
             async (operationId: string): Promise<void> => {
                 assertCurrent();
-                await requireClearBridgeSource(bridgeSourceKey(route, account.address));
+                await requireClearBridgeSource(
+                    bridgeSourceKey(route, account.address),
+                );
+
                 const [balance, updatedTerms] = await Promise.all([
                     walletService.getAvailableBalance(walletId, accountId),
                     getAsiDeployTerms(network, source),
                     validateBridgeQuote(route, atomicAmount),
                 ]);
+
                 assertCurrent();
-                if (terms.limit !== updatedTerms.limit || terms.price !== updatedTerms.price) {
-                    throw new Error("The ASI fee changed. Review the updated transfer fee before signing.");
+
+                if (terms.shardId !== updatedTerms.shardId) {
+                    throw new Error(
+                        "The ASI shard changed. Review the transfer before signing.",
+                    );
                 }
-                if (toExactAtomicAmount(balance, route.source.decimals) < atomicAmount + terms.fee) {
-                    throw new Error("Insufficient ASI balance including the maximum fee.");
+
+                if (
+                    terms.limit !== updatedTerms.limit ||
+                    terms.price !== updatedTerms.price
+                ) {
+                    throw new Error(
+                        "The ASI fee changed. Review the updated transfer fee before signing.",
+                    );
+                }
+
+                if (
+                    toExactAtomicAmount(balance, source.decimals) <
+                    atomicAmount + terms.fee
+                ) {
+                    throw new Error(
+                        "Insufficient ASI balance including the maximum fee.",
+                    );
                 }
 
                 const term = buildAsiBridgeLock(
@@ -796,27 +818,57 @@ export const bridgeLock = ({
                     recipient,
                     route.destination.routeId,
                 );
-                const signed = await walletService.signDeploy({
-                    walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: source.shardId,
-                }, password);
+                const signed = await walletService.signBridgeDeploy(
+                    network.id,
+                    {
+                        walletId,
+                        accountId,
+                        term,
+                        phloLimit: terms.limit,
+                        phloPrice: terms.price,
+                        shardId: updatedTerms.shardId,
+                    },
+                    password,
+                );
+
                 assertCurrent();
+
                 const deployId = normalizeTxId("asi", signed.signature);
-                if (!deployId || signed.data.phloPrice !== terms.price.toString()) {
-                    throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
+
+                if (
+                    !deployId ||
+                    signed.data.phloPrice !== terms.price.toString() ||
+                    signed.data.phloLimit !== terms.limit ||
+                    signed.data.shardId !== updatedTerms.shardId
+                ) {
+                    throw new Error(
+                        "The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.",
+                    );
                 }
+
                 const invalidate = () => dispatch(walletsApi.util.invalidateTags([
                     { type: WalletsApiTags.BALANCE, id: accountId },
                     { type: WalletsApiTags.HISTORY, id: accountId },
                 ]));
                 const pendingAmount = atomicAmount + terms.fee;
                 const transfer = {
-                    ...newBridgeTransfer(route, account.address, atomicAmount, account.address, recipient, deployId),
+                    ...newBridgeTransfer(
+                        withAsiShard(route, updatedTerms.shardId),
+                        account.address,
+                        atomicAmount,
+                        account.address,
+                        recipient,
+                        deployId,
+                    ),
                     status: "prepared" as const,
                     observerUrl: network.observerUrl,
                     validatorUrl: network.validatorUrl,
                     reservedAmount: pendingAmount.toString(),
-                    deployExpiresAfter: updatedTerms.deployLifespan === undefined ? undefined
-                        : signed.data.validAfterBlockNumber + updatedTerms.deployLifespan,
+                    deployExpiresAfter:
+                        updatedTerms.deployLifespan === undefined
+                            ? undefined
+                            : signed.data.validAfterBlockNumber +
+                              updatedTerms.deployLifespan,
                 };
 
                 await saveBridgeTransfer(transfer, true);

@@ -15,8 +15,12 @@ import { Label } from "components/Input/Input";
 import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
 import {
-    asiNetworkMatches, bridgeDeploymentForNetwork, bridgeNetworkIds,
-    bridgeWritesEnabled, isBridgeEvmAddress,
+    asiNetworkMatches,
+    bridgeDeploymentForNetwork,
+    bridgeWritesEnabled,
+    configuredBridgeNetworkIds,
+    isBridgeEvmAddress,
+    withAsiShard,
 } from "bridge/routes";
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
@@ -33,8 +37,13 @@ import { useWalletSessionAction } from "hooks";
 import { useAppDispatch } from "store/hooks";
 import { operationSettled } from "store/NetworkActivity";
 import { runRegisteredOperation } from "store/NetworkActivity/thunks";
+import {
+    selectActiveWallet,
+    selectSelectedAccount,
+    selectSelectedNetwork,
+    selectSelectedNetworkRevision,
+} from "store/WalletsStore";
 import { OperationKind, OperationStage } from "types/operations";
-import { selectActiveWallet, selectNetworks, selectSelectedAccount, selectSelectedNetwork, selectSelectedNetworkRevision } from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
 import { bridgeLock } from "store/WalletsStore/thunks";
 
@@ -308,7 +317,7 @@ export const Bridge = () => {
     const wallet = useSelector(selectActiveWallet);
     const account = useSelector(selectSelectedAccount);
     const network = useSelector(selectSelectedNetwork);
-    const hasBridgeNetworks = useSelector(selectNetworks).some((candidate) => !!bridgeDeploymentForNetwork(candidate));
+    const hasBridgeNetworks = configuredBridgeNetworkIds.length > 0;
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const [routeId, setRouteId] = useState<string>();
     const [amount, setAmount] = useState("");
@@ -452,7 +461,7 @@ export const Bridge = () => {
     const hasPending = asiSource
         ? transfers.some((item) => awaitingSource(item.status) && item.sourceKey === sourceKey)
         : activity.hasPendingEvmSource;
-    const ready = !!route && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
+    const ready = !!route && !!asiChain?.shardId && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
         !!config.data && !config.isError && !!atomicAmount && !amountError &&
         available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
         !!terms.data && !terms.isError &&
@@ -527,14 +536,24 @@ export const Bridge = () => {
                     async (operationId: string): Promise<void> => {
                         await withBridgeSourceLock(sourceKey, async () => {
                             await requireClearBridgeSource(sourceKey);
-                            await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                            const [, asiTerms] = await Promise.all([
+                                validateBridgeQuote(route, atomicAmount),
+                                getAsiDeployTerms(network, asiChain),
+                            ]);
                             let transfer: BridgeTransfer | undefined;
                             const hash = await submitEvmBridge(
                                 evmLock, connectorId, approval, () => assertSelection(currentRevision),
                                 approval ? undefined : {
                                     prepare: async (nonce, startBlock) => {
                                         const pending: BridgeTransfer = {
-                                            ...newBridgeTransfer(route, account.address, atomicAmount, sender, recipient, ""),
+                                            ...newBridgeTransfer(
+                                                withAsiShard(route, asiTerms.shardId),
+                                                account.address,
+                                                atomicAmount,
+                                                sender,
+                                                recipient,
+                                                "",
+                                            ),
                                             evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
                                         };
                                         await saveBridgeTransfer(pending, true);
@@ -582,6 +601,7 @@ export const Bridge = () => {
 
     const formBusy = busy || asiAction.isRunning || !!confirmation;
     const formError = error ||
+        (bridgeWritesEnabled && asiChain && !asiChain.shardId ? "Configure the ASI shard for this bridge deployment before sending." : "") ||
         (terms.isError ? errorMessage(terms.error) : "") || (balance.isError ? "ASI source balance is unavailable." : "") ||
         (evm.state.isError ? errorMessage(evm.state.error) : "") ||
         (evmFee.isError ? errorMessage(evmFee.error) : "");
@@ -602,12 +622,13 @@ export const Bridge = () => {
                             <ChainField>
                                 <Label as="span" id="bridge-network-label">ASI network</Label>
                                 <NetworkSelector id="bridge-network-select" aria-labelledby="bridge-network-label"
-                                    placeholder="Choose an ASI network" builtinNetworkIds={bridgeNetworkIds}
+                                    placeholder="Choose an ASI network"
+                                    builtinNetworkIds={configuredBridgeNetworkIds}
                                     variant="default" disabled={formBusy} onSwitchError={setError} />
                             </ChainField>
                         ) : (
                             <StatusText role="status">
-                                No ASI bridge networks are configured. Add Testnet or Internal Dev to the wallet configuration.
+                                Configure a bridge backend URL for Testnet or Internal Dev.
                             </StatusText>
                         )}
                         {hasBridgeNetworks && !canCheckRoutes && (

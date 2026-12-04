@@ -21,7 +21,7 @@ All configuration is **build time**. The application reads `process.env` only, a
 
 1. Create React App loads `.env.development.local`, `.env.local`, `.env.development` and `.env` in its usual order and exposes every `REACT_APP_*` variable.
 2. [config-overrides.js](config-overrides.js) additionally parses `.env.local` if it exists, otherwise `.env`, with its own parser that unescapes the quoted `NETWORKS` JSON, and writes the result into `process.env`.
-3. `DefinePlugin` then inlines `process.env.NETWORKS`, `process.env.NODE_ENV`, `process.env.REACT_APP_EXPLORER_URL` and `process.env.REACT_APP_FAUCET_URL` explicitly. `NETWORKS` needs this because it is not prefixed with `REACT_APP_` and CRA would otherwise drop it.
+3. `DefinePlugin` then inlines `process.env.NETWORKS` and `process.env.NODE_ENV` explicitly. `NETWORKS` needs this because it is not prefixed with `REACT_APP_` and CRA would otherwise drop it.
 
 Startup logs from that step are prefixed with `[config-overrides]` and report whether `NETWORKS` was found, its length and the network ids it contains.
 
@@ -52,8 +52,6 @@ Missing or invalid: `npm start` and `npm run build` stop in `config-overrides.js
 
 | Variable | Required | Read by | Purpose |
 | --- | --- | --- | --- |
-| `REACT_APP_EXPLORER_URL` | No | Layout navigation components | Target of the Explorer link. `DefinePlugin` falls back to the build mode name, so when the variable is unset the link points at the relative path `development` or `production` |
-| `REACT_APP_FAUCET_URL` | No | Layout navigation components | Target of the Faucet link, with the same fallback |
 | `REACT_APP_FEEDBACK_FORM_URL` | No | [src/components/community/FeedbackForm/meta.ts](src/components/community/FeedbackForm/meta.ts) | Endpoint the feedback form posts to. Defaults to an empty string, which makes submission fail |
 | `REACT_APP_JSAPI_URL` | No | [src/utils/captchaFetch.ts](src/utils/captchaFetch.ts) | AWS WAF captcha JS API bundle. Required together with `REACT_APP_CAPTCHA_TOKEN` for the captcha to be applied |
 
@@ -134,13 +132,17 @@ The JSON key of every entry is the network id, and it is the same id the SDK use
 | `ValidatorURL` | Yes | Validator HTTP API: deploys, transfers and the validator phlo terms |
 | `ReadOnlyURL` | Yes for a complete network | Read-only node: balances, explore and status checks |
 | `IndexerURL` | Yes for a complete network | Indexer GraphQL endpoint: transaction history |
-| `nodeApiProfile` | Recommended | Node API dialect, `scala` or `rust` (validated by the SDK). Defaults to `scala` (`DEFAULT_NODE_API_PROFILE` in the SDK) |
+| `ExplorerURL` | No | HTTP(S) link to show in the menu when this network is selected |
+| `FaucetURL` | No | HTTP(S) link to show in the menu when this network is selected |
+| `BridgeBackendURL` | For bridge access | Bridge API base for the built-in `testnet` and `internal-dev` networks. See [Bridge Configuration](#bridge-configuration) |
+| `nodeApiProfile` | Recommended | Node API dialect, `rust` or the legacy `scala` (validated by the SDK). Defaults to the Wallet default, `rust` |
+| `shardId` | No | Signing shard for standard transfers and deploys. The SDK uses this value when the validator omits its shard and checks for a match when the validator reports it |
 | `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
 | `name` | No | Display name. Defaults to the id |
 
-**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the Scala node. A missing profile logs a startup warning and defaults to `scala`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
+**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the legacy Scala node. A missing profile logs a startup warning and defaults to the Wallet default, `rust`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
 
-`nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page works only on networks with 8 decimals, see [Bridge Configuration](#bridge-configuration).
+`nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page requires 18 decimals.
 
 ### Validation Rules
 
@@ -160,10 +162,10 @@ Warnings keep the app running and are reported per network:
 - `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
-- `nodeApiProfile` is missing or unsupported: the SDK default profile `scala` is used
+- `nodeApiProfile` is missing or unsupported: the Wallet default profile, `rust`, is used
 - `nativeTokenDecimals` is present but not an integer from 0 to 18: **the whole entry is skipped**
 
-A URL is accepted when it parses as a URL, uses the `http` or `https` protocol and contains a host. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
+Network URLs must use `http` or `https` and contain a host. `BridgeBackendURL` also accepts same-origin paths and has the additional restrictions below. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
 
 ### Network Model In The App
 
@@ -177,22 +179,27 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 - Custom networks are added, edited and deleted on the **Network Settings** page.
 - They are stored by the SDK in **IndexedDB** together with wallets and accounts, not in `localStorage`, and are shared by every wallet on the device.
-- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `scala` and the decimals to 8, as in `NETWORKS`.
+- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `rust` and the decimals to 8, as in `NETWORKS`.
 - Changing the configuration of the currently selected custom network invalidates the cached balance, history and validator phlo terms, so all three are reloaded from the new configuration.
 - Networks from `NETWORKS` are marked as default: they are not listed on Network Settings, cannot be edited or deleted, and are always available in the network selector.
 - Clearing browser storage removes custom networks along with the wallets.
 
 ## Bridge Configuration
 
-The bridge reads its configuration through the `envStr` and `envNum` helpers in [src/constants/bridgeChains.ts](src/constants/bridgeChains.ts), at module load, into module-level constants. Both helpers **throw** when a variable is missing, empty, or (for `envNum`) not a finite number.
+The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
 
-Because the Bridge page is imported statically by the router, that throw happens while the bundle is evaluated, before React mounts: the page stays blank and the console shows `Env variable with key REACT_APP_... not found`. Treat every bridge variable in the tables above as required for the application to start, not only for the Bridge page to work.
+For each deployment that sends transfers, set `shardId` in its `NETWORKS` entry or use `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet and `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. If both settings are present, they must agree. Both ASI nodes must report that shard before either direction can send.
 
-The only exception is `REACT_APP_CARDANO_PREPROD_KOIOS_URL`, which is read in [src/utils/cardanoTx.ts](src/utils/cardanoTx.ts) with an empty-string default and fails later, when a Cardano lock transaction is built.
+A bridge API base can be an HTTP(S) URL without credentials, a query string or a fragment. It can also be a same-origin path such as `/internal-bridge-api` with a reverse proxy serving that path.
 
-The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` (5,000,000,000) and `BRIDGE_LOCK_PHLO_PRICE` (1) in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against. The lock requests these fixed values, and the SDK rejects the request before signing if the validator reports a higher minimum price or a lower maximum limit. The lock action is disabled in this release; see the [README](README.md#bridge).
+Before rebuilding an existing deployment, move these values into the corresponding entries in `NETWORKS`:
 
-The Bridge page also requires the selected network to have 8 native token decimals. On any other network the amount field is disabled and the page asks to switch the network.
+| Previous setting | Destination |
+| --- | --- |
+| `REACT_APP_BRIDGE_API_BASE` | `testnet.BridgeBackendURL` |
+| `REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE` | `internal-dev.BridgeBackendURL` |
+| `REACT_APP_EXPLORER_URL` | `ExplorerURL` on each network that should show the Explorer link |
+| `REACT_APP_FAUCET_URL` | `FaucetURL` on each network that should show the Faucet link |
 
 ## Data Storage
 

@@ -1,16 +1,3 @@
-:root {
-    --gray-soft-color: rgba(101, 117, 133, 0.16);
-    --gray-1-color:  #515c67;
-    --gray-2-color: #414853;
-    --text-1-color: #dfdfd6;
-    --brand-1-color: #a8b1ff;
-    --background-elv-color: #202127;
-    --default-soft-color: var(--gray-soft-color);
-
-    --transition-fast: .3s;
-    --radius-default: 0.5rem;
-}
-
 .dropdown-holder {
     position: relative;
     display: block;
@@ -19,18 +6,18 @@
     font-size: 0.9375rem; 
     line-height: 1.25rem; 
     padding: 0.5rem 0.75rem; 
-    background: var(--gray-soft-color);
-    border: 1px solid var(--gray-2-color);
+    background: var(--feedback-field-background);
+    border: 1px solid var(--feedback-field-border);
     transition: border var(--transition-fast);
 }
 
 .dropdown-holder:hover,
 .dropdown-holder:focus-within {
-    border: 1px solid var(--brand-1-color);
+    border: 1px solid var(--feedback-accent);
 }
 
 .dropdown-title {
-    color: var(--text-1-color) !important;
+    color: var(--feedback-text) !important;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -41,15 +28,15 @@
     border-radius: var(--radius-default);
     z-index: 150;
     position: absolute;
-    background-color: var(--background-elv-color);
+    background-color: var(--feedback-surface);
     left: 0;
     bottom: 0;
     transform: translateY(100%);
-    border: 1px solid var(--gray-1-color);
+    border: 1px solid var(--feedback-border);
 }
 
 .option {
-     color: var(--text-1-color) !important;
+     color: var(--feedback-text) !important;
     padding: 0.3125rem 0.5rem; 
     height: 2.25rem; 
     border-radius: var(--radius-default);
@@ -58,8 +45,8 @@
 }
 
 .option:hover {
-    background-color: var(--default-soft-color);
-    color: var(--brand-1-color);
+    background-color: var(--feedback-hover);
+    color: var(--feedback-accent);
     transition: var(--transition-fast) all;
 }
 
@@ -70,7 +57,7 @@
 }
 
 .arrow-svg-container path {
-    stroke: var(--text-1-color);
+    stroke: var(--feedback-text);
 }
 
 .arrow-turn {
