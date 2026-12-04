@@ -25,6 +25,7 @@ import {
     ErrorIcon,
     PendingIcon,
     DeleteIcon,
+    CloseIcon,
 } from "components/Icons";
 import {
     registerRholangLanguage,
@@ -372,13 +373,63 @@ const ContextMenuItem = styled.button`
     }
 `;
 
-const DeployStatusPanel = styled.div<{ $tone: "info" | "success" | "warning" }>`
+type TDeployStatusPanelTone = "info" | "success" | "warning";
+
+interface IDeployStatusPanel {
+    tone: TDeployStatusPanelTone;
+    title: string;
+    reason: string;
+}
+
+interface IDeployStatusPanelInput {
+    failedReason: string;
+    unresolvedReason: string;
+    isDeployConfirmed: boolean;
+    isWaitingForConfirmation: boolean;
+}
+
+const getDeployStatusPanel = ({
+    failedReason,
+    unresolvedReason,
+    isDeployConfirmed,
+    isWaitingForConfirmation,
+}: IDeployStatusPanelInput): IDeployStatusPanel => {
+    if (failedReason) {
+        return {
+            tone: "warning",
+            title: "Deploy not completed",
+            reason: failedReason,
+        };
+    }
+
+    if (unresolvedReason) {
+        return {
+            tone: "warning",
+            title: "Deploy status unknown",
+            reason: unresolvedReason,
+        };
+    }
+
+    if (isDeployConfirmed) {
+        return { tone: "success", title: "Deploy finalized", reason: "" };
+    }
+
+    return {
+        tone: "info",
+        title: isWaitingForConfirmation ? "Deploy pending" : "Deploy sent",
+        reason: "",
+    };
+};
+
+const DeployStatusPanel = styled.div<{ $tone: TDeployStatusPanelTone }>`
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: ${({ theme }) => theme.spacing.xl};
     padding: ${({ theme }) => theme.spacing.xl};
+    padding-right: ${({ theme }) => theme.spacing["6xl"]};
     margin-bottom: ${({ theme }) => theme.spacing.xl};
     border: 1px solid ${({ theme, $tone }) =>
         $tone === "warning" ? theme.warning : $tone === "success" ? theme.success : theme.info};
@@ -391,6 +442,12 @@ const DeployStatusPanel = styled.div<{ $tone: "info" | "success" | "warning" }>`
         margin-top: ${({ theme }) => theme.spacing.md};
         overflow-wrap: anywhere;
     }
+`;
+
+const DeployStatusPanelCloseButton = styled(Button)`
+    position: absolute;
+    top: ${({ theme }) => theme.spacing.md};
+    right: ${({ theme }) => theme.spacing.md};
 `;
 
 const FileInput = styled.input`
@@ -1038,11 +1095,12 @@ const DeployProModeBoard: React.FC = () => {
         isActive,
         account,
         isBalanceReady,
-        isPhloLimitValid,
+        isPhloSettingsValid,
         isBlockedByAnotherChainOperation,
         submittedDeployId,
         submittedDeployStatus,
         unresolvedReason,
+        failedReason,
         isWaitingForConfirmation,
         isDeployConfirmed,
         items,
@@ -1059,9 +1117,10 @@ const DeployProModeBoard: React.FC = () => {
         darkMode,
         activeFile,
         deployableFile,
-        phloLimit,
-        phloPrice,
         pendingTerm,
+        pendingPhloLimit,
+        pendingPhloPrice,
+        nativeTokenDecimals,
         pendingFileName,
         isProcessing,
         isDeployConfirmationOpen,
@@ -1088,6 +1147,17 @@ const DeployProModeBoard: React.FC = () => {
         clearConsole,
         toggleFolder,
     } = useDeployProMode();
+
+    const deployStatusPanel: IDeployStatusPanel = getDeployStatusPanel({
+        failedReason,
+        unresolvedReason,
+        isDeployConfirmed,
+        isWaitingForConfirmation,
+    });
+
+    const [dismissedDeployId, setDismissedDeployId] = useState("");
+    const isDeployStatusPanelVisible =
+        !!submittedDeployId && submittedDeployId !== dismissedDeployId;
 
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const contextMenuOpenerRef = useRef<HTMLElement | null>(null);
@@ -1408,7 +1478,7 @@ const DeployProModeBoard: React.FC = () => {
                             !deployableFile ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloSettingsValid
                         }
                     >
                         <h3>Deploy</h3>
@@ -1435,15 +1505,17 @@ const DeployProModeBoard: React.FC = () => {
                 </DeploySettings>
             </Toolbar>
 
-            {submittedDeployId && (
+            {isDeployStatusPanelVisible && (
                 <DeployStatusPanel
                     role="status"
-                    $tone={unresolvedReason ? "warning" : isDeployConfirmed ? "success" : "info"}
+                    $tone={deployStatusPanel.tone}
                 >
                     <div>
-                        <strong>{unresolvedReason ? "Deploy status unknown" : isDeployConfirmed ? "Deploy finalized" : isWaitingForConfirmation ? "Deploy pending" : "Deploy sent"}</strong>
+                        <strong>{deployStatusPanel.title}</strong>
                         {submittedDeployStatus && <span> · {submittedDeployStatus}</span>}
-                        {unresolvedReason && <div>{unresolvedReason}</div>}
+                        {deployStatusPanel.reason && (
+                            <div>{deployStatusPanel.reason}</div>
+                        )}
                         <code>Deploy ID: {submittedDeployId}</code>
                     </div>
                     <Button
@@ -1460,6 +1532,15 @@ const DeployProModeBoard: React.FC = () => {
                     >
                         Copy hash
                     </Button>
+                    <DeployStatusPanelCloseButton
+                        variant="icon-button-ghost"
+                        size="small"
+                        title="Close deploy status"
+                        aria-label="Close deploy status"
+                        onClick={() => setDismissedDeployId(submittedDeployId)}
+                    >
+                        <CloseIcon size={16} />
+                    </DeployStatusPanelCloseButton>
                 </DeployStatusPanel>
             )}
 
@@ -1564,8 +1645,9 @@ const DeployProModeBoard: React.FC = () => {
                 onClose={cancel}
                 onConfirm={confirmDeploy}
                 rholangCode={pendingTerm}
-                phloLimit={phloLimit}
-                phloPrice={phloPrice}
+                phloLimit={pendingPhloLimit}
+                phloPrice={pendingPhloPrice}
+                nativeTokenDecimals={nativeTokenDecimals}
                 accountName={account?.name || ""}
                 accountAddress={account?.address || ""}
                 fileName={pendingFileName}
@@ -1577,8 +1659,9 @@ const DeployProModeBoard: React.FC = () => {
                 onClose={cancel}
                 onConfirm={confirmExplore}
                 rholangCode={pendingTerm}
-                phloLimit={phloLimit}
-                phloPrice={phloPrice}
+                phloLimit={pendingPhloLimit}
+                phloPrice={pendingPhloPrice}
+                nativeTokenDecimals={nativeTokenDecimals}
                 accountName={account?.name || ""}
                 accountAddress={account?.address || ""}
                 fileName={pendingFileName}

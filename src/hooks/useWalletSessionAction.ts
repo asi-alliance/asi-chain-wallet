@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { getErrorMessage } from "@asichain/asi-wallet-sdk";
 import {
+    getWalletActionErrorMessage,
     isInvalidPasswordError,
     isWalletLockedError,
-    SdkWalletService,
 } from "sdk";
+import { useAppDispatch } from "store/hooks";
+import { checkWalletUnlocked } from "store/WalletsStore/thunks";
 
 const DEFAULT_ERROR_FALLBACK = "Operation failed";
 const WALLET_NOT_OPENED_MESSAGE = "Wallet is not opened. Please login again.";
@@ -21,7 +22,7 @@ export interface IWalletSessionActionOptions<TResult> {
     walletId: string | undefined;
     action: (password?: string) => Promise<TResult>;
     onSuccess?: (result: TResult) => void;
-    onError?: (message: string) => void;
+    onError?: (message: string, error?: unknown) => void;
     errorFallback?: string;
 }
 
@@ -39,6 +40,7 @@ export const useWalletSessionAction = <TResult>({
     onError,
     errorFallback = DEFAULT_ERROR_FALLBACK,
 }: IWalletSessionActionOptions<TResult>): IWalletSessionAction => {
+    const dispatch = useAppDispatch();
     const [isRunning, setIsRunning] = useState(false);
     const [isPasswordPromptOpen, setIsPasswordPromptOpen] = useState(false);
     const [passwordError, setPasswordError] = useState("");
@@ -57,7 +59,7 @@ export const useWalletSessionAction = <TResult>({
 
         if (
             password === undefined &&
-            !SdkWalletService.isWalletUnlocked(walletId)
+            !dispatch(checkWalletUnlocked(walletId))
         ) {
             openPasswordPrompt();
 
@@ -79,10 +81,13 @@ export const useWalletSessionAction = <TResult>({
                 return;
             }
 
-            const message: string = getErrorMessage(error, errorFallback);
+            const message: string = getWalletActionErrorMessage(
+                error,
+                errorFallback,
+            );
 
             if (password === undefined) {
-                onError?.(message);
+                onError?.(message, error);
 
                 return;
             }
@@ -94,7 +99,7 @@ export const useWalletSessionAction = <TResult>({
             }
 
             setIsPasswordPromptOpen(false);
-            onError?.(message);
+            onError?.(message, error);
         } finally {
             setIsRunning(false);
         }

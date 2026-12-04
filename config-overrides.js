@@ -154,7 +154,6 @@ module.exports = function override(config, env) {
     https: false,
   };
   
-  // Fix module resolution for axios in Ledger packages
   config.resolve.alias = {
     ...config.resolve.alias,
     'process/browser': require.resolve('process/browser'),
@@ -172,8 +171,6 @@ module.exports = function override(config, env) {
     new webpack.DefinePlugin({
       'process.env.NETWORKS': JSON.stringify(process.env.NETWORKS || '{}'),
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || env),
-      'process.env.REACT_APP_EXPLORER_URL': JSON.stringify(process.env.REACT_APP_EXPLORER_URL || env),
-      'process.env.REACT_APP_FAUCET_URL': JSON.stringify(process.env.REACT_APP_FAUCET_URL || env),
     }),
   ];
   
@@ -216,18 +213,6 @@ module.exports = function override(config, env) {
         walletconnect: {
           test: /[\\/]node_modules[\\/]@walletconnect[\\/]/,
           name: 'walletconnect',
-          priority: 25,
-          enforce: true
-        },
-        ledger: {
-          test: /[\\/]node_modules[\\/]@ledgerhq[\\/]/,
-          name: 'ledger',
-          priority: 25,
-          enforce: true
-        },
-        trezor: {
-          test: /[\\/]node_modules[\\/]@trezor[\\/]/,
-          name: 'trezor',
           priority: 25,
           enforce: true
         },

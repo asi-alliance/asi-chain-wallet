@@ -3,7 +3,7 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import QrScanner from "qr-scanner";
-import { Address, DeployStatus, GasFee } from "@asichain/asi-wallet-sdk";
+import { Address, DeployStatus } from "@asichain/asi-wallet-sdk";
 import { skipToken } from "@reduxjs/toolkit/query/react";
 import { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
@@ -11,15 +11,23 @@ import {
     deployWatchCleared,
     selectDeployWatch,
     selectSelectedAccount,
-    selectSelectedNetworkId,
+    selectSelectedNetworkNativeTokenDecimals,
+    selectSelectedNetworkRevision,
+    selectPhloTermsRevision,
     selectWalletByAccountId,
 } from "store/WalletsStore";
-import { useGetBalanceQuery } from "store/WalletsStore/api";
-import { sendTransaction } from "store/WalletsStore/thunks";
+import {
+    useGetBalanceQuery,
+    useGetPhloTermsQuery,
+} from "store/WalletsStore/api";
+import {
+    getActiveNetworkRevision,
+    sendTransaction,
+} from "store/WalletsStore/thunks";
 import {
     networkOperationFinished,
     networkOperationStarted,
-} from "store/networkOperationSlice";
+} from "store/NetworkActivity";
 import {
     Button,
     Card,
@@ -52,6 +60,8 @@ import addressValidation from "utils/AddressValidation";
 
 const BALANCE_UNAVAILABLE_ERROR =
     "Failed to load balance for the selected network. Sending is unavailable.";
+const TRANSFER_FEE_UNAVAILABLE_ERROR =
+    "Failed to load the transfer fee for the selected network. Sending is unavailable.";
 const TRANSACTION_UNRESOLVED_TITLE =
     "Transaction status is unknown. It may still complete on chain. Check transaction history later.";
 const NETWORK_CHANGED_ERROR =
@@ -82,12 +92,64 @@ const validateRecipientAddress = (
     return "";
 };
 
+type TTransferStatusTone = "pending" | "success" | "warning";
+
+interface ITransferStatus {
+    tone: TTransferStatusTone;
+    title: string;
+    text: string;
+}
+
+interface ITransferStatusInput {
+    isConfirmed: boolean;
+    failedReason: string;
+    unresolvedReason: string;
+}
+
+const getTransferStatus = ({
+    isConfirmed,
+    failedReason,
+    unresolvedReason,
+}: ITransferStatusInput): ITransferStatus => {
+    if (isConfirmed) {
+        return {
+            tone: "success",
+            title: "Transaction completed",
+            text: "The transfer was finalized on chain. Balance and transaction history are being refreshed.",
+        };
+    }
+
+    if (failedReason) {
+        return {
+            tone: "warning",
+            title: "Transaction not completed",
+            text: failedReason,
+        };
+    }
+
+    if (unresolvedReason) {
+        return {
+            tone: "warning",
+            title: "Confirmation unavailable",
+            text: TRANSACTION_UNRESOLVED_TITLE,
+        };
+    }
+
+    return {
+        tone: "pending",
+        title: "Transaction pending",
+        text: "The transfer was submitted and is waiting for on-chain finalization.",
+    };
+};
+
 interface ITransferDetails {
     walletId: string;
     accountId: string;
     accountName: string;
     accountAddress: string;
-    networkId: string;
+    networkRevision: string;
+    nativeTokenDecimals: number;
+    gasReserve: bigint;
     to: Address;
     amount: string;
 }
@@ -161,6 +223,7 @@ const FormError = styled.div`
     color: ${({ theme }) => theme.dangerText};
     font-size: ${({ theme }) => theme.typography.size.sm};
     line-height: ${({ theme }) => theme.typography.lineHeight.md};
+    overflow-wrap: anywhere;
 `;
 
 const Actions = styled.div`
@@ -183,7 +246,7 @@ const Actions = styled.div`
 `;
 
 const StatusBanner = styled.section<{
-    $tone: "pending" | "success" | "warning";
+    $tone: TTransferStatusTone;
 }>`
     margin-bottom: ${({ theme }) => theme.spacing.xl};
     padding: ${({ theme }) => theme.spacing.lg};
@@ -261,7 +324,21 @@ export const Send: React.FC = () => {
             ? selectWalletByAccountId(state, selectedAccount.id)
             : null,
     );
-    const networkId = useSelector(selectSelectedNetworkId);
+    const nativeTokenDecimals = useSelector(
+        selectSelectedNetworkNativeTokenDecimals,
+    );
+    const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+        refetch: refetchPhloTerms,
+    } = useGetPhloTermsQuery(selectedAccount ? phloTermsRevision : skipToken);
+    const transferGasReserve: bigint | undefined =
+        phloTerms && !isPhloTermsError && !isPhloTermsFetching
+            ? BigInt(phloTerms.transferGasReserve)
+            : undefined;
     const {
         currentData: currentBalance,
         isFetching,
@@ -269,7 +346,7 @@ export const Send: React.FC = () => {
         refetch: refetchBalance,
     } = useGetBalanceQuery(
         selectedAccount
-            ? { accountId: selectedAccount.id, networkId }
+            ? { accountId: selectedAccount.id, networkRevision }
             : skipToken,
         { pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS },
     );
@@ -302,8 +379,12 @@ export const Send: React.FC = () => {
     const isTransactionConfirmed =
         deployWatch?.status === DeployStatus.FINALIZED;
     const unresolvedReason = deployWatch?.unresolvedReason ?? "";
+    const failedReason = deployWatch?.failedReason ?? "";
     const isWaitingForConfirmation =
-        !!txHash && !isTransactionConfirmed && !unresolvedReason;
+        !!txHash &&
+        !isTransactionConfirmed &&
+        !unresolvedReason &&
+        !failedReason;
     const walletId = selectedWallet?.id;
     const txHashClipboard = useCopyToClipboard(1500);
     const txHashCopyStatus =
@@ -319,12 +400,15 @@ export const Send: React.FC = () => {
     };
 
     const sendAction = useWalletSessionAction({
-        walletId,
+        walletId: pendingTransfer?.walletId ?? walletId,
         action: (password?: string) => {
             if (!pendingTransfer) {
                 throw new Error("Transfer details are missing. Please retry.");
             }
-            if (pendingTransfer.networkId !== networkId) {
+            if (
+                pendingTransfer.networkRevision !==
+                dispatch(getActiveNetworkRevision())
+            ) {
                 throw new Error(NETWORK_CHANGED_ERROR);
             }
 
@@ -359,10 +443,24 @@ export const Send: React.FC = () => {
 
     const isSending = sendAction.isRunning;
     const isFormFrozen = !!pendingTransfer || isSending;
-    const amountError = isBalanceReady
-        ? getAmountValidationError(amount, balance, GasFee.MAX, true)
-        : "";
-    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR : "";
+    const confirmationGasReserve: bigint = pendingTransfer?.gasReserve ?? 0n;
+    const confirmationDecimals =
+        pendingTransfer?.nativeTokenDecimals ?? nativeTokenDecimals;
+    const amountError =
+        isBalanceReady && transferGasReserve !== undefined
+            ? getAmountValidationError(
+                  amount,
+                  balance,
+                  transferGasReserve,
+                  true,
+                  nativeTokenDecimals,
+              )
+            : "";
+    const balanceError = isBalanceError
+        ? BALANCE_UNAVAILABLE_ERROR
+        : isPhloTermsError
+          ? TRANSFER_FEE_UNAVAILABLE_ERROR
+          : "";
 
     useLayoutEffect(() => {
         if (!pendingTransfer) return;
@@ -525,6 +623,14 @@ export const Send: React.FC = () => {
             );
             return false;
         }
+        if (transferGasReserve === undefined) {
+            setValidationError(
+                isPhloTermsError
+                    ? TRANSFER_FEE_UNAVAILABLE_ERROR
+                    : "Transfer fee is still loading. Please wait and try again.",
+            );
+            return false;
+        }
         if (amountError) {
             setValidationError("");
             return false;
@@ -533,7 +639,12 @@ export const Send: React.FC = () => {
     };
 
     const handleSend = (): void => {
-        if (isSending || confirmationInFlightRef.current || !validateForm()) {
+        if (
+            isSending ||
+            confirmationInFlightRef.current ||
+            !validateForm() ||
+            transferGasReserve === undefined
+        ) {
             return;
         }
         if (!walletId) {
@@ -551,7 +662,9 @@ export const Send: React.FC = () => {
             accountId: selectedAccount.id,
             accountName: selectedAccount.name,
             accountAddress: selectedAccount.address,
-            networkId,
+            networkRevision,
+            nativeTokenDecimals,
+            gasReserve: transferGasReserve,
             to: recipient.trim() as Address,
             amount: amount.trim(),
         });
@@ -578,9 +691,17 @@ export const Send: React.FC = () => {
     };
 
     const handleMax = (): void => {
+        if (transferGasReserve === undefined) {
+            return;
+        }
+
         amountPasteGenerationRef.current += 1;
-        const max = getMaxSendableAmount(balance);
-        if (!isPositiveTokenAmount(max)) {
+        const max = getMaxSendableAmount(
+            balance,
+            transferGasReserve,
+            nativeTokenDecimals,
+        );
+        if (!isPositiveTokenAmount(max, nativeTokenDecimals)) {
             setAmount("");
             setMaxError("Insufficient balance to cover the estimated fee.");
             setAmountPasteError("");
@@ -705,16 +826,11 @@ export const Send: React.FC = () => {
     };
 
 
-    const statusTone = isTransactionConfirmed
-        ? "success"
-        : unresolvedReason
-          ? "warning"
-          : "pending";
-    const statusTitle = isTransactionConfirmed
-        ? "Transaction completed"
-        : unresolvedReason
-          ? "Confirmation unavailable"
-          : "Transaction pending";
+    const transferStatus: ITransferStatus = getTransferStatus({
+        isConfirmed: isTransactionConfirmed,
+        failedReason,
+        unresolvedReason,
+    });
 
     return (
         <SendContainer>
@@ -725,18 +841,18 @@ export const Send: React.FC = () => {
                 <CardContent>
                     {txHash && (
                         <StatusBanner
-                            $tone={statusTone}
-                            role={unresolvedReason ? "alert" : "status"}
+                            $tone={transferStatus.tone}
+                            role={
+                                transferStatus.tone === "warning"
+                                    ? "alert"
+                                    : "status"
+                            }
                             aria-live="polite"
                         >
-                            <StatusHeading>{statusTitle}</StatusHeading>
-                            <StatusText>
-                                {isTransactionConfirmed
-                                    ? "The transfer was finalized on chain. Balance and transaction history are being refreshed."
-                                    : unresolvedReason
-                                      ? TRANSACTION_UNRESOLVED_TITLE
-                                      : "The transfer was submitted and is waiting for on-chain finalization."}
-                            </StatusText>
+                            <StatusHeading>
+                                {transferStatus.title}
+                            </StatusHeading>
+                            <StatusText>{transferStatus.text}</StatusText>
                             <HashValue>Deploy ID: {txHash}</HashValue>
                             {unresolvedReason && (
                                 <StatusText>{unresolvedReason}</StatusText>
@@ -777,6 +893,16 @@ export const Send: React.FC = () => {
                             <FormError role="alert">
                                 {balanceError}
                             </FormError>
+                        )}
+                        {isPhloTermsError && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={isPhloTermsFetching}
+                                onClick={() => void refetchPhloTerms()}
+                            >
+                                Retry loading transfer fee
+                            </Button>
                         )}
 
                         <SourceSection aria-label="Source account">
@@ -897,6 +1023,7 @@ export const Send: React.FC = () => {
                                 onClick={handleMax}
                                 disabled={
                                     !isBalanceReady ||
+                                    transferGasReserve === undefined ||
                                     isFormFrozen
                                 }
                             >
@@ -918,7 +1045,8 @@ export const Send: React.FC = () => {
                                     !!amountError ||
                                     !!maxError ||
                                     !!amountPasteError ||
-                                    !isBalanceReady
+                                    !isBalanceReady ||
+                                    transferGasReserve === undefined
                                 }
                             >
                                 Send <VectorIcon />
@@ -976,8 +1104,12 @@ export const Send: React.FC = () => {
                 recipient={pendingTransfer?.to ?? ""}
                 senderAddress={pendingTransfer?.accountAddress ?? ""}
                 senderName={pendingTransfer?.accountName ?? ""}
-                maxFee={GasFee.MAX}
-                feeLabel={getGasFeeRangeLabel()}
+                maxFee={confirmationGasReserve}
+                nativeTokenDecimals={confirmationDecimals}
+                feeLabel={getGasFeeRangeLabel(
+                    confirmationGasReserve,
+                    confirmationDecimals,
+                )}
                 loading={isSending}
             />
 

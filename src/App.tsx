@@ -4,10 +4,12 @@ import {
     Routes,
     Route,
     Navigate,
+    useLocation,
 } from "react-router-dom";
 import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
 import { useSelector } from "react-redux";
+import { Client } from "@asichain/asi-wallet-sdk";
 import { store, RootState } from "store";
 import { GlobalStyles } from "styles/GlobalStyles";
 import { lightTheme, darkTheme } from "styles/theme";
@@ -23,25 +25,42 @@ import { Login } from "pages/Login";
 import { Bridge } from "pages/Bridge";
 import { History } from "pages/History";
 import { ExistingAccountGuard } from "components/ExistingAccountGuard";
-//TODO: Restore transaction status polling once the SDK deploy-status poller is wired in
-// import TransactionPollingService from "services/transactionPolling";
 import FeedbackForm from "components/community/FeedbackForm";
 import { QueryProvider } from "components/QueryProvider";
 import { EvmProvider } from "components/EvmProvider";
 import { loadWalletsFromStorage } from "store/WalletsStore/thunks";
-import { selectWalletsInitialLoadComplete } from "store/WalletsStore";
+import { selectActiveWallet, selectSelectedAccount, selectSelectedNetwork, selectWalletsInitialLoadComplete } from "store/WalletsStore";
 import { SdkClientProvider } from "sdk";
 import { useAppDispatch } from "store/hooks";
+import {
+    sdkClientFailed,
+    selectIsSdkClientReady,
+    selectSdkClientError,
+} from "store/SdkClient";
+import { connectSdkClient } from "store/SdkClient/thunks";
 import { ProtectedRoute } from "components/ProtectedRoute";
+import { bridgeDeploymentForNetwork } from "bridge/routes";
+import { useBridgeActivity } from "hooks/useBridgeActivity";
 
-import "@rainbow-me/rainbowkit/styles.css";
 
 const AppContent: React.FC = () => {
     const dispatch = useAppDispatch();
     const { darkMode } = useSelector((state: RootState) => state.theme);
     const { isAuthenticated } = useSelector((state: RootState) => state.auth);
     const isInitialLoadComplete = useSelector(selectWalletsInitialLoadComplete);
+    const isSdkClientReady = useSelector(selectIsSdkClientReady);
+    const sdkClientError = useSelector(selectSdkClientError);
+    const wallet = useSelector(selectActiveWallet);
+    const selectedAccount = useSelector(selectSelectedAccount);
+    const network = useSelector(selectSelectedNetwork);
     const theme = darkMode ? darkTheme : lightTheme;
+    const { pathname } = useLocation();
+    const onBridgePage = pathname.toLowerCase().replace(/\/+$/, "") === "/bridge";
+    const recoveryAccount = wallet?.accounts.find(({ id }) => id === selectedAccount?.id);
+    const recoveryEnvironment = isAuthenticated && isSdkClientReady && isInitialLoadComplete && !onBridgePage && recoveryAccount &&
+        network.nodeApiProfile === "rust" && network.nativeTokenDecimals === 18
+        ? bridgeDeploymentForNetwork(network)?.environment : undefined;
+    useBridgeActivity(recoveryEnvironment, recoveryAccount?.address, wallet?.id, recoveryAccount?.id, undefined, true);
 
     const loadWallets = async (): Promise<void> => {
         try {
@@ -55,23 +74,18 @@ const AppContent: React.FC = () => {
     };
 
     useEffect(() => {
-        // dispatch(loadNetworksFromStorage());
+        if (!isSdkClientReady) {
+            return;
+        }
+
         loadWallets();
-    }, [dispatch]);
+    }, [dispatch, isSdkClientReady]);
 
-    //TODO: Removed legacy RChain polling. Deploy status is now tracked via the SDK DeployStatusPoller in the sendTransaction thunk.
-    // useEffect(() => {
-    //     if (isAuthenticated) {
-    //         TransactionPollingService.start();
-    //     } else {
-    //         TransactionPollingService.stop();
-    //     }
-    //     return () => {
-    //         TransactionPollingService.stop();
-    //     };
-    // }, [isAuthenticated]);
+    if (sdkClientError) {
+        return <div>{sdkClientError}</div>;
+    }
 
-    if (!isInitialLoadComplete) {
+    if (!isSdkClientReady || !isInitialLoadComplete) {
         return (
             <ThemeProvider theme={theme}>
                 <GlobalStyles theme={theme} />
@@ -194,6 +208,14 @@ const AppContent: React.FC = () => {
     );
 };
 
+const handleSdkClientReady = (client: Client): void => {
+    store.dispatch(connectSdkClient(client));
+};
+
+const handleSdkClientError = (message: string): void => {
+    store.dispatch(sdkClientFailed(message));
+};
+
 const App: React.FC = () => {
     return (
         <Provider store={store}>
@@ -205,7 +227,10 @@ const App: React.FC = () => {
             >
                 <QueryProvider>
                     <EvmProvider>
-                        <SdkClientProvider>
+                        <SdkClientProvider
+                            onReady={handleSdkClientReady}
+                            onError={handleSdkClientError}
+                        >
                             <AppContent />
                         </SdkClientProvider>
                     </EvmProvider>
