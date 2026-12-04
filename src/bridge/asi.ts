@@ -83,9 +83,15 @@ export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipi
     }
     return `new deployId(\`rho:system:deployId\`),
     deployerId(\`rho:system:deployerId\`), rl(\`rho:registry:lookup\`),
-    VaultAddress(\`rho:vault:address\`), SystemVaultCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
+    VaultAddress(\`rho:vault:address\`), SystemVaultCh, registryEntryCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
     rl!(\`rho:vault:system\`, *SystemVaultCh) |
-    rl!(\`${chain.bridgeUri}\`, *bridgeCh) |
+    rl!(\`${chain.bridgeUri}\`, *registryEntryCh) |
+    for (entry <- registryEntryCh) {
+        match *entry {
+            (_, channel) => bridgeCh!(channel)
+            _ => bridgeCh!(*entry)
+        }
+    } |
     for (@(_, SystemVault) <- SystemVaultCh; bridge <- bridgeCh) {
         VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
         @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
