@@ -86,11 +86,11 @@ export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipi
     VaultAddress(\`rho:vault:address\`), SystemVaultCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
     rl!(\`rho:vault:system\`, *SystemVaultCh) |
     rl!(\`${chain.bridgeUri}\`, *bridgeCh) |
-    for (@(_, SystemVault) <- SystemVaultCh; bridge <- bridgeCh) {
+    for (@(_, SystemVault) <- SystemVaultCh; @(_, Bridge) <- bridgeCh) {
         VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
         @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
         for (@fromAddr <- fromAddrCh; fromAuthKey <- fromAuthKeyCh) {
-            bridge!("lockWithMinimum", (fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
+            @Bridge!("lockWithMinimum", (fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
                 (*deployId).toString().hexToBytes(), ${amount}n), *fromAuthKey, *ret) |
             for (@result <- ret) { deployId!(result) }
         }

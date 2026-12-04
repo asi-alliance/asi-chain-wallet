@@ -213,9 +213,10 @@ test("takes the fee from the correct network and builds a Native18 lock with a n
     await expect(getAsiDeployTerms(asiNodes, {
         ...asi, label: "ASI Internal Dev", networkId: "internal-dev", minPhloPrice: 1n,
     })).resolves.toEqual({ shardId: "root", price: 1n, limit: 20_000_000, fee: 20_000_000n });
-    expect(buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId)).toContain(
-        '(*deployId).toString().hexToBytes(), 1n',
-    );
+    const term = buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId);
+    expect(term).toContain('@(_, Bridge) <- bridgeCh');
+    expect(term).toContain('@Bridge!("lockWithMinimum"');
+    expect(term).toContain('(*deployId).toString().hexToBytes(), 1n');
     expect(() => buildAsiBridgeLock(asi, 1n, "invalid", evm.routeId)).toThrow();
 });
 
