@@ -4,6 +4,7 @@ import { RootState } from "store";
 import { loginWithPassword, logout } from "store/Auth/thunks";
 import {
     IBridgeSourceOperation,
+    IEvmApprovalOperation,
     IPendingOperation,
     OperationKind,
     OperationStage,
@@ -129,12 +130,33 @@ export const selectActiveOperations = createSelector(
 
 export const selectBridgeSourceOperations = createSelector(
     [selectActiveOperations],
-    (operations): IBridgeSourceOperation[] =>
+    (operations: TOperation[]): IBridgeSourceOperation[] =>
         operations.filter(
-            (operation): operation is IBridgeSourceOperation =>
+            (operation: TOperation): operation is IBridgeSourceOperation =>
                 operation.stage === OperationStage.AWAITING_BRIDGE_SOURCE,
         ),
 );
+
+export const selectEvmApprovalsAwaitingReceipt = createSelector(
+    [selectActiveOperations],
+    (operations: TOperation[]): IEvmApprovalOperation[] =>
+        operations.filter(
+            (operation: TOperation): operation is IEvmApprovalOperation =>
+                operation.stage === OperationStage.AWAITING_EVM_APPROVAL,
+        ),
+);
+
+export const selectHasEvmApprovalInProgress = (
+    state: RootState,
+    networkId: string,
+    accountId: string,
+): boolean =>
+    selectActiveOperations(state).some(
+        (operation: TOperation) =>
+            operation.kind === OperationKind.BRIDGE_EVM_APPROVE &&
+            operation.networkId === networkId &&
+            operation.accountId === accountId,
+    );
 
 const selectHasRegisteredOperations = (state: RootState): boolean =>
     Object.keys(state.networkActivity.operations).length > 0;

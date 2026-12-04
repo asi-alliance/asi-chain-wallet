@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import {
     asiBridgeSourceKey, awaitingSource, BridgeTransfer, bridgeActivityEvent, readBridgeTransfers, readPendingBridgeSource, terminalTransfer,
@@ -7,14 +7,18 @@ import {
 } from "bridge/activity";
 import { BridgeDeliveryScan, getBridgeDelivery } from "bridge/api";
 import { getAsiLockStatus } from "bridge/asi";
-import { getEvmLockStatus } from "bridge/evm";
+import { getEvmLockStatus, waitForEvmApproval } from "bridge/evm";
 import { BridgeEnvironment } from "bridge/routes";
 import { useAppDispatch } from "store/hooks";
 import {
     operationSettled,
     selectBridgeSourceOperations,
+    selectEvmApprovalsAwaitingReceipt,
 } from "store/NetworkActivity";
 import { releaseAsiBridgeReservation } from "store/WalletsStore/thunks";
+
+const isWaitingForBridgeSource = (status: BridgeTransfer["status"]): boolean =>
+    awaitingSource(status) && status !== "source-unverified";
 
 async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
     if (item.status === "prepared") {
@@ -67,7 +71,35 @@ async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
 export const useBridgeOperationTracking = (): void => {
     const dispatch = useAppDispatch();
     const operations = useSelector(selectBridgeSourceOperations);
+    const approvals = useSelector(selectEvmApprovalsAwaitingReceipt);
+    const queryClient = useQueryClient();
     const scans = useRef(new Map<string, BridgeDeliveryScan>());
+
+    useQueries({
+        queries: approvals.map(({ id, chainId, transactionId }) => ({
+            queryKey: ["bridge-approval-tracking", id],
+            queryFn: async () => {
+                const confirmed = await waitForEvmApproval(
+                    chainId,
+                    transactionId,
+                );
+
+                dispatch(operationSettled(id));
+
+                if (confirmed) {
+                    void queryClient.invalidateQueries({
+                        queryKey: ["bridge-evm", chainId],
+                    });
+                }
+
+                return confirmed;
+            },
+            refetchInterval: 6_000,
+            refetchIntervalInBackground: true,
+            notifyOnChangeProps: [],
+            retry: false,
+        })),
+    });
 
     useQuery({
         queryKey: ["bridge-operation-tracking", operations.map(({ id }) => id)],
@@ -89,7 +121,7 @@ export const useBridgeOperationTracking = (): void => {
                     return;
                 }
 
-                if (!awaitingSource(transfer.status)) {
+                if (!isWaitingForBridgeSource(transfer.status)) {
                     dispatch(operationSettled(operation.id));
 
                     return;
@@ -109,13 +141,14 @@ export const useBridgeOperationTracking = (): void => {
                     ...observation,
                 });
 
-                if (!updated || awaitingSource(observation.status)) {
+                if (!updated || isWaitingForBridgeSource(observation.status)) {
                     return;
                 }
 
                 dispatch(operationSettled(operation.id));
 
                 if (
+                    !awaitingSource(observation.status) &&
                     transfer.reservationId &&
                     operation.walletId &&
                     operation.accountId

@@ -1,3 +1,5 @@
+import type { EvmBridgeChain } from "bridge/routes";
+
 export enum OperationKind {
     TRANSFER = "transfer",
     DEPLOY = "deploy",
@@ -12,6 +14,7 @@ export enum OperationStage {
     SUBMITTING = "submitting",
     AWAITING_CONFIRMATION = "awaiting-confirmation",
     AWAITING_BRIDGE_SOURCE = "awaiting-bridge-source",
+    AWAITING_EVM_APPROVAL = "awaiting-evm-approval",
 }
 
 interface IOperationBase {
@@ -37,10 +40,17 @@ export interface IBridgeSourceOperation extends IOperationBase {
     bridgeTransferId: string;
 }
 
+export interface IEvmApprovalOperation extends IOperationBase {
+    stage: OperationStage.AWAITING_EVM_APPROVAL;
+    chainId: EvmBridgeChain["chainId"];
+    transactionId: `0x${string}`;
+}
+
 export type TOperation =
     | IPendingOperation
     | ISubmittedOperation
-    | IBridgeSourceOperation;
+    | IBridgeSourceOperation
+    | IEvmApprovalOperation;
 
 export type TOperationStart = Pick<
     IPendingOperation,
@@ -50,7 +60,8 @@ export type TOperationStart = Pick<
 export type TOperationStageChange =
     | Pick<IPendingOperation, "id" | "stage">
     | Pick<ISubmittedOperation, "id" | "stage" | "transactionId">
-    | Pick<IBridgeSourceOperation, "id" | "stage" | "bridgeTransferId">;
+    | Pick<IBridgeSourceOperation, "id" | "stage" | "bridgeTransferId">
+    | Pick<IEvmApprovalOperation, "id" | "stage" | "chainId" | "transactionId">;
 
 export type TOperationLookup = Pick<
     TOperation,

@@ -34,10 +34,12 @@ import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRe
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
+import type { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
 import {
     operationSettled,
     operationStageChanged,
+    selectHasEvmApprovalInProgress,
 } from "store/NetworkActivity";
 import { runRegisteredOperation } from "store/NetworkActivity/thunks";
 import {
@@ -377,6 +379,16 @@ export const Bridge = () => {
     const validNetwork = !!asiChain && asiNetworkMatches(asiChain, network);
     const evm = useEvmBridge(evmChain, source?.kind === "evm" && !!account && validNetwork);
     const evmAddress = evm.account.address;
+    const isApprovalPending = useSelector(
+        (state: RootState): boolean =>
+            source?.kind === "evm" &&
+            !!evmAddress &&
+            selectHasEvmApprovalInProgress(
+                state,
+                `evm:${source.chainId}`,
+                evmAddress,
+            ),
+    );
     const recipient = (asiSource ? evmAddress : account?.address) ?? "";
     const sender = (asiSource ? account?.address : evmAddress) ?? "";
     const validRecipient = asiSource ? isBridgeEvmAddress(recipient) : isAsiAddress(recipient);
@@ -468,7 +480,8 @@ export const Bridge = () => {
         : activity.hasPendingEvmSource;
     const ready = !!route && !!asiChain?.shardId && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
         !!config.data && !config.isError && !!atomicAmount && !amountError &&
-        available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
+        available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError &&
+        !hasPending && !isApprovalPending &&
         !!terms.data && !terms.isError &&
         (asiSource ? !balance.isError :
             !!evm.state.data && !evm.state.isError && evm.state.data.gasBalance > 0n &&
@@ -614,10 +627,41 @@ export const Bridge = () => {
                                 );
 
                                 if (approval) {
-                                    await waitForEvmApproval(chain, hash);
-                                    await evm.state.refetch();
+                                    dispatch(
+                                        operationStageChanged({
+                                            id: operationId,
+                                            stage: OperationStage.AWAITING_CONFIRMATION,
+                                            transactionId: hash,
+                                        }),
+                                    );
+
+                                    let confirmed: boolean;
+
+                                    try {
+                                        confirmed = await waitForEvmApproval(
+                                            chain.chainId,
+                                            hash,
+                                        );
+                                    } catch {
+                                        dispatch(
+                                            operationStageChanged({
+                                                id: operationId,
+                                                stage: OperationStage.AWAITING_EVM_APPROVAL,
+                                                transactionId: hash,
+                                                chainId: chain.chainId,
+                                            }),
+                                        );
+
+                                        return;
+                                    }
+
+                                    if (!confirmed) {
+                                        throw new Error("Token approval failed or was replaced.");
+                                    }
 
                                     dispatch(operationSettled(operationId));
+
+                                    await evm.state.refetch();
 
                                     return;
                                 }
@@ -738,12 +782,17 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending) && (
+                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending || isApprovalPending) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
                                     {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
+                                    {isApprovalPending && (
+                                        <StatusText role="status">
+                                            Waiting for token approval confirmation.
+                                        </StatusText>
+                                    )}
                                 </FieldGroup>
                             )}
 

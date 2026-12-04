@@ -29,7 +29,8 @@ export const runRegisteredOperation =
             );
 
             if (
-                currentOperation?.stage !== OperationStage.AWAITING_BRIDGE_SOURCE
+                currentOperation?.stage !== OperationStage.AWAITING_BRIDGE_SOURCE &&
+                currentOperation?.stage !== OperationStage.AWAITING_EVM_APPROVAL
             ) {
                 dispatch(operationSettled(operationId));
             }

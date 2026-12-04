@@ -12,7 +12,7 @@ import { BridgeTransfer } from "./activity";
 import { normalizeTxId } from "./api";
 import { EvmBridgeChain, isBridgeEvmAddress } from "./routes";
 
-function clientFor(chain: EvmBridgeChain) {
+function clientFor(chain: Pick<EvmBridgeChain, "chainId">) {
     const client = getPublicClient(wagmiConfig, { chainId: chain.chainId });
     if (!client) throw new Error("EVM RPC is not configured for this route.");
     return client;
@@ -133,13 +133,19 @@ export async function submitEvmBridge(
     }
 }
 
-export async function waitForEvmApproval(chain: EvmBridgeChain, hash: Hash) {
+export async function waitForEvmApproval(
+    chainId: EvmBridgeChain["chainId"],
+    hash: Hash,
+): Promise<boolean> {
     let cancelled = false;
-    const receipt = await clientFor(chain).waitForTransactionReceipt({
-        hash, timeout: 30_000,
+
+    const receipt = await clientFor({ chainId }).waitForTransactionReceipt({
+        hash,
+        timeout: 30_000,
         onReplaced: ({ reason }) => { cancelled = reason !== "repriced"; },
     });
-    if (cancelled || receipt.status !== "success") throw new Error("Token approval failed or was replaced.");
+
+    return !cancelled && receipt.status === "success";
 }
 
 export async function verifyEvmRecoveryHash(chain: EvmBridgeChain, item: BridgeTransfer, input: string): Promise<Hash> {
