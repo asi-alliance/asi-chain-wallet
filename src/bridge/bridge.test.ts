@@ -17,6 +17,7 @@ const evm: EvmBridgeChain = {
 };
 const toEvm: BridgeRoute = { id: "asi:sepolia", environment: "public-testnet", apiBase: "/bridge-api", source: asi, destination: evm };
 const toAsi: BridgeRoute = { id: "sepolia:asi", environment: "public-testnet", apiBase: "/bridge-api", source: evm, destination: asi };
+const internalToAsi: BridgeRoute = { ...toAsi, environment: "internal-dev", apiBase: "/internal-bridge-api" };
 const evmHash = `0x${"12".repeat(32)}`;
 const asiDeployId = "ab".repeat(64);
 const guid = `0x${"34".repeat(32)}`;
@@ -104,33 +105,29 @@ test("tracks older records by their actual transaction identifier and route", as
     fetchMock.mockImplementation(async (path: string) => response({
         success: true, data: path.includes("/relayed?") ? [valid] : [],
     }));
-    await expect(getBridgeDelivery(toAsi, evmHash)).resolves.toEqual({
+    await expect(getBridgeDelivery(internalToAsi, evmHash)).resolves.toEqual({
         status: "delivered", destinationTx: asiDeployId,
     });
     expect(fetchMock.mock.calls[0][0]).toContain(`source_chain=${evm.routeId}`);
 });
 
-test("looks up the ACMP GUID and validates the message even when the explorer ID is absent", async () => {
-    const delivered = {
+test("uses only the public GUID route and waits for the source receipt before polling", async () => {
+    await expect(getBridgeDelivery(toAsi, evmHash)).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const message = {
         source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,
-        relay_tx_hash: asiDeployId, relayed: true,
     };
-    fetchMock.mockResolvedValueOnce(response({ success: true, data: delivered }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({
-        status: "delivered", destinationTx: asiDeployId,
-    });
-    expect(fetchMock.mock.calls[0][0]).toMatch(`/messages/${guid}`);
-    fetchMock.mockResolvedValueOnce(response({ success: true, data: { ...delivered, source_tx_hash: evmHash } }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
     fetchMock.mockResolvedValueOnce(response({ success: false }, 404))
-        .mockResolvedValueOnce(response({ success: true, data: [{
-            source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,
-            source_chain_tx_id: evmHash, relay_tx_hash: asiDeployId,
-        }] }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }));
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, source_tx_hash: evmHash } }))
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, status: "pending" } }))
+        .mockResolvedValueOnce(response({ success: false }, 502))
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, relayed: true, relay_tx_hash: asiDeployId } }));
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "processing" });
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).rejects.toThrow(/unavailable/);
     await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(5).fill(`${toAsi.apiBase}/api/v2/messages/${guid}`));
 });
 
 test("finds a relay beyond 500 messages across bounded polls and checks recent relays each time", async () => {
@@ -148,18 +145,18 @@ test("finds a relay beyond 500 messages across bounded polls and checks recent r
     const scan = {};
     for (let poll = 0; poll < 4; poll++) {
         fetchMock.mockClear();
-        await expect(getBridgeDelivery(toAsi, evmHash, undefined, scan)).resolves.toBeUndefined();
+        await expect(getBridgeDelivery(internalToAsi, evmHash, undefined, scan)).resolves.toBeUndefined();
         expect(fetchMock).toHaveBeenCalledTimes(3);
         expect(fetchMock.mock.calls[0][0]).toContain("offset=0");
     }
-    await expect(getBridgeDelivery(toAsi, evmHash, undefined, scan)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    await expect(getBridgeDelivery(internalToAsi, evmHash, undefined, scan)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
 });
 
 test("fills a delivered GUID record's missing destination hash from the relay list", async () => {
     const message = { source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid, relayed: true };
     fetchMock.mockResolvedValueOnce(response({ success: true, data: message }))
         .mockResolvedValueOnce(response({ success: true, data: [{ ...message, relay_tx_hash: asiDeployId }] }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    await expect(getBridgeDelivery(internalToAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
 });
 
 test.each([200, 502])("uses the relay list when the GUID endpoint is stale or unavailable (%s)", async (status) => {
@@ -173,7 +170,7 @@ test.each([200, 502])("uses the relay list when the GUID endpoint is stale or un
         }
         return response({ success: true, data: [] });
     });
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({
+    await expect(getBridgeDelivery(internalToAsi, evmHash, guid)).resolves.toEqual({
         status: "delivered", destinationTx: asiDeployId,
     });
 });
