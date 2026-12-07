@@ -30,7 +30,7 @@ import {
     awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
 } from "bridge/activity";
-import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash, waitForEvmApproval } from "bridge/evm";
+import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash } from "bridge/evm";
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
@@ -441,9 +441,12 @@ export const Bridge = () => {
     const approval = !asiSource && atomicAmount !== undefined && evm.state.data !== undefined &&
         evm.state.data.allowance < atomicAmount;
     const evmLock = source?.kind === "evm" && route && evmAddress && atomicAmount !== undefined
-        ? { chain: source, amount: atomicAmount, recipient, destination: route.destination.routeId, sender: evmAddress }
+        ? { chain: source, amount: atomicAmount, recipient, destination: route.destination.routeId,
+            sender: evmAddress, approvalBlock: evm.approvalBlock }
         : undefined;
     const spender = evm.state.data?.vault;
+    const approvalPending = !!evm.approvalHash && !evm.approvalResult;
+    const { refreshingAllowance } = evm;
     const evmFee = useQuery({
         queryKey: ["bridge-evm-fee", bridgeEnvironment, evmLock?.chain.chainId, evmLock?.chain.bridge, route?.id,
             evmLock?.amount.toString(), recipient, evmAddress, spender, approval],
@@ -452,7 +455,8 @@ export const Bridge = () => {
             return estimateEvmBridgeFee(evmLock, spender, approval);
         },
         enabled: !!evmLock && !!spender && !!config.data && !amountError &&
-            !wrongEvmNetwork && validNetwork && validRecipient && bridgeWritesEnabled,
+            !wrongEvmNetwork && validNetwork && validRecipient && bridgeWritesEnabled &&
+            !approvalPending && !refreshingAllowance,
         retry: false,
         refetchInterval: 15_000,
     });
@@ -464,6 +468,7 @@ export const Bridge = () => {
         available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
         !!terms.data && !terms.isError &&
         (asiSource ? !balance.isError :
+            !approvalPending && !refreshingAllowance &&
             !!evm.state.data && !evm.state.isError && evm.state.data.gasBalance > 0n &&
             evmFee.data !== undefined && !evmFee.isError && evm.state.data.gasBalance >= evmFee.data && !wrongEvmNetwork);
 
@@ -521,7 +526,7 @@ export const Bridge = () => {
                 return;
             }
             if (!evmLock || !evm.account.connector) return;
-            const { chain, sender } = evmLock;
+            const { sender } = evmLock;
             const connectorId = evm.account.connector.uid;
             const sourceKey = bridgeSourceKey(route, sender);
             await withBridgeSourceLock(sourceKey, async () => {
@@ -554,8 +559,7 @@ export const Bridge = () => {
                     },
                 );
                 if (approval) {
-                    await waitForEvmApproval(chain, hash);
-                    await evm.state.refetch();
+                    await evm.trackApproval(hash);
                     return;
                 }
                 try {
@@ -575,12 +579,17 @@ export const Bridge = () => {
         }
     };
 
-    const formBusy = busy || asiAction.isRunning || !!confirmation;
-    const formError = error ||
+    const formBusy = (busy && !approvalPending) || asiAction.isRunning || !!confirmation;
+    const approvalError = !busy && evm.approvalResult?.status === "reverted"
+        ? "Token approval reverted. Check the transaction in your wallet, then try approving again."
+        : !busy && evm.approvalResult?.status === "replaced"
+            ? "Token approval was replaced or cancelled. Check the transaction in your wallet before trying again."
+            : "";
+    const formError = error || approvalError ||
         (bridgeWritesEnabled && asiChain && !asiChain.shardId ? "Configure the ASI shard for this bridge deployment before sending." : "") ||
         (terms.isError ? errorMessage(terms.error) : "") || (balance.isError ? "ASI source balance is unavailable." : "") ||
-        (evm.state.isError ? errorMessage(evm.state.error) : "") ||
-        (evmFee.isError ? errorMessage(evmFee.error) : "");
+        (evm.state.isError && !approvalPending && !refreshingAllowance ? errorMessage(evm.state.error) : "") ||
+        (evmFee.isError && !approvalPending && !refreshingAllowance ? errorMessage(evmFee.error) : "");
     const routeStatus = config.isPaused ? "Waiting for a network connection to check bridge routes…"
         : config.isFetching ? "Checking available bridge routes…"
         : config.isError ? "Bridge configuration is temporarily unavailable. We’ll check again automatically."
@@ -659,6 +668,22 @@ export const Bridge = () => {
                                     {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
                                 </FieldGroup>
                             )}
+                            {source.kind === "evm" && approvalPending && evm.approvalHash && (
+                                <FieldGroup>
+                                    <StatusText role="status">
+                                        <TransferId label={evm.approvalLookupFailed
+                                            ? `Could not check approval on ${source.label}. Retrying…`
+                                            : `Waiting for approval on ${source.label}`}
+                                            id={evm.approvalHash} href={source.txUrl?.(evm.approvalHash)} />
+                                    </StatusText>
+                                    {!busy && (
+                                        <div>
+                                            <StatusText>Check your wallet before stopping. The original approval may still confirm.</StatusText>
+                                            <Button variant="secondary" onClick={evm.stopTrackingApproval}>Stop waiting</Button>
+                                        </div>
+                                    )}
+                                </FieldGroup>
+                            )}
 
                             {!evmAddress && <div><EvmWalletConnect reconnecting={evm.account.isReconnecting} /></div>}
                             {((wrongEvmNetwork && evmChain) || evm.switchChain.isError) && (
@@ -735,12 +760,19 @@ export const Bridge = () => {
                             </FieldGroup>
                             <ActionButtons>
                                 <LockButton id="bridge-transaction-button" onClick={() => void submit()}
-                                    loading={busy || asiAction.isRunning} disabled={!ready || formBusy || !bridgeWritesEnabled}>
-                                    {approval ? "Approve ASI" : `Lock on ${source.label}`}
+                                    loading={(busy && !approvalPending) || asiAction.isRunning}
+                                    disabled={!ready || formBusy || !bridgeWritesEnabled}>
+                                    {approvalPending ? "Approval pending" : refreshingAllowance ? "Updating allowance…"
+                                        : approval ? "Approve ASI" : `Lock on ${source.label}`}
                                 </LockButton>
                                 <Button variant="secondary" disabled={formBusy || !amount}
                                     onClick={() => { setAmount(""); setError(""); }}>Clear amount</Button>
                             </ActionButtons>
+                            {refreshingAllowance && <StatusText role="status">Approval confirmed. Updating allowance…</StatusText>}
+                            {evm.approvalResult?.status === "confirmed" && !refreshingAllowance &&
+                                !!evm.state.data && !evm.state.isError && !approval && !!atomicAmount && (
+                                <StatusText role="status">Approval confirmed. Select Lock on {source.label} to start the transfer.</StatusText>
+                            )}
                         </>
                     )}
                 </BridgeCardContent>

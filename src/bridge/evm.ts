@@ -1,6 +1,6 @@
 import { getAccount, getConnectorClient, getPublicClient } from "wagmi/actions";
 import {
-    BaseError, Chain, encodeFunctionData, Hash, parseEventLogs, TransactionReceiptNotFoundError,
+    BaseError, Chain, encodeFunctionData, Hash, parseEventLogs, TransactionNotFoundError, TransactionReceiptNotFoundError,
     UserRejectedRequestError, WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { sendTransaction } from "viem/actions";
@@ -18,7 +18,13 @@ function clientFor(chain: EvmBridgeChain) {
     return client;
 }
 
-export async function getEvmBridgeState(chain: EvmBridgeChain, owner: `0x${string}`) {
+export class ApprovalBlockNotReachedError extends Error {
+    constructor() {
+        super("The RPC is still catching up to the approval.");
+    }
+}
+
+export async function getEvmBridgeState(chain: EvmBridgeChain, owner: `0x${string}`, approvalBlock?: bigint) {
     const client = clientFor(chain);
     const [vault, token, decimals, balance, gasBalance] = await Promise.all([
         client.readContract({ address: chain.bridge, abi: BridgeABI, functionName: "vault" }),
@@ -31,14 +37,20 @@ export async function getEvmBridgeState(chain: EvmBridgeChain, owner: `0x${strin
         decimals !== chain.decimals) {
         throw new Error("EVM bridge vault or token does not match the configured route.");
     }
+    let allowanceBlock: bigint | undefined;
+    if (approvalBlock !== undefined) {
+        allowanceBlock = await client.getBlockNumber({ cacheTime: 0 });
+        if (allowanceBlock < approvalBlock) throw new ApprovalBlockNotReachedError();
+    }
     const allowance = await client.readContract({
-        address: chain.token, abi: TokenABI, functionName: "allowance", args: [owner, vault],
+        address: chain.token, abi: TokenABI, functionName: "allowance", args: [owner, vault], blockNumber: allowanceBlock,
     });
     return { vault, balance, gasBalance, allowance };
 }
 
 export interface EvmLockDetails {
     chain: EvmBridgeChain;
+    approvalBlock?: bigint;
     amount: bigint;
     recipient: string;
     destination: number;
@@ -85,7 +97,7 @@ export async function submitEvmBridge(
         abort: () => Promise<void>;
     },
 ): Promise<Hash> {
-    const state = await getEvmBridgeState(lock.chain, lock.sender);
+    const state = await getEvmBridgeState(lock.chain, lock.sender, lock.approvalBlock);
     if (state.balance < lock.amount || state.gasBalance === 0n) {
         throw new Error("Insufficient EVM token balance or native gas balance.");
     }
@@ -133,13 +145,23 @@ export async function submitEvmBridge(
     }
 }
 
+export const EVM_APPROVAL_WAIT_MS = 30_000;
+
 export async function waitForEvmApproval(chain: EvmBridgeChain, hash: Hash) {
-    let cancelled = false;
+    let replaced = false;
     const receipt = await clientFor(chain).waitForTransactionReceipt({
-        hash, timeout: 30_000,
-        onReplaced: ({ reason }) => { cancelled = reason !== "repriced"; },
+        hash, timeout: EVM_APPROVAL_WAIT_MS,
+        onReplaced: ({ reason }) => { replaced = reason !== "repriced"; },
+    }).catch((error: unknown) => {
+        if (error instanceof TransactionReceiptNotFoundError || error instanceof TransactionNotFoundError ||
+            error instanceof WaitForTransactionReceiptTimeoutError) return null;
+        throw error;
     });
-    if (cancelled || receipt.status !== "success") throw new Error("Token approval failed or was replaced.");
+    if (!receipt) return null;
+    if (replaced) return { status: "replaced" } as const;
+    return receipt.status === "success"
+        ? { status: "confirmed", blockNumber: receipt.blockNumber } as const
+        : { status: "reverted" } as const;
 }
 
 export async function verifyEvmRecoveryHash(chain: EvmBridgeChain, item: BridgeTransfer, input: string): Promise<Hash> {
