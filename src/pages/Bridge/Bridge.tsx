@@ -559,7 +559,6 @@ export const Bridge = () => {
                     },
                 );
                 if (approval) {
-                    setBusy(false);
                     await evm.trackApproval(hash);
                     return;
                 }
@@ -580,7 +579,7 @@ export const Bridge = () => {
         }
     };
 
-    const formBusy = busy || asiAction.isRunning || !!confirmation;
+    const formBusy = (busy && !approvalPending) || asiAction.isRunning || !!confirmation;
     const approvalError = !busy && evm.approvalResult?.status === "reverted"
         ? "Token approval reverted. Check the transaction in your wallet, then try approving again."
         : !busy && evm.approvalResult?.status === "replaced"
@@ -670,10 +669,20 @@ export const Bridge = () => {
                                 </FieldGroup>
                             )}
                             {source.kind === "evm" && approvalPending && evm.approvalHash && (
-                                <StatusText role="status">
-                                    <TransferId label={`Waiting for approval on ${source.label}`}
-                                        id={evm.approvalHash} href={source.txUrl?.(evm.approvalHash)} />
-                                </StatusText>
+                                <FieldGroup>
+                                    <StatusText role="status">
+                                        <TransferId label={evm.approvalLookupFailed
+                                            ? `Could not check approval on ${source.label}. Retrying…`
+                                            : `Waiting for approval on ${source.label}`}
+                                            id={evm.approvalHash} href={source.txUrl?.(evm.approvalHash)} />
+                                    </StatusText>
+                                    {!busy && (
+                                        <div>
+                                            <StatusText>Check your wallet before stopping. The original approval may still confirm.</StatusText>
+                                            <Button variant="secondary" onClick={evm.stopTrackingApproval}>Stop waiting</Button>
+                                        </div>
+                                    )}
+                                </FieldGroup>
                             )}
 
                             {!evmAddress && <div><EvmWalletConnect reconnecting={evm.account.isReconnecting} /></div>}
@@ -751,7 +760,8 @@ export const Bridge = () => {
                             </FieldGroup>
                             <ActionButtons>
                                 <LockButton id="bridge-transaction-button" onClick={() => void submit()}
-                                    loading={busy || asiAction.isRunning} disabled={!ready || formBusy || !bridgeWritesEnabled}>
+                                    loading={(busy && !approvalPending) || asiAction.isRunning}
+                                    disabled={!ready || formBusy || !bridgeWritesEnabled}>
                                     {approvalPending ? "Approval pending" : refreshingAllowance ? "Updating allowance…"
                                         : approval ? "Approve ASI" : `Lock on ${source.label}`}
                                 </LockButton>

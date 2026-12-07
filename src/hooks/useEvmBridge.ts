@@ -21,8 +21,9 @@ export function useEvmBridge(chain: EvmBridgeChain | undefined, isSource: boolea
     const queryClient = useQueryClient();
     const { address } = account;
     const approvalKey = ["bridge-evm-approval", chain?.chainId, chain?.bridge, chain?.token, address?.toLowerCase()];
-    const { data: approvalHash } = useQuery<Hash>({ queryKey: approvalKey, queryFn: skipToken });
-    const approval = useQuery(approvalReceiptOptions(chain, isSource ? approvalHash : undefined));
+    const { data: approvalHash } = useQuery<Hash | null>({ queryKey: approvalKey, queryFn: skipToken });
+    const approvalReceipt = approvalReceiptOptions(chain, isSource ? approvalHash ?? undefined : undefined);
+    const approval = useQuery(approvalReceipt);
     const approvalBlock = isSource && approval.data?.status === "confirmed" ? approval.data.blockNumber : undefined;
     const stateKey = ["bridge-evm", chain?.chainId, chain?.bridge, chain?.token, address,
         approvalBlock === undefined ? undefined : approvalHash];
@@ -41,8 +42,13 @@ export function useEvmBridge(chain: EvmBridgeChain | undefined, isSource: boolea
         approvalBlock,
         approvalHash: isSource ? approvalHash : undefined,
         approvalResult: isSource ? approval.data : undefined,
+        approvalLookupFailed: approval.isError,
         refreshingAllowance: approvalBlock !== undefined &&
             (state.isPending || state.error instanceof ApprovalBlockNotReachedError),
+        stopTrackingApproval: () => {
+            if (!approvalHash || queryClient.getQueryData(approvalReceipt.queryKey)) return;
+            queryClient.setQueryData<Hash | null>(approvalKey, (current) => current === approvalHash ? null : current);
+        },
         trackApproval: async (hash: Hash) => {
             queryClient.setQueryData(approvalKey, hash);
             const observer = new QueryObserver(queryClient, approvalReceiptOptions(chain, hash));
