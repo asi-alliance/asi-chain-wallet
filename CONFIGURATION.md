@@ -159,7 +159,7 @@ Warnings keep the app running and are reported per network:
 
 - The entry is not a non-empty object: skipped
 - A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value other than `null`: the value is ignored, with the received type in the warning. `null` is treated as missing
-- `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
+- `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `testnet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
 - `nodeApiProfile` is missing or unsupported: the Wallet default profile, `rust`, is used
@@ -243,7 +243,7 @@ services:
     ports:
       - "3000:80"
     environment:
-      - NETWORKS=${NETWORKS:-<default DevNet/TestNet/MainNet JSON>}
+      - NETWORKS=${NETWORKS:-<default DevNet/testnet/MainNet JSON>}
     restart: unless-stopped
 ```
 
