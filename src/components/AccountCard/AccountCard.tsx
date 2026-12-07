@@ -17,14 +17,13 @@ import { IUnlockedAccountMeta } from "types/wallet";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
 import { KeyboardEvent, MouseEvent, ReactElement } from "react";
 import { RootState } from "store";
-import { selectAccount } from "store/WalletsStore/thunks";
-import { useAppDispatch } from "store/hooks";
 import { AccountCardBackground, FileCopyIcon } from "components/Icons";
 
 interface IAccountCardProps {
     account: IUnlockedAccountMeta;
     fullMode?: boolean;
     className?: string;
+    onSelect: (accountId: string) => void;
     onRequestDelete?: (request: TRemoveAccountRequest) => void;
 }
 
@@ -198,10 +197,9 @@ export const AccountCard = ({
     account,
     fullMode = true,
     className = "",
+    onSelect,
     onRequestDelete,
 }: IAccountCardProps): ReactElement => {
-    const dispatch = useAppDispatch();
-
     const selectedAccountId = useSelector(selectSelectedAccountId);
     const isUnlocked = useSelector((state: RootState) =>
         selectIsAccountUnlocked(state, account.id),
@@ -209,10 +207,6 @@ export const AccountCard = ({
     const ownerWallet = useSelector((state: RootState) =>
         selectWalletByAccountId(state, account.id),
     );
-
-    const handleSelectAccount = (accountId: string) => {
-        dispatch(selectAccount(accountId));
-    };
 
     const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         // Only when the card itself is focused — nested inputs/buttons keep their keys.
@@ -225,7 +219,7 @@ export const AccountCard = ({
         }
 
         event.preventDefault();
-        handleSelectAccount(account.id);
+        onSelect(account.id);
     };
 
     const formatAddress = (
@@ -260,7 +254,7 @@ export const AccountCard = ({
                     ? `${account.name}, active account`
                     : `${account.name}, account`
             }
-            onClick={() => handleSelectAccount(account.id)}
+            onClick={() => onSelect(account.id)}
             onKeyDown={handleCardKeyDown}
             aria-current={isSelected ? "true" : undefined}
         >

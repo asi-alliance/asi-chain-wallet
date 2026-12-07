@@ -29,17 +29,15 @@ import {
     exploreDeploy,
     getActiveNetworkRevision,
 } from "store/WalletsStore/thunks";
-import {
-    networkOperationFinished,
-    networkOperationStarted,
-    selectIsNetworkOperationPending,
-} from "store/NetworkActivity";
+import { selectIsOperationSubmitting } from "store/NetworkActivity";
+import { OperationKind } from "types/operations";
 import { IUnlockedAccountMeta } from "types/wallet";
 import {
     canCoverDeployCost,
     getDeployCostAtomic,
     getPhloSettingsError,
 } from "utils/deployFees";
+import { useRestoredOperation } from "./useRestoredOperation";
 import {
     IPasswordPromptProps,
     useWalletSessionAction,
@@ -52,6 +50,7 @@ const MAX_PHLO_LIMIT = Number.MAX_SAFE_INTEGER;
 
 export enum DeployEventTypes {
     DEPLOY_STARTED = "deploy-started",
+    DEPLOY_OUTPUT_CLEARED = "deploy-output-cleared",
     DEPLOY_SUBMITTED = "deploy-submitted",
     DEPLOY_STATUS = "deploy-status",
     DEPLOY_CONFIRMED = "deploy-confirmed",
@@ -63,6 +62,7 @@ export enum DeployEventTypes {
 }
 
 export type TDeployEvent =
+    | { type: DeployEventTypes.DEPLOY_OUTPUT_CLEARED }
     | { type: DeployEventTypes.DEPLOY_STARTED; fileName?: string }
     | { type: DeployEventTypes.DEPLOY_SUBMITTED; deployId: string }
     | { type: DeployEventTypes.DEPLOY_STATUS; status: DeployStatus }
@@ -168,7 +168,7 @@ export const useDeployContract = ({
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const phloTermsRevision = useSelector(selectPhloTermsRevision);
-    const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
+    const isOperationSubmitting = useSelector(selectIsOperationSubmitting);
     const { currentData: balance, isError: isBalanceError } =
         useGetBalanceQuery(
             selectedAccountId
@@ -195,14 +195,12 @@ export const useDeployContract = ({
     const [isExploring, setIsExploring] = useState(false);
     const [submittedDeployId, setSubmittedDeployId] = useState("");
     const confirmationSubmittedRef = useRef(false);
-    const ownsPendingOperationRef = useRef(false);
 
     const pendingDeploy: IPendingDeployRequest | null =
         pendingRequest?.mode === DeployConfirmationMods.DEPLOY
             ? pendingRequest
             : null;
     const isDeployPending = pendingDeploy !== null;
-    const isOperationActive = pendingRequest !== null || isExploring;
 
     const deployWatch = useSelector((state: RootState) =>
         submittedDeployId ? selectDeployWatch(state, submittedDeployId) : null,
@@ -224,6 +222,32 @@ export const useDeployContract = ({
     const emit = (event: TDeployEvent): void => {
         onEventRef.current(event);
     };
+
+    const isDeploySubmitting = useRestoredOperation(
+        OperationKind.DEPLOY,
+        {
+            onRestore: (deployId: string): void => {
+                setSubmittedDeployId(deployId);
+                emit({ type: DeployEventTypes.DEPLOY_SUBMITTED, deployId });
+            },
+            onScopeChange: (): void => {
+                setPendingRequest(null);
+                confirmationSubmittedRef.current = false;
+                setSubmittedDeployId("");
+
+                emit({ type: DeployEventTypes.DEPLOY_OUTPUT_CLEARED });
+            },
+            onFailure: (message: string, error: unknown): void => {
+                if (isUnknownSubmissionOutcome(error)) {
+                    emit({ type: DeployEventTypes.DEPLOY_UNRESOLVED, message });
+
+                    return;
+                }
+
+                emit({ type: DeployEventTypes.DEPLOY_FAILED, message });
+            },
+        },
+    );
 
     useEffect(() => {
         if (!deployWatch) {
@@ -258,26 +282,6 @@ export const useDeployContract = ({
             emit({ type: DeployEventTypes.DEPLOY_CONFIRMED });
         }
     }, [deployWatch]);
-
-    useEffect(() => {
-        if (!isOperationActive) {
-            return;
-        }
-
-        ownsPendingOperationRef.current = true;
-
-        dispatch(networkOperationStarted());
-
-        return () => {
-            dispatch(networkOperationFinished());
-        };
-    }, [dispatch, isOperationActive]);
-
-    useEffect(() => {
-        if (!isChainOperationPending && !isOperationActive) {
-            ownsPendingOperationRef.current = false;
-        }
-    }, [isChainOperationPending, isOperationActive]);
 
     const walletId = wallet?.id;
 
@@ -345,6 +349,9 @@ export const useDeployContract = ({
         errorFallback: "Deploy failed",
     });
 
+    const isProcessing =
+        deployAction.isRunning || isExploring || isDeploySubmitting;
+
     const cancel = (): void => {
         confirmationSubmittedRef.current = false;
         setIsConfirmationOpen(false);
@@ -353,7 +360,7 @@ export const useDeployContract = ({
     };
 
     const requestDeploy = (term: string, fileName?: string): void => {
-        if (isChainOperationPending || confirmationSubmittedRef.current || isConfirmationOpen || deployAction.isRunning || isExploring) {
+        if (isOperationSubmitting || confirmationSubmittedRef.current || isConfirmationOpen || deployAction.isRunning || isExploring) {
             return;
         }
         if (!walletId || !selectedAccountId || !account) {
@@ -423,7 +430,7 @@ export const useDeployContract = ({
     };
 
     const requestExplore = (term: string, fileName?: string): void => {
-        if (isChainOperationPending || confirmationSubmittedRef.current || isConfirmationOpen || deployAction.isRunning || isExploring) {
+        if (isOperationSubmitting || confirmationSubmittedRef.current || isConfirmationOpen || deployAction.isRunning || isExploring) {
             return;
         }
         setPendingRequest({
@@ -491,15 +498,14 @@ export const useDeployContract = ({
         pendingPhloPrice: pendingDeploy?.phloPrice ?? phloPrice,
         isBalanceReady,
         isPhloSettingsValid: !phloSettingsError,
-        isBlockedByAnotherChainOperation:
-            isChainOperationPending && !ownsPendingOperationRef.current,
+        isBlockedByAnotherChainOperation: isOperationSubmitting && !isProcessing,
         submittedDeployId,
         submittedDeployStatus: deployWatch?.status ?? "",
         unresolvedReason: deployWatch?.unresolvedReason ?? "",
         failedReason: deployWatch?.failedReason ?? "",
         pendingTerm: pendingRequest?.term ?? "",
         pendingFileName: pendingRequest?.fileName,
-        isProcessing: deployAction.isRunning || isExploring,
+        isProcessing,
         isWaitingForConfirmation,
         isDeployConfirmed,
         isDeployConfirmationOpen: isConfirmationOpen && isDeployPending,

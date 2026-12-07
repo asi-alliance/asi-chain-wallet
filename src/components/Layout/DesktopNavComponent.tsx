@@ -1,11 +1,10 @@
 import React from "react";
+import { useSelector } from "react-redux";
 import styled from "styled-components";
 import { ExternalIcon } from "components/Icons";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useSelector } from "react-redux";
 import { VisuallyHidden } from "components/Foundation";
 import { NetworkSelector } from "components/NetworkSelector";
-import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import { selectNetworkExternalLinks } from "store/WalletsStore";
 
 const DesktopNavStyled = styled.nav`
@@ -185,9 +184,6 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
     const navigate = useNavigate();
     const location = useLocation();
     const externalLinks = useSelector(selectNetworkExternalLinks);
-    const isNetworkOperationPending = useSelector(
-        selectIsNetworkOperationPending,
-    );
 
     return (
         <DesktopNavStyled aria-label="Secondary navigation">
@@ -202,7 +198,6 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
                             location.pathname === item.path ? "page" : undefined
                         }
                         onClick={() => navigate(item.path)}
-                        disabled={isNetworkOperationPending}
                     >
                         {item.label}
                     </NavLink>

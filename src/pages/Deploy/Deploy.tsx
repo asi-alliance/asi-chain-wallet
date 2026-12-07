@@ -9,8 +9,8 @@ import {
     selectSelectedNetwork,
     selectPhloTermsRevision,
 } from "store/WalletsStore";
+import { selectIsOperationSubmitting } from "store/NetworkActivity";
 import { useGetPhloTermsQuery } from "store/WalletsStore/api";
-import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     Card,
     CardHeader,
@@ -144,7 +144,7 @@ export const Deploy: React.FC = () => {
     const selectedAccount = useSelector((state: RootState) =>
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
     );
-    const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
+    const isOperationSubmitting = useSelector(selectIsOperationSubmitting);
     const { nodeApiProfile } = useSelector(selectSelectedNetwork);
     const phloTermsRevision = useSelector(selectPhloTermsRevision);
     const {
@@ -209,7 +209,7 @@ export const Deploy: React.FC = () => {
     };
 
     const changeMode = (mode: string): void => {
-        if (isChainOperationPending || mode === selectedMode) return;
+        if (isOperationSubmitting || mode === selectedMode) return;
         modeFocusPendingRef.current = true;
         if (mode === DeployPageMods.PRO) setHasOpenedPro(true);
         setSelectedMode(mode as DeployPageMods);
@@ -261,7 +261,7 @@ export const Deploy: React.FC = () => {
                                                     aria-labelledby={`deploy-mode-selector-label-${mode}`}
                                                     value={selectedMode}
                                                     onChange={changeMode}
-                                                    disabled={isChainOperationPending}
+                                                    disabled={isOperationSubmitting}
                                                     placeholder="Select mode"
                                                     options={deployPageModsOptions}
                                                 />
@@ -299,7 +299,7 @@ export const Deploy: React.FC = () => {
                                                 }
                                                 disabled={
                                                     !minPhloPrice ||
-                                                    isChainOperationPending
+                                                    isOperationSubmitting
                                                 }
                                                 onChange={(event) =>
                                                     setProPhloPrice({

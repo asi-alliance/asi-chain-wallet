@@ -20,8 +20,15 @@ import { ImportPkWalletModal } from "components/ImportPkWalletModal";
 import { ImportKeyfileWalletModal } from "components/ImportKeyfileWalletModal";
 import { DeleteAccountModal } from "components/DeleteAccountModal";
 import { DeleteWalletModal } from "components/DeleteWalletModal";
-import { TRemoveAccountRequest } from "components/RemoveAccountButton";
 import {
+    DELETE_DURING_OPERATION_WARNING,
+    OperationInProgressModal,
+    SWITCH_ACCOUNT_OPERATION_PROMPT,
+} from "components/OperationInProgressModal";
+import { TRemoveAccountRequest } from "components/RemoveAccountButton";
+import { selectHasOperationInProgress } from "store/NetworkActivity";
+import {
+    useAccountSelection,
     useDeleteAccount,
     useDeleteActiveWallet,
     useIsAnyWalletDeleteInProgress,
@@ -123,6 +130,8 @@ export const Accounts: React.FC = () => {
     const activeWallet: IUnlockedWalletMeta | null =
         useSelector(selectActiveWallet);
     const isLoading = useSelector(selectIsAnyAccountBalanceFetching);
+    const hasOperationInProgress = useSelector(selectHasOperationInProgress);
+    const accountSelection = useAccountSelection();
     const deleteWallet = useDeleteActiveWallet();
     const deleteAccount = useDeleteAccount();
     // Covers this page, HeaderBar, and MobileNav Delete Wallet instances.
@@ -237,6 +246,7 @@ export const Accounts: React.FC = () => {
                                     <AccountCard
                                         key={primaryAccount.id}
                                         account={primaryAccount}
+                                        onSelect={accountSelection.requestSelect}
                                         onRequestDelete={handleRequestDelete}
                                     />
                                 </AccountsGrid>
@@ -251,6 +261,9 @@ export const Accounts: React.FC = () => {
                                             <AccountCard
                                                 key={account.id}
                                                 account={account}
+                                                onSelect={
+                                                    accountSelection.requestSelect
+                                                }
                                                 onRequestDelete={
                                                     handleRequestDelete
                                                 }
@@ -368,6 +381,10 @@ export const Accounts: React.FC = () => {
                     onClose={handleCloseExport}
                 />
             )}
+            <OperationInProgressModal
+                {...accountSelection.prompt}
+                {...SWITCH_ACCOUNT_OPERATION_PROMPT}
+            />
             <DeleteAccountModal
                 isOpen={deleteAccount.isOpen}
                 accountName={deleteAccount.target?.accountName ?? ""}
@@ -380,6 +397,11 @@ export const Accounts: React.FC = () => {
                 isOpen={deleteWallet.isOpen}
                 isDeleting={deleteWallet.isDeleting}
                 error={deleteWallet.error}
+                operationWarning={
+                    hasOperationInProgress
+                        ? DELETE_DURING_OPERATION_WARNING
+                        : undefined
+                }
                 onConfirm={deleteWallet.confirm}
                 onCancel={handleCloseDeleteWallet}
                 title="Delete Wallet"

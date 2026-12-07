@@ -11,7 +11,7 @@ import {
 } from "types/wallet";
 import { RootState } from "store";
 import { getInitialNetwork, NETWORKS } from "constants/networks";
-import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectActiveOperations, selectIsNetworkBusy } from "store/NetworkActivity";
 import {
     importKeyfileAccounts,
     addCustomNetwork,
@@ -325,6 +325,7 @@ const walletsStoreSlice = createSlice({
             .addCase(logout.fulfilled, (state) => {
                 state.wallets = state.wallets.map(toLockedWalletMeta);
                 state.selectedAccountId = null;
+                state.deployWatches = {};
             });
     },
 });
@@ -398,8 +399,10 @@ export const selectIsNetworkSettingsLocked = (
     state: RootState,
     networkId: NetworkId,
 ): boolean =>
-    selectIsNetworkOperationPending(state) &&
-    state.walletsStore.selectedNetwork.id === networkId;
+    selectIsNetworkBusy(state, networkId) ||
+    selectActiveOperations(state).some(
+        (operation) => operation.networkId === networkId,
+    );
 
 export const selectCustomNetworks = createSelector(
     [selectNetworks],
