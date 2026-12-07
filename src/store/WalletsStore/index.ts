@@ -37,7 +37,7 @@ import {
     getUnlockedAccountFromWalletsMeta,
     toLockedWalletMeta,
 } from "./helpers";
-import { walletsApi } from "./api";
+import { IAccountQueryArgs, walletsApi } from "./api";
 import {
     createHdWallet,
     deriveHdAccount,
@@ -55,9 +55,15 @@ const initialState: WalletStoreState = {
     selectedNetwork: getInitialNetwork(),
     phloTermsRevision: 0,
     deployWatches: {},
+    balanceRefreshRequests: {},
     isLoading: false,
     isInitialLoadComplete: false,
 };
+
+const getBalanceKey = ({
+    accountId,
+    networkRevision,
+}: IAccountQueryArgs): string => JSON.stringify([accountId, networkRevision]);
 
 const setSelectedNetwork = (state: WalletStoreState, network: Network): void => {
     if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(network)) {
@@ -90,13 +96,21 @@ const walletsStoreSlice = createSlice({
     name: "wallets-store",
     initialState,
     reducers: {
+        balanceRefreshRequired: (
+            state,
+            { payload }: PayloadAction<IAccountQueryArgs & { requestId: string | null }>,
+        ) => {
+            state.balanceRefreshRequests[getBalanceKey(payload)] = payload.requestId;
+        },
         deployStatusChanged: (
             state,
             action: PayloadAction<IDeployStatusChangedPayload>,
         ) => {
             const { deployId, status } = action.payload;
 
-            state.deployWatches[deployId] = { status };
+            if (state.deployWatches[deployId]) {
+                state.deployWatches[deployId] = { status };
+            }
         },
         deployWatchUnresolved: (
             state,
@@ -325,7 +339,17 @@ const walletsStoreSlice = createSlice({
             .addCase(logout.fulfilled, (state) => {
                 state.wallets = state.wallets.map(toLockedWalletMeta);
                 state.selectedAccountId = null;
-            });
+            })
+            .addMatcher(
+                walletsApi.endpoints.getBalance.matchFulfilled,
+                (state, { meta }) => {
+                    const key = getBalanceKey(meta.arg.originalArgs);
+                    const previousRequestId = state.balanceRefreshRequests[key];
+                    if (previousRequestId !== undefined && previousRequestId !== meta.requestId) {
+                        delete state.balanceRefreshRequests[key];
+                    }
+                },
+            );
     },
 });
 
@@ -443,7 +467,14 @@ export const selectDeployWatch = (
 ): IDeployWatchState | null =>
     state.walletsStore.deployWatches[deployId] ?? null;
 
+export const selectBalanceRefreshRequest = (
+    state: RootState,
+    args: IAccountQueryArgs,
+): string | null | undefined =>
+    state.walletsStore.balanceRefreshRequests[getBalanceKey(args)];
+
 export const {
+    balanceRefreshRequired,
     deployStatusChanged,
     deployWatchUnresolved,
     deployWatchFailed,
