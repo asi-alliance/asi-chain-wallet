@@ -1,4 +1,5 @@
 import {
+    balanceRefreshRequired,
     deployStatusChanged,
     deployWatchFailed,
     deployWatchUnresolved,
@@ -547,6 +548,10 @@ export const sendTransaction = createAppAsyncThunk<
             );
         }
 
+        const balanceArgs = {
+            accountId,
+            networkRevision: selectSelectedNetworkRevision(getState()),
+        };
         let submission: IReservedOperationResult;
 
         try {
@@ -564,6 +569,10 @@ export const sendTransaction = createAppAsyncThunk<
         }
 
         const { deployId, subscribe } = submission;
+        const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());
+        dispatch(
+            balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
+        );
 
         const invalidateAccountData = (): void => {
             dispatch(
