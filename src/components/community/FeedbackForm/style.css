@@ -141,6 +141,8 @@ form {
     max-height: 9.375rem;
     max-width: 100%;
     resize: vertical;
+    scrollbar-width: thin;
+    scrollbar-color: var(--feedback-accent) transparent;
 }
 
 .feedback-form-launcher {
