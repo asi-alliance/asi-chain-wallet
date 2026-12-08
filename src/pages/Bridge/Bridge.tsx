@@ -585,9 +585,15 @@ export const Bridge = () => {
         : !busy && evm.approvalResult?.status === "replaced"
             ? "Token approval was replaced or cancelled. Check the transaction in your wallet before trying again."
             : "";
+    // The SDK keeps the HTTP status in the error message and drops the response body and headers.
+    const balanceError = balance.isError
+        ? typeof balance.error === "string" && balance.error.endsWith("Request failed with status code 503")
+            ? "The server is busy. Please try again in 15 seconds."
+            : "ASI source balance is unavailable."
+        : "";
     const formError = error || approvalError ||
         (bridgeWritesEnabled && asiChain && !asiChain.shardId ? "Configure the ASI shard for this bridge deployment before sending." : "") ||
-        (terms.isError ? errorMessage(terms.error) : "") || (balance.isError ? "ASI source balance is unavailable." : "") ||
+        (terms.isError ? errorMessage(terms.error) : "") || balanceError ||
         (evm.state.isError && !approvalPending && !refreshingAllowance ? errorMessage(evm.state.error) : "") ||
         (evmFee.isError && !approvalPending && !refreshingAllowance ? errorMessage(evmFee.error) : "");
     const routeStatus = config.isPaused ? "Waiting for a network connection to check bridge routes…"
