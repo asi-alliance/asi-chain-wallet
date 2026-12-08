@@ -9,7 +9,7 @@ import {
     SUCCESS_SCREEN_TIMEOUT,
 } from "./meta";
 import "./style.css";
-import { getCaptchaFetch } from "utils/captchaFetch";
+import { CaptchaCancelledError, getCaptchaFetch } from "utils/captchaFetch";
 
 const FeedbackFormHolder = styled.div`
     --feedback-surface: ${({ theme }) => theme.surface};
@@ -152,6 +152,9 @@ const FeedbackForm = (): ReactElement | null => {
 
             await showAlert();
         } catch (error) {
+            if (error instanceof CaptchaCancelledError) {
+                return;
+            }
             console.error("Error on feedback request:", error);
 
             setIsRequestErrored(true);
