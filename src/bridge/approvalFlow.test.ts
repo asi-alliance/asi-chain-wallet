@@ -1,6 +1,6 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { configureStore } from "@reduxjs/toolkit";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
@@ -50,7 +50,10 @@ jest.mock("store/WalletsStore", () => ({
 jest.mock("store/WalletsStore/api", () => ({ useGetBalanceQuery: () => ({}) }));
 jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn() }));
 jest.mock("hooks", () => ({ useWalletSessionAction: () => ({ passwordPrompt: {} }) }));
-jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({ transfers: mockTransfers, pendingEvm: [] }) }));
+jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({
+    transfers: mockTransfers, pendingEvm: mockPendingEvm, hasPendingEvmSource: mockPendingEvm.length > 0,
+    refetch: mockRefetchActivity,
+}) }));
 jest.mock("@asichain/asi-wallet-sdk", () => ({
     ...jest.requireActual("@asichain/asi-wallet-sdk"),
     isAddress: () => true,
@@ -124,6 +127,8 @@ let lockHeld: boolean;
 const evmAddress = "0x1111111111111111111111111111111111111111";
 const otherAddress = "0x5555555555555555555555555555555555555555";
 let mockTransfers: BridgeTransfer[];
+let mockPendingEvm: BridgeTransfer[];
+const mockRefetchActivity = jest.fn();
 const mockEvmConnector = {
     uid: "wallet", id: "wallet", getChainId: async () => 11155111, getAccounts: async () => [evmAddress],
 };
@@ -177,6 +182,7 @@ beforeEach(async () => {
     mockConfig.state.connections.clear();
     await connectEvmWallet(mockConfig as unknown as Config, mockEvmConnector as unknown as Connector);
     mockTransfers = [];
+    mockPendingEvm = [];
     (bridgeDeploymentForNetwork as jest.Mock).mockReturnValue({
         environment: route.environment, apiBase: route.apiBase, routes: [route],
     });
@@ -296,9 +302,11 @@ test("keeps disconnect disabled when returning during an EVM approval request", 
     expect(store.getState().networkActivity.isOperationPending).toBe(true);
 
     unmount();
+    mockPendingEvm = [newBridgeTransfer(route, "1111recipient", 7n, evmAddress, "1111recipient", hash)];
     renderBridge();
     const disconnectButton = screen.getByRole("button", { name: "Disconnect EVM wallet" });
     expect(disconnectButton).toBeDisabled();
+    expect(await screen.findByText(/7 ASI · Waiting for network confirmation/)).toBeVisible();
     await act(async () => rejectApproval(new Error("Approval declined.")));
     await waitFor(() => expect(disconnectButton).toBeEnabled());
 });
@@ -375,6 +383,59 @@ test("blocks wallet disconnect while a replacement transaction awaits the wallet
     expect(disconnectButton).toBeDisabled();
     await act(async () => resolveCancellation(hash));
     await waitFor(() => expect(disconnectButton).toBeEnabled());
+});
+
+test("shows recovery and the cancellation fee next to a Lock blocked by a saved attempt", async () => {
+    allowance = 7n * 10n ** 18n;
+    const transfer: BridgeTransfer = {
+        ...newBridgeTransfer(route, "1111recipient", allowance, evmAddress, "1111recipient", hash),
+        id: "sepolia:lock-attempt", txId: "", evmNonce: 7, status: "unknown",
+    };
+    mockPendingEvm = [transfer];
+    mockTransfers = [transfer];
+    const { rerender } = renderBridge();
+    const amount = await screen.findByLabelText("Amount");
+    fireEvent.change(amount, { target: { value: "5" } });
+    const lock = await screen.findByRole("button", { name: "Lock on Sepolia" });
+    expect(lock).toBeDisabled();
+    expect(lock).toHaveAccessibleDescription(/Wallet submission status is unknown/);
+    const recovery = within(screen.getByRole("region", { name: "Lock recovery" }));
+    fireEvent.click(recovery.getByRole("button", { name: "Check Lock status" }));
+    expect(mockRefetchActivity).toHaveBeenCalledTimes(1);
+    fireEvent.click(recovery.getByText("Recovery options"));
+    expect(recovery.getByText(/costs a network fee in ETH on Sepolia/)).toBeVisible();
+    expect(recovery.getByRole("button", { name: "Request EVM cancellation" })).toBeEnabled();
+    expect(screen.getAllByLabelText("Lock or replacement transaction hash")).toHaveLength(1);
+    expect(cancelEvmBridgeLock).not.toHaveBeenCalled();
+
+    (readPendingBridgeSource as jest.Mock).mockResolvedValueOnce([transfer]);
+    (cancelEvmBridgeLock as jest.Mock).mockResolvedValueOnce(hash);
+    fireEvent.click(recovery.getByRole("button", { name: "Request EVM cancellation" }));
+    expect(await recovery.findByRole("link", { name: hash })).toBeVisible();
+
+    mockPendingEvm = [];
+    rerender(bridgeView());
+    expect(screen.queryByRole("region", { name: "Lock recovery" })).toBeNull();
+    expect(screen.getByRole("link", { name: hash })).toBeVisible();
+
+    mockTransfers = [{ ...transfer, status: "source-failed" }];
+    rerender(bridgeView());
+    await waitFor(() => expect(lock).toBeEnabled());
+    expect(amount).toHaveValue("5");
+});
+
+test("shows the amount and transaction link for a blocking Lock with no saved nonce", async () => {
+    allowance = 7n * 10n ** 18n;
+    mockPendingEvm = [newBridgeTransfer(route, "1111recipient", 7n, evmAddress, "1111recipient", hash)];
+    renderBridge();
+    fireEvent.change(await screen.findByLabelText("Amount"), { target: { value: "5" } });
+    expect(await screen.findByRole("button", { name: "Lock on Sepolia" })).toBeDisabled();
+
+    const recovery = within(screen.getByRole("region", { name: "Lock recovery" }));
+    expect(recovery.getByText(/7 ASI · Waiting for network confirmation/)).toBeVisible();
+    expect(recovery.getByRole("link", { name: hash })).toHaveAttribute("href", `https://sepolia.etherscan.io/tx/${hash}`);
+    expect(recovery.getByRole("button", { name: "Check Lock status" })).toBeEnabled();
+    expect(recovery.queryByText("Recovery options")).toBeNull();
 });
 
 test("tracks the submitted approval and offers Lock after the allowance refreshes", async () => {

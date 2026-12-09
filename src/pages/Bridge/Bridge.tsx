@@ -257,14 +257,15 @@ function TransferId({ label, id, href }: { label: string; id: string; href?: str
 const evmSubmissionKey = ["bridge-evm-submission"];
 const evmCancellationKey = ["bridge-evm-cancellation"];
 
-function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletAction }: {
+function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletAction, replacement, onReplacement }: {
     item: BridgeTransfer; chain: EvmBridgeChain; connectorId?: string; cancelDisabled: boolean;
     canStartWalletAction: () => boolean;
+    replacement?: string;
+    onReplacement: (hash: string) => void;
 }) {
     const [input, setInput] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState<"verify" | "cancel">();
-    const [replacement, setReplacement] = useState<string>();
     const cancellation = useMutation({
         mutationKey: evmCancellationKey,
         mutationFn: (connectorId: string) => {
@@ -301,7 +302,7 @@ function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletA
         setBusy("cancel");
         setError("");
         try {
-            setReplacement(await cancellation.mutateAsync(connectorId));
+            onReplacement(await cancellation.mutateAsync(connectorId));
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
@@ -309,22 +310,27 @@ function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletA
         }
     };
 
-    return <div>
-        <p>{chain.label} · {item.sender} · nonce {item.evmNonce}</p>
+    return <FieldGroup>
+        <StatusText>{chain.label} · {item.sender} · nonce {item.evmNonce}</StatusText>
         <Input id={`bridge-recovery-${item.id}`} label="Lock or replacement transaction hash"
             value={input} onChange={(event) => setInput(event.target.value)} error={error} disabled={!!busy} />
         <Button variant="secondary" size="small" loading={busy === "verify"} disabled={!!busy || !input.trim()}
             onClick={() => void recover()}>Verify hash</Button>
         {bridgeWritesEnabled && !connectorId && (
-            <p>Use the sending account on {chain.label} in your EVM wallet to request cancellation.</p>
+            <StatusText>Use the sending account on {chain.label} in your EVM wallet to request cancellation.</StatusText>
         )}
         {connectorId && bridgeWritesEnabled && <>
-            <p>To resolve an unconfirmed lock, you can request a zero-value replacement at the recorded nonce. It costs a network fee.</p>
+            <StatusText id={`bridge-cancellation-fee-${item.id}`}>
+                Cancellation sends a 0 ETH transaction to your own address and costs a network fee in ETH on {chain.label}.
+                Your wallet shows the fee before you confirm. The original Lock can still confirm first.
+            </StatusText>
             <Button variant="secondary" size="small" loading={busy === "cancel"} disabled={!!busy || cancelDisabled}
+                aria-describedby={`bridge-cancellation-fee-${item.id}`}
                 onClick={() => void cancel()}>Request EVM cancellation</Button>
         </>}
-        {replacement && <TransferId label="Cancellation requested" id={replacement} href={chain.txUrl?.(replacement)} />}
-    </div>;
+        {replacement && <TransferId label="Cancellation submitted · waiting for confirmation"
+            id={replacement} href={chain.txUrl?.(replacement)} />}
+    </FieldGroup>;
 }
 
 export const Bridge = () => {
@@ -341,6 +347,7 @@ export const Bridge = () => {
     const [amount, setAmount] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const [evmReplacements, setEvmReplacements] = useState<Record<string, string>>({});
     const submittingEvm = useIsMutating({ mutationKey: evmSubmissionKey }) > 0;
     const cancellingEvm = useIsMutating({ mutationKey: evmCancellationKey }) > 0;
     const connectingEvm = useIsMutating({ mutationKey: evmWalletConnectKey }) > 0;
@@ -438,6 +445,7 @@ export const Bridge = () => {
     const activity = useBridgeActivity(bridgeEnvironment, account?.address, wallet?.id, account?.id,
         source?.kind === "evm" ? sourceKey : undefined);
     const transfers = activity.transfers ?? [];
+    const blockingEvmIds = new Set(activity.pendingEvm.map(({ id }) => id));
     const recoveryItems = [
         ...transfers,
         ...activity.pendingEvm.filter((item) => !transfers.some(({ id }) => id === item.id)),
@@ -446,6 +454,7 @@ export const Bridge = () => {
             const chain = transferRoute(item)?.source;
             return chain?.kind === "evm" ? [{ item, chain }] : [];
         });
+    const blockingRecoveries = recoveryItems.filter(({ item }) => blockingEvmIds.has(item.id));
     const canConnectForRecovery = bridgeWritesEnabled && recoveryItems.length > 0;
 
     let atomicAmount: bigint | undefined;
@@ -629,6 +638,14 @@ export const Bridge = () => {
 
     const submissionBusy = busy || submittingEvm || networkOperationPending;
     const formBusy = (submissionBusy && !approvalPending) || connectingEvm || cancellingEvm || asiAction.isRunning || !!confirmation;
+    const renderRecovery = ({ item, chain }: typeof recoveryItems[number]) => {
+        const connectorId = evmAddress?.toLowerCase() === item.sender.toLowerCase() &&
+            evm.connection?.chainId === chain.chainId ? evm.connection.connector.uid : undefined;
+        return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId}
+            replacement={evmReplacements[item.id]}
+            onReplacement={(hash) => setEvmReplacements((current) => ({ ...current, [item.id]: hash }))}
+            cancelDisabled={submissionBusy || formBusy} canStartWalletAction={canStartWalletAction} />;
+    };
     const approvalError = !submissionBusy && evm.approvalResult?.status === "reverted"
         ? "Token approval reverted. Check the transaction in your wallet, then try approving again."
         : !submissionBusy && evm.approvalResult?.status === "replaced"
@@ -735,12 +752,12 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || hasPending) && (
+                            {(!bridgeWritesEnabled || !validNetwork || formError || (asiSource && hasPending)) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
-                                    {hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
+                                    {asiSource && hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
                                 </FieldGroup>
                             )}
                             {source.kind === "evm" && approvalPending && evm.approvalHash && (
@@ -827,6 +844,7 @@ export const Bridge = () => {
                             <ActionButtons>
                                 <LockButton id="bridge-transaction-button" onClick={() => void submit()}
                                     loading={(submissionBusy && !approvalPending) || asiAction.isRunning}
+                                    aria-describedby={!asiSource && hasPending ? "bridge-lock-status" : undefined}
                                     disabled={!ready || formBusy || !bridgeWritesEnabled}>
                                     {approvalPending ? "Approval pending" : refreshingAllowance ? "Updating allowance…"
                                         : approval ? "Approve ASI" : `Lock on ${source.label}`}
@@ -834,8 +852,37 @@ export const Bridge = () => {
                                 <Button variant="secondary" disabled={formBusy || !amount}
                                     onClick={() => { setAmount(""); setError(""); }}>Clear amount</Button>
                             </ActionButtons>
+                            {source.kind === "evm" && hasPending && (
+                                <FieldGroup as="section" aria-label="Lock recovery">
+                                    <StatusText id="bridge-lock-status" role="status">
+                                        A previous Lock on {source.label} must be resolved before you can send again from this account.
+                                        {activity.pendingEvm.map((item) => {
+                                            const chain = transferRoute(item)?.source ?? source;
+                                            const status = item.status === "prepared" ? statusLabels.prepared : item.txId
+                                                ? "Waiting for network confirmation" : "Wallet submission status is unknown";
+                                            return <div key={item.id}>
+                                                {fromAtomicAmount(BigInt(item.amount), chain.decimals)} ASI · {status}
+                                                {item.txId && <TransferId label="Source" id={item.txId} href={chain.txUrl?.(item.txId)} />}
+                                            </div>;
+                                        })}
+                                    </StatusText>
+                                    <ActionButtons>
+                                        <Button variant="secondary" size="small" loading={activity.isFetching}
+                                            onClick={() => void activity.refetch()}>Check Lock status</Button>
+                                    </ActionButtons>
+                                    {!submittingEvm && blockingRecoveries.length > 0 && (
+                                        <details>
+                                            <summary>Recovery options</summary>
+                                            {blockingRecoveries.some(({ item }) => !item.txId) && (
+                                                <StatusText>If the previous Lock request is still open in your wallet, decline it before requesting cancellation.</StatusText>
+                                            )}
+                                            {blockingRecoveries.map(renderRecovery)}
+                                        </details>
+                                    )}
+                                </FieldGroup>
+                            )}
                             {refreshingAllowance && <StatusText role="status">Approval confirmed. Updating allowance…</StatusText>}
-                            {evm.approvalResult?.status === "confirmed" && !refreshingAllowance &&
+                            {evm.approvalResult?.status === "confirmed" && !refreshingAllowance && !hasPending && !submittingEvm &&
                                 !!evm.state.data && !evm.state.isError && !approval && !!atomicAmount && (
                                 <StatusText role="status">Approval confirmed. Select Lock on {source.label} to start the transfer.</StatusText>
                             )}
@@ -851,7 +898,7 @@ export const Bridge = () => {
                         {activity.isError || activity.unavailable
                             ? <StatusText role="status">Some transfer statuses are temporarily unavailable.</StatusText> : null}
                         {!transfers.length && !activity.isPending && !activity.isError && <StatusText>No bridge transfers for this account.</StatusText>}
-                        {(activity.hasPendingEvmSource || transfers.some((item) => !terminalTransfer(item))) && (
+                        {transfers.some((item) => !terminalTransfer(item) && !blockingEvmIds.has(item.id)) && (
                             <div>
                                 <Button variant="secondary" size="small" loading={activity.isFetching}
                                     onClick={() => void activity.refetch()}>Check status</Button>
@@ -873,13 +920,7 @@ export const Bridge = () => {
                                 </li>;
                             })}
                         </TransferList>}
-                        {recoveryItems.map(({ item, chain }) => {
-                            const connectorId = evmAddress?.toLowerCase() === item.sender.toLowerCase() &&
-                                evm.connection?.chainId === chain.chainId ? evm.connection.connector.uid : undefined;
-                            return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId}
-                                cancelDisabled={submissionBusy || formBusy}
-                                canStartWalletAction={canStartWalletAction} />;
-                        })}
+                        {recoveryItems.filter(({ item }) => !blockingEvmIds.has(item.id)).map(renderRecovery)}
                     </BridgeCardContent>
                 </BridgeCard>
             )}

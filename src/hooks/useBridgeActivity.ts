@@ -65,8 +65,9 @@ export function useBridgeActivity(
 ) {
     const dispatch = useAppDispatch();
     const scans = useRef(new Map<string, { txId: string; guid?: string; pages: BridgeDeliveryScan }>());
+    const storageKey = ["bridge-activity", bridgeEnvironment, owner, evmSourceKey, asiSourceOnly];
     const storage = useQuery({
-        queryKey: ["bridge-activity", bridgeEnvironment, owner, evmSourceKey, asiSourceOnly],
+        queryKey: storageKey,
         queryFn: async () => {
             if (asiSourceOnly && owner && bridgeEnvironment) {
                 const networkId = bridgeEnvironment === "internal-dev" ? "internal-dev" : "testnet";
@@ -84,13 +85,15 @@ export function useBridgeActivity(
     });
     const refreshStorage = storage.refetch;
     const visible = storage.data?.transfers ?? [];
-    const active = visible.filter((item) => !terminalTransfer(item));
-    for (const pending of storage.data?.evmPending ?? []) {
-        if (!visible.some((item) => item.id === pending.id)) active.push(pending);
-    }
     const status = useQuery({
         queryKey: ["bridge-activity-status", bridgeEnvironment, owner, walletId, accountId, evmSourceKey, asiSourceOnly],
-        queryFn: async () => {
+        queryFn: async ({ client }) => {
+            const journal = client.getQueryData<typeof storage.data>(storageKey);
+            const transfers = journal?.transfers ?? [];
+            const active = transfers.filter((item) => !terminalTransfer(item));
+            for (const pending of journal?.evmPending ?? []) {
+                if (!transfers.some((item) => item.id === pending.id)) active.push(pending);
+            }
             let unavailable = false;
             let changed = false;
             const activeIds = new Set(active.map(({ id }) => id));
@@ -120,7 +123,7 @@ export function useBridgeActivity(
             if (changed) await refreshStorage({ cancelRefetch: false });
             return { unavailable };
         },
-        enabled: active.length > 0,
+        enabled: visible.some((item) => !terminalTransfer(item)) || !!storage.data?.evmPending.length,
         refetchInterval: asiSourceOnly ? 15_000 : 6_000,
         retry: false,
     });
@@ -138,6 +141,9 @@ export function useBridgeActivity(
         isError: storage.isError,
         isFetching: storage.isFetching || status.isFetching,
         unavailable: status.data?.unavailable,
-        refetch: status.refetch,
+        refetch: async () => {
+            const journal = await refreshStorage({ cancelRefetch: false });
+            if (!journal.isError) await status.refetch();
+        },
     };
 }
