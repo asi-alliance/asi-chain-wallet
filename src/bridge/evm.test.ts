@@ -173,8 +173,19 @@ test("persists the lock nonce before asking the wallet and distinguishes rejecti
     expect(journal.abort).toHaveBeenCalledTimes(1);
 
     send.mockRejectedValueOnce(new UserRejectedRequestError(new Error("User declined")));
-    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow();
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow(/declined in your wallet/);
     expect(journal.abort).toHaveBeenCalledTimes(2);
+});
+
+test("releases a Lock only when the wallet returns a definitive rejection code", async () => {
+    const journal = { prepare: jest.fn(), markSubmitting: jest.fn(), abort: jest.fn() };
+    send.mockRejectedValueOnce({ code: -32002, message: "Request already pending" });
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow();
+    expect(journal.abort).not.toHaveBeenCalled();
+
+    send.mockRejectedValueOnce({ code: 4001, message: "User rejected the request" });
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow(/declined in your wallet/);
+    expect(journal.abort).toHaveBeenCalledTimes(1);
 });
 
 test("accepts a recovery hash only from the recorded sender and nonce on the source chain", async () => {

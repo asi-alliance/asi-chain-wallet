@@ -156,6 +156,34 @@ test("recovers a blocking EVM lock from another account and environment without 
     }
 });
 
+test("releases a stale EVM hold on a manual check after the journal changes in another tab", async () => {
+    const fromEvm = { ...route, id: "sepolia:asi", source: route.destination, destination: route.source };
+    const transfer = newBridgeTransfer(fromEvm, sender, 1n, recipient, sender, "ab".repeat(32));
+    await saveBridgeTransfer(transfer, true);
+    const observe = getEvmLockStatus as jest.Mock;
+    observe.mockResolvedValue(undefined);
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(
+        () => useBridgeActivity("public-testnet", sender, "wallet", "account", transfer.sourceKey),
+        { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children) },
+    );
+    try {
+        await waitFor(() => expect(result.current.hasPendingEvmSource).toBe(true));
+        await waitFor(() => expect(result.current.isFetching).toBe(false));
+        observe.mockClear();
+        await updateBridgeTransfer(transfer, { status: "source-failed" }, false);
+        expect(result.current.hasPendingEvmSource).toBe(true);
+
+        await act(async () => { await result.current.refetch(); });
+
+        await waitFor(() => expect(result.current.hasPendingEvmSource).toBe(false));
+        expect(observe).not.toHaveBeenCalled();
+    } finally {
+        unmount();
+        client.clear();
+    }
+});
+
 test("keeps the ASI hold during incomplete observations and recovers an Internal Dev transfer from relay history", async () => {
     const original = {
         ...newBridgeTransfer({ ...route, environment: "internal-dev", apiBase: "/internal-bridge-api" }, sender, 1n, sender, recipient, "ab".repeat(64)),

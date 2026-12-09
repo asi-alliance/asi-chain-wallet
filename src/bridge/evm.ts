@@ -140,8 +140,11 @@ export async function submitEvmBridge(
             chain: lock.chain.chainId === baseSepolia.id ? baseSepolia : sepolia, nonce,
         });
     } catch (error) {
-        const rejected = error instanceof BaseError && error.walk((cause) => cause instanceof UserRejectedRequestError);
+        const rejected = error instanceof BaseError && error.walk((cause) =>
+            typeof cause === "object" && cause !== null && "code" in cause && cause.code === UserRejectedRequestError.code,
+        );
         if (!requestStarted || rejected) await journal?.abort();
+        if (rejected) throw new Error("Transaction declined in your wallet. You can try again.");
         throw error;
     }
 }
