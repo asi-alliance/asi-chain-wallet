@@ -1,4 +1,4 @@
-import { getAccount, getConnectorClient, getPublicClient } from "wagmi/actions";
+import { getConnectorClient, getPublicClient } from "wagmi/actions";
 import {
     BaseError, Chain, encodeFunctionData, Hash, parseEventLogs, TransactionNotFoundError, TransactionReceiptNotFoundError,
     UserRejectedRequestError, WaitForTransactionReceiptTimeoutError,
@@ -10,6 +10,7 @@ import { BridgeABI, TokenABI } from "contracts/bridgeContracts";
 import { wagmiConfig } from "wagmiConfig";
 import { BridgeTransfer } from "./activity";
 import { normalizeTxId } from "./api";
+import { getBridgeEvmConnection } from "./evmWalletConnection";
 import { EvmBridgeChain, isBridgeEvmAddress } from "./routes";
 
 function clientFor(chain: EvmBridgeChain) {
@@ -62,12 +63,12 @@ function lockArgs({ amount, recipient, destination }: EvmLockDetails) {
 }
 
 function assertEvmAccount(chain: EvmBridgeChain, sender: `0x${string}`, connectorId: string) {
-    const account = getAccount(wagmiConfig);
-    if (account.status !== "connected" || account.address !== sender ||
-        account.chainId !== chain.chainId || account.connector.uid !== connectorId) {
+    const connection = getBridgeEvmConnection(wagmiConfig.state);
+    if (connection?.accounts[0]?.toLowerCase() !== sender.toLowerCase() ||
+        connection.chainId !== chain.chainId || connection.connector.uid !== connectorId) {
         throw new Error("The EVM account or network changed. Review the transfer and try again.");
     }
-    return account.connector;
+    return connection.connector;
 }
 
 function evmRequest(lock: EvmLockDetails, vault: `0x${string}`, approve: boolean) {

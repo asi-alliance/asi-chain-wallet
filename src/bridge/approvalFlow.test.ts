@@ -1,24 +1,46 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
+import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
+import { EvmProvider } from "components/EvmProvider";
 import { Bridge } from "pages/Bridge/Bridge";
+import networkActivityReducer, { networkOperationFinished, networkOperationStarted } from "store/NetworkActivity";
 import { lightTheme } from "styles/theme";
-import { ApprovalBlockNotReachedError, getEvmBridgeState, submitEvmBridge, waitForEvmApproval } from "./evm";
+import { newBridgeTransfer, readPendingBridgeSource } from "./activity";
+import type { BridgeTransfer } from "./activity";
+import { loadBridgeConfig } from "./api";
+import { ApprovalBlockNotReachedError, cancelEvmBridgeLock, getEvmBridgeState, submitEvmBridge, waitForEvmApproval } from "./evm";
 import { bridgeDeploymentForNetwork } from "./routes";
 import type { BridgeRoute } from "./routes";
+import * as evmWalletConnection from "./evmWalletConnection";
+import { connectEvmWallet, disconnectEvmWallet } from "./evmWalletConnection";
+import type { Config, Connector } from "wagmi";
 
 jest.mock("wagmi", () => ({
-    useAccount: () => ({
-        address: "0x1111111111111111111111111111111111111111",
-        chainId: 11155111,
-        connector: { uid: "wallet" },
-    }),
-    useSwitchChain: () => ({}),
+    WagmiProvider: ({ children, reconnectOnMount }: { children: unknown; reconnectOnMount: boolean }) => {
+        mockReconnectOnMount(reconnectOnMount);
+        return children;
+    },
+    useConfig: () => mockConfig,
 }));
-jest.mock("react-redux", () => ({ useSelector: (selector: () => unknown) => selector() }));
+jest.mock("wagmi/actions", () => ({
+    connect: async (_config: unknown, { connector }: { connector: typeof mockEvmConnector }) => {
+        const accounts = [evmAddress];
+        mockConfig.state = {
+            ...mockConfig.state,
+            status: "connected",
+            current: connector.uid,
+            connections: new Map(mockConfig.state.connections).set(connector.uid, { connector, accounts, chainId: 11155111 }),
+        };
+        mockConnectionListeners.forEach((listener) => listener());
+        return { accounts };
+    },
+}));
+jest.mock("wagmiConfig", () => ({ wagmiConfig: {} }));
 jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn() }));
-jest.mock("store/hooks", () => ({ useAppDispatch: () => jest.fn() }));
+jest.mock("store/hooks", () => ({ useAppDispatch: jest.requireActual("react-redux").useDispatch }));
 jest.mock("store/WalletsStore", () => ({
     selectActiveWallet: () => ({ id: "wallet" }),
     selectSelectedAccount: () => ({ id: "account", address: "1111recipient" }),
@@ -28,7 +50,7 @@ jest.mock("store/WalletsStore", () => ({
 jest.mock("store/WalletsStore/api", () => ({ useGetBalanceQuery: () => ({}) }));
 jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn() }));
 jest.mock("hooks", () => ({ useWalletSessionAction: () => ({ passwordPrompt: {} }) }));
-jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({ transfers: [], pendingEvm: [] }) }));
+jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({ transfers: mockTransfers, pendingEvm: [] }) }));
 jest.mock("@asichain/asi-wallet-sdk", () => ({
     ...jest.requireActual("@asichain/asi-wallet-sdk"),
     isAddress: () => true,
@@ -43,7 +65,7 @@ jest.mock("components", () => ({
     TransactionConfirmationModal: () => null,
 }));
 jest.mock("components/BridgeWalletSelector", () => ({ ASIWalletSection: () => null }));
-jest.mock("components/EvmWalletConnect", () => ({ EvmWalletConnect: () => null }));
+jest.mock("components/EvmWalletConnect", () => ({ EvmWalletConnect: () => "Connect EVM wallet" }));
 jest.mock("components/NetworkSelector", () => ({ NetworkSelector: () => null }));
 jest.mock("components/Select", () => ({ Select: () => null }));
 jest.mock("components/CopyButton", () => () => null);
@@ -54,10 +76,12 @@ jest.mock("./routes", () => ({
     bridgeWritesEnabled: true,
     configuredBridgeNetworkIds: ["testnet"],
 }));
-jest.mock("./api", () => ({ getApiRoute: jest.fn(), loadBridgeConfig: async () => ({}), validateBridgeQuote: jest.fn() }));
+jest.mock("./api", () => ({ getApiRoute: jest.fn(), loadBridgeConfig: jest.fn(), validateBridgeQuote: jest.fn() }));
 jest.mock("./asi", () => ({ getAsiDeployTerms: async () => ({ fee: 1n, shardId: "root" }) }));
 jest.mock("./activity", () => ({
+    ...jest.requireActual("./activity"),
     bridgeSourceKey: () => "sepolia-sender",
+    readPendingBridgeSource: jest.fn(),
     requireClearBridgeSource: jest.fn(),
     withBridgeSourceLock: async (_key: string, action: () => Promise<unknown>) => {
         lockHeld = true;
@@ -71,6 +95,7 @@ jest.mock("./activity", () => ({
 jest.mock("./evm", () => ({
     ApprovalBlockNotReachedError: class extends Error {},
     EVM_APPROVAL_WAIT_MS: 30_000,
+    cancelEvmBridgeLock: jest.fn(),
     getEvmBridgeState: jest.fn(),
     submitEvmBridge: jest.fn(),
     waitForEvmApproval: jest.fn(),
@@ -92,17 +117,70 @@ const route: BridgeRoute = {
 };
 
 let queryClient: QueryClient;
+const createTestStore = () => configureStore({ reducer: { networkActivity: networkActivityReducer } });
+let store: ReturnType<typeof createTestStore>;
 let allowance: bigint;
 let lockHeld: boolean;
+const evmAddress = "0x1111111111111111111111111111111111111111";
+const otherAddress = "0x5555555555555555555555555555555555555555";
+let mockTransfers: BridgeTransfer[];
+const mockEvmConnector = {
+    uid: "wallet", id: "wallet", getChainId: async () => 11155111, getAccounts: async () => [evmAddress],
+};
+const otherEvmConnector = {
+    uid: "other-wallet", id: "other-wallet", getChainId: async () => 11155111, getAccounts: async () => [otherAddress],
+};
+const mockReconnectOnMount = jest.fn();
+const mockConnectionListeners = new Set<() => void>();
+type TestWalletState = {
+    status: string;
+    current: string | null;
+    connections: Map<string, { connector: typeof mockEvmConnector; accounts: string[]; chainId: number }>;
+};
+const mockConfig = {
+    chains: [{ id: 11155111 }],
+    state: {
+        status: "connected",
+        current: null,
+        connections: new Map(),
+    } as TestWalletState,
+    subscribe: <T,>(selector: (state: TestWalletState) => T, listener: (value: T) => void) => {
+        let previous = selector(mockConfig.state);
+        const notify = () => {
+            const value = selector(mockConfig.state);
+            if (Object.is(value, previous)) return;
+            previous = value;
+            listener(value);
+        };
+        mockConnectionListeners.add(notify);
+        return () => { mockConnectionListeners.delete(notify); };
+    },
+};
+const selectOtherWallet = () => {
+    mockConfig.state = {
+        ...mockConfig.state,
+        current: otherEvmConnector.uid,
+        connections: new Map(mockConfig.state.connections).set(otherEvmConnector.uid, {
+            connector: otherEvmConnector, accounts: [otherAddress], chainId: 84532,
+        }),
+    };
+    mockConnectionListeners.forEach((listener) => listener());
+};
 
-beforeEach(() => {
+beforeEach(async () => {
     jest.useFakeTimers();
     queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    store = createTestStore();
     allowance = 0n;
     lockHeld = false;
+    mockConfig.state.current = null;
+    mockConfig.state.connections.clear();
+    await connectEvmWallet(mockConfig as unknown as Config, mockEvmConnector as unknown as Connector);
+    mockTransfers = [];
     (bridgeDeploymentForNetwork as jest.Mock).mockReturnValue({
         environment: route.environment, apiBase: route.apiBase, routes: [route],
     });
+    (loadBridgeConfig as jest.Mock).mockResolvedValue({});
     (getEvmBridgeState as jest.Mock).mockImplementation(async () => ({
         vault: "0x4444444444444444444444444444444444444444",
         gasBalance: 100n,
@@ -116,19 +194,188 @@ beforeEach(() => {
 
 afterEach(() => {
     queryClient.clear();
+    onlineManager.setOnline(true);
     jest.useRealTimers();
 });
 
-async function startApproval() {
-    render(createElement(ThemeProvider, { theme: lightTheme, children:
-        createElement(QueryClientProvider, { client: queryClient }, createElement(Bridge)),
-    }));
+function bridgeView() {
+    const themedBridge = createElement(ThemeProvider, { theme: lightTheme, children:
+        createElement(QueryClientProvider, { client: queryClient }, createElement(EvmProvider, null, createElement(Bridge))),
+    });
+    return createElement(Provider, { store, children: themedBridge });
+}
+
+function renderBridge() {
+    return render(bridgeView());
+}
+
+async function clickApprove() {
     fireEvent.change(await screen.findByLabelText("Amount"), { target: { value: "1" } });
     const approve = screen.getByRole("button", { name: "Approve ASI" });
     await waitFor(() => expect(approve).toBeEnabled());
     fireEvent.click(approve);
+}
+
+async function startApproval() {
+    renderBridge();
+    await clickApprove();
     await waitFor(() => expect(waitForEvmApproval).toHaveBeenCalledWith(route.source, hash));
 }
+
+test("disconnects the active EVM wallet even when bridge routes are unavailable", async () => {
+    (bridgeDeploymentForNetwork as jest.Mock).mockReturnValue(undefined);
+    const { unmount } = renderBridge();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect EVM wallet" }));
+    expect(screen.queryByRole("button", { name: "Disconnect EVM wallet" })).toBeNull();
+
+    unmount();
+    (bridgeDeploymentForNetwork as jest.Mock).mockReturnValue({
+        environment: route.environment, apiBase: route.apiBase, routes: [route],
+    });
+    renderBridge();
+    expect(await screen.findByText("Connect EVM wallet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Disconnect EVM wallet" })).toBeNull();
+});
+
+test("disconnects offline and ignores other wallet connections after returning to the bridge", () => {
+    onlineManager.setOnline(false);
+    const { unmount } = renderBridge();
+    expect(mockReconnectOnMount).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect EVM wallet" }));
+    expect(screen.getByText("Connect EVM wallet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Disconnect EVM wallet" })).toBeNull();
+
+    act(selectOtherWallet);
+    unmount();
+    renderBridge();
+    expect(mockReconnectOnMount).toHaveBeenLastCalledWith(false);
+    expect(screen.getByText("Connect EVM wallet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Disconnect EVM wallet" })).toBeNull();
+    expect(mockConfig.state.connections.size).toBe(2);
+});
+
+test("keeps the selected wallet while moving between app screens", () => {
+    const { unmount } = renderBridge();
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeEnabled();
+    unmount();
+    renderBridge();
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeEnabled();
+});
+
+test("waits for a manual network change on the chosen wallet before approval", async () => {
+    const original = mockConfig.state.connections.get(mockEvmConnector.uid)!;
+    original.chainId = 84532;
+    renderBridge();
+    act(selectOtherWallet);
+
+    expect(await screen.findByText("Switch to Sepolia in your EVM wallet to continue.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Switch to Sepolia" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "1" } });
+    expect(screen.getByRole("button", { name: "Approve ASI" })).toBeDisabled();
+    act(() => {
+        mockConfig.state = {
+            ...mockConfig.state,
+            connections: new Map(mockConfig.state.connections).set(mockEvmConnector.uid, { ...original, chainId: 11155111 }),
+        };
+        mockConnectionListeners.forEach((listener) => listener());
+    });
+    await clickApprove();
+    await waitFor(() => expect(submitEvmBridge).toHaveBeenCalledWith(
+        expect.objectContaining({ sender: evmAddress }), mockEvmConnector.uid, true, expect.any(Function), undefined,
+    ));
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+});
+
+test("keeps disconnect disabled when returning during an EVM approval request", async () => {
+    let rejectApproval!: (reason: Error) => void;
+    (submitEvmBridge as jest.Mock).mockReturnValueOnce(new Promise((_, reject) => { rejectApproval = reject; }));
+    const { unmount } = renderBridge();
+    await clickApprove();
+    await waitFor(() => expect(submitEvmBridge).toHaveBeenCalled());
+    expect(store.getState().networkActivity.isOperationPending).toBe(true);
+
+    unmount();
+    renderBridge();
+    const disconnectButton = screen.getByRole("button", { name: "Disconnect EVM wallet" });
+    expect(disconnectButton).toBeDisabled();
+    await act(async () => rejectApproval(new Error("Approval declined.")));
+    await waitFor(() => expect(disconnectButton).toBeEnabled());
+});
+
+test("unlocks navigation when the approval hash arrives and keeps the Bridge guard across screens", async () => {
+    const { unmount } = renderBridge();
+    await clickApprove();
+    await waitFor(() => expect(waitForEvmApproval).toHaveBeenCalledWith(route.source, hash));
+    expect(store.getState().networkActivity.isOperationPending).toBe(false);
+
+    unmount();
+    renderBridge();
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeDisabled();
+    expect(await screen.findByText("Waiting for approval on Sepolia")).toBeInTheDocument();
+
+    act(() => store.dispatch(networkOperationStarted()));
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    expect(store.getState().networkActivity.isOperationPending).toBe(true);
+    act(() => store.dispatch(networkOperationFinished()));
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeEnabled();
+});
+
+test("offers wallet connection and cancellation for a recorded transfer when Bridge API is unavailable", async () => {
+    disconnectEvmWallet();
+    mockConfig.state = { ...mockConfig.state, status: "disconnected", current: null, connections: new Map() };
+    const selectionOnLoad = jest.spyOn(evmWalletConnection, "getEvmWalletSelection").mockReturnValue(undefined);
+    const transfer = {
+        ...newBridgeTransfer(route, "1111recipient", 1n, evmAddress, "1111recipient", hash),
+        evmNonce: 1,
+    };
+    mockTransfers = [transfer];
+    (loadBridgeConfig as jest.Mock).mockRejectedValueOnce(new Error("Bridge API unavailable"));
+    (readPendingBridgeSource as jest.Mock).mockResolvedValueOnce([transfer]);
+    (cancelEvmBridgeLock as jest.Mock).mockResolvedValueOnce(hash);
+
+    try {
+        renderBridge();
+        expect(await screen.findByText(/Bridge configuration is temporarily unavailable/)).toBeInTheDocument();
+        expect(screen.getByText("Connect EVM wallet")).toBeInTheDocument();
+        expect(screen.getByText(/Use the sending account on Sepolia/)).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Request EVM cancellation" })).toBeNull();
+    } finally {
+        selectionOnLoad.mockRestore();
+    }
+
+    await act(async () => {
+        await connectEvmWallet(mockConfig as unknown as Config, mockEvmConnector as unknown as Connector);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Request EVM cancellation" }));
+    await waitFor(() => expect(cancelEvmBridgeLock).toHaveBeenCalledWith(
+        expect.objectContaining({ chainId: 11155111 }), transfer, mockEvmConnector.uid,
+    ));
+});
+
+test("blocks wallet disconnect while a replacement transaction awaits the wallet", async () => {
+    const transfer = {
+        ...newBridgeTransfer(route, "1111recipient", 1n, evmAddress, "1111recipient", hash),
+        evmNonce: 1,
+    };
+    mockTransfers = [transfer];
+    (readPendingBridgeSource as jest.Mock).mockResolvedValue([transfer]);
+    let resolveCancellation!: (hash: string) => void;
+    (cancelEvmBridgeLock as jest.Mock).mockReturnValueOnce(new Promise<string>((resolve) => {
+        resolveCancellation = resolve;
+    }));
+    const { unmount } = renderBridge();
+    fireEvent.click(await screen.findByRole("button", { name: "Request EVM cancellation" }));
+    await waitFor(() => expect(cancelEvmBridgeLock).toHaveBeenCalledWith(expect.any(Object), transfer, mockEvmConnector.uid));
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeDisabled();
+
+    unmount();
+    renderBridge();
+    const disconnectButton = screen.getByRole("button", { name: "Disconnect EVM wallet" });
+    expect(disconnectButton).toBeDisabled();
+    await act(async () => resolveCancellation(hash));
+    await waitFor(() => expect(disconnectButton).toBeEnabled());
+});
 
 test("tracks the submitted approval and offers Lock after the allowance refreshes", async () => {
     await startApproval();
@@ -172,8 +419,10 @@ test("tracks the submitted approval and offers Lock after the allowance refreshe
 test("releases the submission lock on timeout and keeps tracking the same approval", async () => {
     await startApproval();
     expect(lockHeld).toBe(true);
+    expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeDisabled();
     await act(async () => { jest.advanceTimersByTime(30_000); });
     expect(lockHeld).toBe(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect EVM wallet" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "Approval pending" })).toBeDisabled();
     const checks = (waitForEvmApproval as jest.Mock).mock.calls.length;
     await act(async () => { jest.advanceTimersByTime(3_000); });

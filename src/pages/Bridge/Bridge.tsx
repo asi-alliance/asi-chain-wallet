@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatEther } from "viem";
 import { skipToken } from "@reduxjs/toolkit/query";
 import { fromAtomicAmount, isAddress as isAsiAddress, toExactAtomicAmount } from "@asichain/asi-wallet-sdk";
@@ -31,11 +31,12 @@ import {
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
 } from "bridge/activity";
 import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash } from "bridge/evm";
+import { disconnectEvmWallet, evmWalletConnectKey } from "bridge/evmWalletConnection";
 import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
 import { useWalletSessionAction } from "hooks";
 import { useAppDispatch } from "store/hooks";
-import { networkOperationFinished, networkOperationStarted } from "store/NetworkActivity";
+import { networkOperationFinished, networkOperationStarted, selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     selectActiveWallet,
     selectSelectedAccount,
@@ -253,11 +254,30 @@ function TransferId({ label, id, href }: { label: string; id: string; href?: str
         : <code>{id}</code>}</div>;
 }
 
-function EvmRecovery({ item, chain, connectorId }: { item: BridgeTransfer; chain: EvmBridgeChain; connectorId?: string }) {
+const evmSubmissionKey = ["bridge-evm-submission"];
+const evmCancellationKey = ["bridge-evm-cancellation"];
+
+function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletAction }: {
+    item: BridgeTransfer; chain: EvmBridgeChain; connectorId?: string; cancelDisabled: boolean;
+    canStartWalletAction: () => boolean;
+}) {
     const [input, setInput] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState<"verify" | "cancel">();
     const [replacement, setReplacement] = useState<string>();
+    const cancellation = useMutation({
+        mutationKey: evmCancellationKey,
+        mutationFn: (connectorId: string) => {
+            const key = `${chain.chainId}:${item.sender.toLowerCase()}`;
+            return withBridgeSourceLock(key, async () => {
+                const current = (await readPendingBridgeSource(key)).find(({ id }) => id === item.id);
+                if (!current || current.status === "prepared") throw new Error("The source is no longer awaiting recovery.");
+                return cancelEvmBridgeLock(chain, current, connectorId);
+            });
+        },
+        networkMode: "always",
+        retry: false,
+    });
 
     const recover = async () => {
         setBusy("verify");
@@ -277,16 +297,11 @@ function EvmRecovery({ item, chain, connectorId }: { item: BridgeTransfer; chain
     };
 
     const cancel = async () => {
-        if (!connectorId || !bridgeWritesEnabled) return;
+        if (!connectorId || !bridgeWritesEnabled || cancelDisabled || !canStartWalletAction()) return;
         setBusy("cancel");
         setError("");
         try {
-            const key = `${chain.chainId}:${item.sender.toLowerCase()}`;
-            await withBridgeSourceLock(key, async () => {
-                const current = (await readPendingBridgeSource(key)).find(({ id }) => id === item.id);
-                if (!current || current.status === "prepared") throw new Error("The source is no longer awaiting recovery.");
-                setReplacement(await cancelEvmBridgeLock(chain, current, connectorId));
-            });
+            setReplacement(await cancellation.mutateAsync(connectorId));
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
@@ -300,9 +315,12 @@ function EvmRecovery({ item, chain, connectorId }: { item: BridgeTransfer; chain
             value={input} onChange={(event) => setInput(event.target.value)} error={error} disabled={!!busy} />
         <Button variant="secondary" size="small" loading={busy === "verify"} disabled={!!busy || !input.trim()}
             onClick={() => void recover()}>Verify hash</Button>
+        {bridgeWritesEnabled && !connectorId && (
+            <p>Use the sending account on {chain.label} in your EVM wallet to request cancellation.</p>
+        )}
         {connectorId && bridgeWritesEnabled && <>
             <p>To resolve an unconfirmed lock, you can request a zero-value replacement at the recorded nonce. It costs a network fee.</p>
-            <Button variant="secondary" size="small" loading={busy === "cancel"} disabled={!!busy}
+            <Button variant="secondary" size="small" loading={busy === "cancel"} disabled={!!busy || cancelDisabled}
                 onClick={() => void cancel()}>Request EVM cancellation</Button>
         </>}
         {replacement && <TransferId label="Cancellation requested" id={replacement} href={chain.txUrl?.(replacement)} />}
@@ -311,16 +329,21 @@ function EvmRecovery({ item, chain, connectorId }: { item: BridgeTransfer; chain
 
 export const Bridge = () => {
     const dispatch = useAppDispatch();
+    const queryClient = useQueryClient();
     const navigate = useNavigate();
     const wallet = useSelector(selectActiveWallet);
     const account = useSelector(selectSelectedAccount);
     const network = useSelector(selectSelectedNetwork);
+    const networkOperationPending = useSelector(selectIsNetworkOperationPending);
     const hasBridgeNetworks = configuredBridgeNetworkIds.length > 0;
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const [routeId, setRouteId] = useState<string>();
     const [amount, setAmount] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const submittingEvm = useIsMutating({ mutationKey: evmSubmissionKey }) > 0;
+    const cancellingEvm = useIsMutating({ mutationKey: evmCancellationKey }) > 0;
+    const connectingEvm = useIsMutating({ mutationKey: evmWalletConnectKey }) > 0;
     const guard = useRef(false);
     const [confirmation, setConfirmation] = useState<{
         amount: bigint; input: string; recipient: string; terms: AsiDeployTerms; revision: number;
@@ -368,17 +391,20 @@ export const Bridge = () => {
     const evmChain = source?.kind === "evm" ? source : destination?.kind === "evm" ? destination : undefined;
     const validNetwork = !!asiChain && asiNetworkMatches(asiChain, network);
     const evm = useEvmBridge(evmChain, source?.kind === "evm" && !!account && validNetwork);
-    const evmAddress = evm.account.address;
+    const evmAddress = evm.address;
+    const canStartWalletAction = () => !guard.current && !networkOperationPending &&
+        ![evmWalletConnectKey, evmCancellationKey, evmSubmissionKey]
+            .some((mutationKey) => queryClient.isMutating({ mutationKey }));
     const recipient = (asiSource ? evmAddress : account?.address) ?? "";
     const sender = (asiSource ? account?.address : evmAddress) ?? "";
     const validRecipient = asiSource ? isBridgeEvmAddress(recipient) : isAsiAddress(recipient);
-    const wrongEvmNetwork = !!evmAddress && !asiSource && evm.account.chainId !== evmChain?.chainId;
+    const wrongEvmNetwork = !!evmAddress && !asiSource && evm.connection?.chainId !== evmChain?.chainId;
     const revision = useRef(0);
     useLayoutEffect(() => {
         revision.current += 1;
         return () => { revision.current += 1; };
     }, [route?.id, amount, recipient, sender, networkRevision, account?.id, wallet?.id,
-        evm.account.connector?.uid, evm.account.chainId]);
+        evm.connection?.connector.uid, evm.connection?.chainId]);
 
     useLayoutEffect(() => {
         setRouteId(undefined);
@@ -415,7 +441,12 @@ export const Bridge = () => {
     const recoveryItems = [
         ...transfers,
         ...activity.pendingEvm.filter((item) => !transfers.some(({ id }) => id === item.id)),
-    ].filter((item) => (item.status === "unknown" || item.status === "pending") && item.evmNonce !== undefined);
+    ].filter((item) => (item.status === "unknown" || item.status === "pending") && item.evmNonce !== undefined)
+        .flatMap((item) => {
+            const chain = transferRoute(item)?.source;
+            return chain?.kind === "evm" ? [{ item, chain }] : [];
+        });
+    const canConnectForRecovery = bridgeWritesEnabled && recoveryItems.length > 0;
 
     let atomicAmount: bigint | undefined;
     let amountError: string | undefined;
@@ -502,87 +533,105 @@ export const Bridge = () => {
         onError: (message) => { cancelConfirmation(); setError(message); },
     });
 
+    const evmSubmission = useMutation({
+        mutationKey: evmSubmissionKey,
+        networkMode: "always",
+        retry: false,
+        mutationFn: async (currentRevision: number) => {
+            if (!evmLock || !evm.connection || !route || !asiChain || !account || !atomicAmount) return;
+            dispatch(networkOperationStarted());
+            let walletOperationPending = true;
+            try {
+                const { sender } = evmLock;
+                const connectorId = evm.connection.connector.uid;
+                const sourceKey = bridgeSourceKey(route, sender);
+                await withBridgeSourceLock(sourceKey, async () => {
+                    await requireClearBridgeSource(sourceKey);
+                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                    let transfer: BridgeTransfer | undefined;
+                    const hash = await submitEvmBridge(
+                        evmLock, connectorId, approval, () => assertSelection(currentRevision),
+                        approval ? undefined : {
+                            prepare: async (nonce, startBlock) => {
+                                const pending: BridgeTransfer = {
+                                    ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
+                                    evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
+                                };
+                                await saveBridgeTransfer(pending, true);
+                                transfer = pending;
+                            },
+                            markSubmitting: async () => {
+                                const changes = {
+                                    status: "unknown" as const, detail: "The wallet has not acknowledged the EVM lock yet.",
+                                };
+                                if (!transfer || !await updateBridgeTransfer(transfer, changes)) {
+                                    throw new Error("This bridge submission was interrupted before sending.");
+                                }
+                                transfer = { ...transfer, ...changes };
+                            },
+                            abort: async () => {
+                                if (transfer) await updateBridgeTransfer(transfer, { status: "source-failed", detail: "EVM lock was not submitted." });
+                            },
+                        },
+                    );
+                    if (approval) {
+                        const tracking = evm.trackApproval(hash);
+                        walletOperationPending = false;
+                        dispatch(networkOperationFinished());
+                        await tracking;
+                        return;
+                    }
+                    try {
+                        if (transfer) await updateBridgeTransfer(transfer, { status: "pending", txId: hash, detail: undefined });
+                    } catch {
+                        throw new Error(`EVM transaction ${hash} was submitted. Bridge history could not save it.`);
+                    }
+                    if (revision.current === currentRevision) setAmount("");
+                    void evm.state.refetch();
+                });
+            } finally {
+                if (walletOperationPending) dispatch(networkOperationFinished());
+            }
+        },
+        onError: (failure) => setError(errorMessage(failure)),
+    });
+
     const submit = async () => {
-        if (!ready || !bridgeWritesEnabled || !route || !asiChain || !account || !atomicAmount || guard.current) return;
+        if (!ready || !bridgeWritesEnabled || !route || !asiChain || !account || !atomicAmount ||
+            !canStartWalletAction()) return;
         const currentRevision = revision.current;
+        setError("");
+        if (source?.kind !== "asi") {
+            evmSubmission.mutate(currentRevision);
+            return;
+        }
         guard.current = true;
         setBusy(true);
-        setError("");
-        const isEvm = source?.kind === "evm";
-        if (isEvm) dispatch(networkOperationStarted());
         try {
-            if (source?.kind === "asi") {
-                const freshTerms = await getAsiDeployTerms(network, source);
-                assertSelection(currentRevision);
-                if (!balance.currentData || toExactAtomicAmount(balance.currentData, source.decimals) <
-                    atomicAmount + freshTerms.fee) {
-                    void terms.refetch();
-                    throw new Error("Insufficient ASI balance including the current maximum fee.");
-                }
-                setConfirmation({
-                    amount: atomicAmount, input: amount, recipient, terms: freshTerms, revision: currentRevision,
-                });
-                setConfirmOpen(true);
-                return;
+            const freshTerms = await getAsiDeployTerms(network, source);
+            assertSelection(currentRevision);
+            if (!balance.currentData || toExactAtomicAmount(balance.currentData, source.decimals) <
+                atomicAmount + freshTerms.fee) {
+                void terms.refetch();
+                throw new Error("Insufficient ASI balance including the current maximum fee.");
             }
-            if (!evmLock || !evm.account.connector) return;
-            const { sender } = evmLock;
-            const connectorId = evm.account.connector.uid;
-            const sourceKey = bridgeSourceKey(route, sender);
-            await withBridgeSourceLock(sourceKey, async () => {
-                await requireClearBridgeSource(sourceKey);
-                const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
-                let transfer: BridgeTransfer | undefined;
-                const hash = await submitEvmBridge(
-                    evmLock, connectorId, approval, () => assertSelection(currentRevision),
-                    approval ? undefined : {
-                        prepare: async (nonce, startBlock) => {
-                            const pending: BridgeTransfer = {
-                                ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
-                                evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
-                            };
-                            await saveBridgeTransfer(pending, true);
-                            transfer = pending;
-                        },
-                        markSubmitting: async () => {
-                            const changes = {
-                                status: "unknown" as const, detail: "The wallet has not acknowledged the EVM lock yet.",
-                            };
-                            if (!transfer || !await updateBridgeTransfer(transfer, changes)) {
-                                throw new Error("This bridge submission was interrupted before sending.");
-                            }
-                            transfer = { ...transfer, ...changes };
-                        },
-                        abort: async () => {
-                            if (transfer) await updateBridgeTransfer(transfer, { status: "source-failed", detail: "EVM lock was not submitted." });
-                        },
-                    },
-                );
-                if (approval) {
-                    await evm.trackApproval(hash);
-                    return;
-                }
-                try {
-                    if (transfer) await updateBridgeTransfer(transfer, { status: "pending", txId: hash, detail: undefined });
-                } catch {
-                    throw new Error(`EVM transaction ${hash} was submitted. Bridge history could not save it.`);
-                }
-                if (revision.current === currentRevision) setAmount("");
-                void evm.state.refetch();
+            setConfirmation({
+                amount: atomicAmount, input: amount, recipient, terms: freshTerms, revision: currentRevision,
             });
+            setConfirmOpen(true);
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
-            if (isEvm) dispatch(networkOperationFinished());
             setBusy(false);
             guard.current = false;
         }
     };
 
-    const formBusy = (busy && !approvalPending) || asiAction.isRunning || !!confirmation;
-    const approvalError = !busy && evm.approvalResult?.status === "reverted"
+    const submissionBusy = busy || submittingEvm || networkOperationPending;
+    const formBusy = (submissionBusy && !approvalPending) || connectingEvm || cancellingEvm || asiAction.isRunning || !!confirmation;
+    const approvalError = !submissionBusy && evm.approvalResult?.status === "reverted"
         ? "Token approval reverted. Check the transaction in your wallet, then try approving again."
-        : !busy && evm.approvalResult?.status === "replaced"
+        : !submissionBusy && evm.approvalResult?.status === "replaced"
             ? "Token approval was replaced or cancelled. Check the transaction in your wallet before trying again."
             : "";
     // The SDK keeps the HTTP status in the error message and drops the response body and headers.
@@ -642,9 +691,29 @@ export const Bridge = () => {
                         {canCheckRoutes && error && (!account || !route) && <ErrorMessage role="alert">{error}</ErrorMessage>}
                     </FieldGroup>
                     {!account && <div><Button onClick={() => navigate("/accounts")}>Select an ASI account</Button></div>}
+                    {account && route && <div><ASIWalletSection account={account} /></div>}
+                    {evmAddress ? (
+                        <FieldGroup>
+                            <div>
+                                <Button type="button" variant="secondary"
+                                    disabled={submissionBusy || formBusy}
+                                    onClick={() => {
+                                        if (!canStartWalletAction()) return;
+                                        disconnectEvmWallet();
+                                        setError("");
+                                    }}>
+                                    Disconnect EVM wallet
+                                </Button>
+                            </div>
+                        </FieldGroup>
+                    ) : ((account && (route || canConnectForRecovery)) || evm.disconnected) && (
+                        <FieldGroup>
+                            <div><EvmWalletConnect disabled={submissionBusy || formBusy} /></div>
+                            <StatusText>Connect again after a page reload or if your wallet disconnects.</StatusText>
+                        </FieldGroup>
+                    )}
                     {account && route && source && destination && (
                         <>
-                            <div><ASIWalletSection account={account} /></div>
                             <RouteGrid role="group" aria-label="Bridge route">
                                 <ChainField>
                                     <Label as="span" id="bridge-source-label">Source</Label>
@@ -682,7 +751,8 @@ export const Bridge = () => {
                                             : `Waiting for approval on ${source.label}`}
                                             id={evm.approvalHash} href={source.txUrl?.(evm.approvalHash)} />
                                     </StatusText>
-                                    {!busy && (
+                                    {submittingEvm && <StatusText>You can leave Bridge now. Wallet actions unlock after the initial approval check.</StatusText>}
+                                    {!submissionBusy && (
                                         <div>
                                             <StatusText>Check your wallet before stopping. The original approval may still confirm.</StatusText>
                                             <Button variant="secondary" onClick={evm.stopTrackingApproval}>Stop waiting</Button>
@@ -691,18 +761,8 @@ export const Bridge = () => {
                                 </FieldGroup>
                             )}
 
-                            {!evmAddress && <div><EvmWalletConnect reconnecting={evm.account.isReconnecting} /></div>}
-                            {((wrongEvmNetwork && evmChain) || evm.switchChain.isError) && (
-                                <FieldGroup>
-                                    {wrongEvmNetwork && evmChain && (
-                                        <div>
-                                            <Button onClick={() => evm.switchChain.switchChain({ chainId: evmChain.chainId })} loading={evm.switchChain.isPending}>
-                                                Switch to {evmChain.label}
-                                            </Button>
-                                        </div>
-                                    )}
-                                    {evm.switchChain.isError && <ErrorMessage role="alert">{errorMessage(evm.switchChain.error)}</ErrorMessage>}
-                                </FieldGroup>
+                            {wrongEvmNetwork && evmChain && (
+                                <StatusText role="status">Switch to {evmChain.label} in your EVM wallet to continue.</StatusText>
                             )}
 
                             {recipient && (
@@ -766,7 +826,7 @@ export const Bridge = () => {
                             </FieldGroup>
                             <ActionButtons>
                                 <LockButton id="bridge-transaction-button" onClick={() => void submit()}
-                                    loading={(busy && !approvalPending) || asiAction.isRunning}
+                                    loading={(submissionBusy && !approvalPending) || asiAction.isRunning}
                                     disabled={!ready || formBusy || !bridgeWritesEnabled}>
                                     {approvalPending ? "Approval pending" : refreshingAllowance ? "Updating allowance…"
                                         : approval ? "Approve ASI" : `Lock on ${source.label}`}
@@ -784,7 +844,7 @@ export const Bridge = () => {
                 </BridgeCardContent>
             </BridgeCard>
 
-            {account && (route || transfers.length > 0) && (
+            {account && (route || transfers.length > 0 || recoveryItems.length > 0) && (
                 <BridgeCard>
                     <CardHeader><TransferHistoryTitle as="h2">Bridge transfers</TransferHistoryTitle></CardHeader>
                     <BridgeCardContent>
@@ -813,12 +873,12 @@ export const Bridge = () => {
                                 </li>;
                             })}
                         </TransferList>}
-                        {recoveryItems.map((item) => {
-                            const chain = transferRoute(item)?.source;
-                            if (chain?.kind !== "evm") return null;
+                        {recoveryItems.map(({ item, chain }) => {
                             const connectorId = evmAddress?.toLowerCase() === item.sender.toLowerCase() &&
-                                evm.account.chainId === chain.chainId ? evm.account.connector?.uid : undefined;
-                            return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId} />;
+                                evm.connection?.chainId === chain.chainId ? evm.connection.connector.uid : undefined;
+                            return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId}
+                                cancelDisabled={submissionBusy || formBusy}
+                                canStartWalletAction={canStartWalletAction} />;
                         })}
                     </BridgeCardContent>
                 </BridgeCard>
