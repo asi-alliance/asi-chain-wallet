@@ -25,5 +25,6 @@ export const wagmiConfig = createConfig({
         [sepolia.id]: http(),
         [baseSepolia.id]: http(),
     },
-    ssr: false,
+    // Hydrate once on mount, without clearing connections when App renders again.
+    ssr: true,
 });

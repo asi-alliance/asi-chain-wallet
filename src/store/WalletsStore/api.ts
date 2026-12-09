@@ -5,18 +5,15 @@ import {
 } from "@asichain/asi-wallet-sdk";
 import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
 import { Transaction } from "types/transactions";
+import { IPhloTerms, WalletStoreState } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
+import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
-import type { IPhloQuote, IPhloQuoteQueryArgs } from "./phloQuote";
-import { isPhloQuoteNetworkActive } from "./phloQuote";
-
-export type { IPhloQuote } from "./phloQuote";
-export { PHLO_QUOTE_POLLING_INTERVAL_MS } from "./phloQuote";
 
 export const HISTORY_LIMIT = 50;
 
@@ -80,32 +77,40 @@ export const walletsApi = createApi({
     refetchOnMountOrArgChange: true,
     keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
     endpoints: (build) => ({
-        getPhloQuote: build.query<IPhloQuote, IPhloQuoteQueryArgs>({
-            queryFn: async (
-                { networkId, validatorUrl, preferredLimit },
-                { extra },
-            ) => {
+        getPhloTerms: build.query<IPhloTerms, number>({
+            queryFn: async (phloTermsRevision, { getState, extra }) => {
                 try {
-                    const service = getWalletService(extra);
+                    const { walletsStore } = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+                    const walletService = getWalletService(extra);
+
                     if (
-                        !isPhloQuoteNetworkActive(service.getActiveNetwork(), {
-                            networkId,
-                            validatorUrl,
-                        })
+                        walletsStore.phloTermsRevision !== phloTermsRevision ||
+                        getNetworkRevision(walletsStore.selectedNetwork) !==
+                            getNetworkRevision(walletService.getActiveNetwork())
                     ) {
-                        return {
-                            error: "The active network or validator changed. Try again.",
-                        };
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
-                    const { phloLimit, phloPrice, gasReserve } =
-                        await service.getPhloQuote(preferredLimit);
-                    return { data: {
-                        phloLimit,
-                        phloPrice: phloPrice.toString(),
-                        gasReserve: gasReserve.toString(),
-                    } };
-                } catch (error) {
-                    return { error: toErrorMessage(error, "Failed to load the validator's Phlo parameters") };
+
+                    const phloTerms = await walletService.getPhloTerms(
+                        () => !selectIsNetworkOperationPending(getState() as RootState),
+                    );
+                    const currentState = getState() as {
+                        walletsStore: WalletStoreState;
+                    };
+
+                    return currentState.walletsStore.phloTermsRevision ===
+                        phloTermsRevision
+                        ? { data: phloTerms }
+                        : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                } catch (error: unknown) {
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Failed to fetch the network phlo terms",
+                        ),
+                    };
                 }
             },
         }),
@@ -225,7 +230,7 @@ export const walletsApi = createApi({
 });
 
 export const {
-    useGetPhloQuoteQuery,
+    useGetPhloTermsQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,

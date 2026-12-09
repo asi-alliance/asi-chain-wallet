@@ -1,12 +1,26 @@
 import {
+    balanceRefreshRequired,
     deployStatusChanged,
     deployWatchFailed,
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
+    selectActiveWallet,
     selectIsNetworkSettingsLocked,
+    selectSelectedAccount,
+    selectSelectedNetworkRevision,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
-import { RChainService } from "services/rchain";
+import { normalizeTxId, validateBridgeQuote } from "bridge/api";
+import { buildAsiBridgeLock, getAsiDeployTerms, submitAsiBridgeLock, AsiDeployTerms } from "bridge/asi";
+import {
+    BridgeTransfer,
+    bridgeSourceKey,
+    newBridgeTransfer,
+    requireClearBridgeSource,
+    saveBridgeTransfer,
+    updateBridgeTransfer,
+} from "bridge/activity";
+import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -24,6 +38,7 @@ import {
     INetworkUpdate,
     NetworkId,
     NetworkName,
+    toExactAtomicAmount,
     getErrorMessage,
     IKeyfileImportPreview,
     IWalletKeyfile,
@@ -31,7 +46,6 @@ import {
 import {
     getDeployVerdictMessage,
     IWalletActionError,
-    SdkWalletService,
     toWalletActionError,
 } from "sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
@@ -53,8 +67,6 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
-const FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE: string =
-    "The wallet stopped tracking this bridge lock before it was finalized";
 
 interface IDeployWatchCallbacksOptions {
     deployId: string;
@@ -536,6 +548,10 @@ export const sendTransaction = createAppAsyncThunk<
             );
         }
 
+        const balanceArgs = {
+            accountId,
+            networkRevision: selectSelectedNetworkRevision(getState()),
+        };
         let submission: IReservedOperationResult;
 
         try {
@@ -553,6 +569,10 @@ export const sendTransaction = createAppAsyncThunk<
         }
 
         const { deployId, subscribe } = submission;
+        const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());
+        dispatch(
+            balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
+        );
 
         const invalidateAccountData = (): void => {
             dispatch(
@@ -584,6 +604,7 @@ export interface IDeployContractPayload {
     accountId: string;
     term: string;
     phloLimit: number;
+    phloPrice: string;
     password?: string;
 }
 
@@ -599,6 +620,7 @@ export const deployContract = createAppAsyncThunk<
             accountId,
             term,
             phloLimit,
+            phloPrice,
             password,
         }: IDeployContractPayload,
         { getState, dispatch, rejectWithValue, extra: { walletService } },
@@ -619,7 +641,7 @@ export const deployContract = createAppAsyncThunk<
 
         try {
             submission = await walletService.deploy(
-                { walletId, accountId, term, phloLimit },
+                { walletId, accountId, term, phloLimit, phloPrice },
                 password,
             );
         } catch (error) {
@@ -656,96 +678,118 @@ export const deployContract = createAppAsyncThunk<
 export interface IBridgeLockPayload {
     walletId: string;
     accountId: string;
+    routeId: string;
+    environment: BridgeEnvironment;
     recipient: string;
-    amount: string;
-    destChainId: number;
-    bridgeUri: string;
-    phloLimit: number;
-    phloPrice: string;
+    atomicAmount: bigint;
+    terms: AsiDeployTerms;
+    networkRevision: string;
     password?: string;
-    network: Network;
+    assertSelection: () => void;
 }
 
-export const bridgeLock = createAppAsyncThunk<
-    { deployId: string },
-    IBridgeLockPayload
->(
-    "wallets-store/bridgeLock",
-    async (
-        {
-            walletId,
-            accountId,
-            recipient,
-            amount,
-            destChainId,
-            bridgeUri,
-            phloLimit,
-            phloPrice,
-            password,
-            network,
-        }: IBridgeLockPayload,
-        { dispatch, extra: { walletService } },
-    ) => {
-        const rchain = new RChainService(
-            network.validatorUrl,
-            network.observerUrl,
-            undefined,
-            undefined,
-            network.indexerUrl,
-        );
-
-        const atomicAmount: bigint = SdkWalletService.toAtomicAmount(amount);
-
-        const lockTerm: string = rchain.buildBridgeLockTerm(
-            atomicAmount.toString(),
-            recipient,
-            destChainId,
-            bridgeUri,
-        );
-
-        let submission: IReservedOperationResult;
-
-        try {
-            submission = await walletService.deploy(
-                {
-                    walletId,
-                    accountId,
-                    term: lockTerm,
-                    phloLimit,
-                    phloPrice,
-                },
-                password,
-            );
-        } catch (error) {
-            throw toWalletActionError(error);
+export const bridgeLock = ({
+    walletId, accountId, routeId, environment, recipient, atomicAmount, terms, networkRevision, password, assertSelection,
+}: IBridgeLockPayload): TAppThunk<Promise<void>> => async (dispatch, getState, { walletService }) => {
+    const route = bridgeRouteById(environment, routeId);
+    const network = getState().walletsStore.selectedNetwork;
+    const account = selectSelectedAccount(getState());
+    if (!bridgeWritesEnabled || route?.source.kind !== "asi" || !account ||
+        !asiNetworkMatches(route.source, network)) {
+        throw new Error("The selected ASI network does not match this bridge deployment.");
+    }
+    const assertCurrent = () => {
+        const state = getState();
+        if (selectSelectedNetworkRevision(state) !== networkRevision ||
+            selectActiveWallet(state)?.id !== walletId || selectSelectedAccount(state)?.id !== accountId) {
+            throw new Error("The ASI account or network changed. Review the transfer and try again.");
         }
+        assertSelection();
+    };
+    assertCurrent();
+    await requireClearBridgeSource(bridgeSourceKey(route, account.address));
+    const [balance, updatedTerms] = await Promise.all([
+        walletService.getAvailableBalance(walletId, accountId),
+        getAsiDeployTerms(network, route.source),
+        validateBridgeQuote(route, atomicAmount),
+    ]);
+    assertCurrent();
+    if (terms.shardId !== updatedTerms.shardId) {
+        throw new Error("The ASI shard changed. Review the transfer before signing.");
+    }
+    if (terms.limit !== updatedTerms.limit || terms.price !== updatedTerms.price) {
+        throw new Error("The ASI fee changed. Review the updated transfer fee before signing.");
+    }
+    if (toExactAtomicAmount(balance, route.source.decimals) < atomicAmount + terms.fee) {
+        throw new Error("Insufficient ASI balance including the maximum fee.");
+    }
 
-        const { deployId, subscribe } = submission;
+    const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId);
+    const signed = await walletService.signBridgeDeploy(network.id, {
+        walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
+    }, password);
+    assertCurrent();
+    const deployId = normalizeTxId("asi", signed.signature);
+    if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
+        signed.data.shardId !== updatedTerms.shardId) {
+        throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
+    }
+    const invalidate = () => dispatch(walletsApi.util.invalidateTags([
+        { type: WalletsApiTags.BALANCE, id: accountId },
+        { type: WalletsApiTags.HISTORY, id: accountId },
+    ]));
+    const pendingAmount = atomicAmount + terms.fee;
+    const transfer = {
+        ...newBridgeTransfer(withAsiShard(route, updatedTerms.shardId), account.address, atomicAmount, account.address, recipient, deployId),
+        status: "prepared" as const,
+        observerUrl: network.observerUrl,
+        validatorUrl: network.validatorUrl,
+        reservedAmount: pendingAmount.toString(),
+        deployExpiresAfter: updatedTerms.deployLifespan === undefined ? undefined
+            : signed.data.validAfterBlockNumber + updatedTerms.deployLifespan,
+    };
 
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
-            );
-        };
+    await saveBridgeTransfer(transfer, true);
+    invalidate();
+    let current: BridgeTransfer = transfer;
+    let reservationId: string | undefined;
+    try {
+        assertCurrent();
+        const reservation = await walletService.addTransactionReservation({
+            walletId, accountId, kind: "deploy", deployId, term,
+            pendingAmount, gasCost: terms.fee,
+        }, password);
+        reservationId = reservation.id;
+        const submitting = { status: "unknown" as const, reservationId };
+        if (!await updateBridgeTransfer(transfer, submitting)) {
+            throw new Error("This bridge submission was interrupted before sending.");
+        }
+        current = { ...current, ...submitting };
+        assertCurrent();
+    } catch (error) {
+        await updateBridgeTransfer(current, { status: "source-failed", detail: "ASI lock was not submitted." })
+            .finally(() => dispatch(releaseAsiBridgeReservation(walletId, accountId, reservationId)));
+        throw error;
+    }
 
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE,
-            }),
-        );
+    const outcome = await submitAsiBridgeLock(network.validatorUrl, signed, deployId);
+    await updateBridgeTransfer(current, outcome);
+    if (outcome.status === "source-failed" && current.reservationId) {
+        await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId));
+    }
+    invalidate();
+    if (outcome.status === "source-failed") throw new Error(outcome.detail);
+};
 
-        invalidateAccountData();
-
-        return { deployId };
-    },
-);
+export const releaseAsiBridgeReservation = (walletId: string, accountId: string, reservationId?: string):
+    TAppThunk<Promise<void>> => async (dispatch, _getState, { walletService }) => {
+    // The SDK may have already settled this reservation.
+    if (reservationId) await walletService.removeTransactionReservation(walletId, reservationId).catch(() => undefined);
+    dispatch(walletsApi.util.invalidateTags([
+        { type: WalletsApiTags.BALANCE, id: accountId },
+        { type: WalletsApiTags.HISTORY, id: accountId },
+    ]));
+};
 
 export interface IExportWalletKeyfilePayload {
     walletId: string;
@@ -779,11 +823,6 @@ export const exploreDeploy =
     (term: string): TAppThunk<Promise<unknown>> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.exploreDeploy(term);
-
-export const getTransferGasReserve =
-    (): TAppThunk<bigint> =>
-    (_dispatch, _getState, { walletService }) =>
-        walletService.getTransferGasReserve();
 
 export const getActiveNetworkRevision =
     (): TAppThunk<string> =>

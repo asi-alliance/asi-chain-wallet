@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from "axios";
-import { SignedResult } from "@asichain/asi-wallet-sdk";
+import { DEFAULT_PHLO_PRICE, isPhloPrice } from "@asichain/asi-wallet-sdk";
+import type { SignedResult } from "@asichain/asi-wallet-sdk";
 import { signDeploy } from "utils/crypto";
 
 // Global balance cache to prevent excessive API calls
@@ -41,6 +42,11 @@ export interface IPreparedDeploy {
     };
 }
 
+interface DeployTerms {
+    shardId: string;
+    phloPrice: number;
+}
+
 export const createPrivateKeySigner =
     (privateKey: string): TDeploySigner =>
     async (deployData: Deploy): Promise<IDeploySignature> => {
@@ -53,8 +59,6 @@ export const createPrivateKeySigner =
         };
     };
 
-export const BRIDGE_LOCK_PHLO_LIMIT: number = 5_000_000_000;
-
 export class RChainService {
     private validatorClient: AxiosInstance;
     private readOnlyClient: AxiosInstance;
@@ -63,13 +67,13 @@ export class RChainService {
     private readOnlyUrl: string;
     private adminUrl?: string;
     private graphqlUrl: string;
-    private shardId: string;
+    private deployTermsRequest?: Promise<DeployTerms>;
 
     constructor(
         nodeUrl: string,
         readOnlyUrl?: string,
         adminUrl?: string,
-        shardId: string = "root",
+        private readonly configuredShard?: string,
         graphqlUrl?: string,
     ) {
         if (!nodeUrl || !nodeUrl.trim()) {
@@ -88,7 +92,6 @@ export class RChainService {
         this.graphqlUrl =
             (graphqlUrl && graphqlUrl.trim()) ||
             "http://18.142.221.192:8080/v1/graphql";
-        this.shardId = shardId;
 
         // Validator client for state-changing operations (only if nodeUrl is provided)
         this.validatorClient = axios.create({
@@ -353,6 +356,30 @@ export class RChainService {
     `;
     }
 
+    private async resolveDeployTerms(): Promise<DeployTerms> {
+        if (!this.deployTermsRequest) {
+            this.deployTermsRequest = this.validatorClient
+                .get<{ shardId?: unknown; minPhloPrice?: unknown }>("/api/status")
+                .then(response => response.data, () => undefined)
+                .then(status => {
+                    const reported = status?.shardId;
+                    const shardId = typeof reported === "string" && reported.trim() ? reported : this.configuredShard;
+                    if (!shardId?.trim()) throw new Error("Validator status is missing shardId.");
+                    if (this.configuredShard !== undefined && shardId !== this.configuredShard) {
+                        throw new Error("Validator shard does not match the configured shard.");
+                    }
+                    const price = status?.minPhloPrice ?? DEFAULT_PHLO_PRICE;
+                    if (!isPhloPrice(price) || BigInt(price) > BigInt(Number.MAX_SAFE_INTEGER)) {
+                        throw new Error("Validator phlo price cannot be represented by this deploy signer.");
+                    }
+                    return { shardId, phloPrice: Number(price) };
+                }).finally(() => {
+                    this.deployTermsRequest = undefined;
+                });
+        }
+        return this.deployTermsRequest;
+    }
+
     async prepareDeploy(
         rholangCode: string,
         sign: TDeploySigner,
@@ -362,15 +389,15 @@ export class RChainService {
         const blocks = await this.rnodeHttp("blocks/1");
         const blockNumber =
             blocks && blocks.length > 0 ? blocks[0].blockNumber : 0;
+        const terms = await this.resolveDeployTerms();
 
         // Create deploy data
         const deployData: Deploy = {
             term: rholangCode,
             phloLimit,
-            phloPrice: 1,
             validAfterBlockNumber: blockNumber,
             timestamp: Date.now(),
-            shardId: this.shardId,
+            ...terms,
         };
 
         const signature = await sign(deployData);
