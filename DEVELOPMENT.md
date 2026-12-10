@@ -51,8 +51,11 @@ cp .env.example .env
 
 This step is **not optional**. With an empty `.env` the application does not start:
 
-- a missing or invalid `NETWORKS` renders a configuration error instead of the UI;
-- Bridge is off unless `REACT_APP_BRIDGE_ENABLED` is set. An enabled build with missing or invalid Bridge values still starts: `/bridge` lists every problem, the console repeats the list with the `[bridge]` prefix, and the other routes stay available.
+- a missing or invalid `NETWORKS` renders a configuration error instead of the UI.
+
+Bridge is optional and does not affect startup. Without a complete Bridge
+deployment the Wallet starts as a wallet-only application: the Bridge
+navigation item is hidden and `/bridge` redirects to the wallet.
 
 See [CONFIGURATION.md](CONFIGURATION.md) for every variable and for what each one does.
 
@@ -66,10 +69,12 @@ The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 
 
 ## Working With The SDK
 
-- `package.json` declares `"@asichain/asi-wallet-sdk": "^2.1.0"`, installed from the npm registry. `package-lock.json` is listed in `.gitignore`, so the exact SDK version is resolved within that range at install time.
+- `package.json` declares `"@asichain/asi-wallet-sdk": "^2.3.0"`, installed from the npm registry. `package-lock.json` is listed in `.gitignore`, so the exact SDK version is resolved within that range at install time. SDK 2.2.0 introduced the validator phlo terms, the explicit phlo price for deploys and the node refusal reasons.
 - To try unreleased SDK changes, build the SDK in a local checkout of [asi-chain-wallet-sdk](https://github.com/asi-alliance/asi-chain-wallet-sdk) (`npm run build`) and point the wallet at it temporarily, for example with `npm link`. Restart the dev server after every SDK rebuild, and do not commit a `package.json` that references a local path.
 - The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [config-overrides.js](config-overrides.js) aliases `node-persist` to `false`. Keep that alias when touching the webpack configuration.
-- The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations and history. Before adding an application-side workaround, check whether the SDK already exposes the capability.
+- The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations, history and deploy pricing. Before adding an application-side workaround, check whether the SDK already exposes the capability.
+- Deploy pricing goes through the SDK. `SdkWalletService.getPhloTerms` reads the bounds from the SDK network session and the reserve from `Client.getTransferGasReserve`. If the SDK returns price 1 from its cache or as a fallback, the service may recheck the validator status through the SDK and refresh the session. Phlo limit and price checks wrap the SDK `validatePhloSettings` in [src/utils/deployFees.ts](src/utils/deployFees.ts), so the form shows the same messages the SDK uses when it signs.
+- Read the transfer reserve through `getPhloTerms` so that the SDK loads the validator bounds first. On Rust, the synchronous `Client.getTransferGasReserve` can otherwise compute the reserve using the fallback price of 1 (`DEFAULT_PHLO_PRICE`). On Scala, the SDK returns its fixed `GasFee.MAX` reserve.
 - The wallet relies on SDK defaults where it does not configure them, notably the signing session auto-lock (see [The password is requested again after a while](#the-password-is-requested-again-after-a-while)). When upgrading the SDK, update `package.json` and check those defaults against the session notes in the README and in this guide.
 
 ## Available Scripts
@@ -106,7 +111,7 @@ The production build does not depend on it: [config-overrides.js](config-overrid
 
 [config-overrides.js](config-overrides.js) (react-app-rewired) is where the non-default build behaviour lives:
 
-- parses `.env.local` or `.env` and inlines `NETWORKS`, `NODE_ENV`, `REACT_APP_EXPLORER_URL` and `REACT_APP_FAUCET_URL` through `DefinePlugin`
+- parses `.env.local` or `.env` and inlines `NETWORKS` and `NODE_ENV` through `DefinePlugin`
 - validates `NETWORKS` with [src/config/networksEnv.ts](src/config/networksEnv.ts), loaded through `ts-node`, and throws on any error (for example duplicate networks), which aborts `npm start` and `npm run build`
 - excludes `__mocks__`, `__tests__`, `*.test.*`, `*.spec.*` and `setupTests.ts` from the compiled bundle
 - provides browser polyfills for `crypto`, `stream`, `assert`, `buffer` and `process`, and disables Node-only modules
@@ -216,7 +221,7 @@ Same steps against the CodeBuild project `asi-chain-wallet-prod-frontend`. The p
 
 The actual build and the S3 and CloudFront deployment happen in CodeBuild. `buildspec.example.yml` is an example only and is behind the current tree: it pins Node 16 and runs `npm install` without `--legacy-peer-deps`. Its `.env` with `NETWORKS` alone is a supported wallet-only configuration; use [CONFIGURATION.md](CONFIGURATION.md) for the values a deployment needs.
 
-Bridge settings live in the CodeBuild project environment, not in this repository. A Bridge deployment must set `REACT_APP_BRIDGE_ENABLED=true` and every value from the [Bridge tables](CONFIGURATION.md#bridge-configuration) in `asi-chain-wallet-frontend` (dev) and `asi-chain-wallet-prod-frontend` (production). Without the flag the build hides Bridge and serves wallet-only routes.
+Bridge settings live in the CodeBuild project environment, not in this repository. A Bridge deployment must set `BridgeBackendURL` in its `NETWORKS` entry, the ASI values and at least one EVM destination from the [Bridge tables](CONFIGURATION.md#bridge-configuration) in `asi-chain-wallet-frontend` (dev) and `asi-chain-wallet-prod-frontend` (production), plus `REACT_APP_BRIDGE_ENABLED=true` to allow transfers. Without a complete deployment the build hides Bridge and serves wallet-only routes.
 
 ## Building For Production
 
@@ -245,17 +250,18 @@ If the tree is already broken, remove `node_modules` and `package-lock.json` and
 
 Raised by `@harmoniclabs/uplc`, a transitive dependency of the Cardano libraries, during `npm run build`. The package does not get that dependency installed in a `--legacy-peer-deps` tree, and the copy that npm does install ends up nested under `@harmoniclabs/plutus-data`, where `uplc` cannot resolve it. Adding `@harmoniclabs/crypto` explicitly, or aliasing it in `config-overrides.js`, resolves it; both change the dependency set, so agree on the approach before applying it.
 
-### `Bridge is unavailable` on `/bridge`
+### The Bridge navigation item is missing
 
-The build enabled Bridge but one or more values are missing or malformed. The
-page lists every problem and works without a wallet; the browser console repeats
-the same list with the `[bridge]` prefix and reports when Bridge variables are
-present while the flag is off. Fix the named variables in `.env` (or the
-CodeBuild environment) and rebuild. Wallet routes stay available.
+Bridge is optional and is shown only for a complete deployment. Check that the
+selected `NETWORKS` entry has `BridgeBackendURL`, that `REACT_APP_ASI_CHAIN_ID`
+and `REACT_APP_ASI_BRIDGE_URI` are valid, and that at least one EVM destination
+(`REACT_APP_<CHAIN>_BRIDGE_ADDRESS` and its token address) is set. Incomplete
+values are ignored and do not stop the Wallet. See
+[CONFIGURATION.md](CONFIGURATION.md#bridge-configuration).
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 
-`config-overrides.js` validates `NETWORKS` before webpack starts and throws on any error: the variable is missing or not valid JSON, no entry has a valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, or two entries share the same endpoints and `nodeApiProfile` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+`config-overrides.js` validates `NETWORKS` before webpack starts and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 
 ### The app shows a configuration message instead of the UI
 
@@ -272,6 +278,18 @@ Expected. The authenticated state is held in Redux memory and the SDK reopens wi
 ### Balance or history does not update
 
 Both are refreshed every 30 seconds through RTK Query and invalidated after a deploy. Check that the selected network has an `IndexerURL` (history is unavailable without it), that the observer endpoint answers `/api/status` (the header shows the connection state), and look for SDK errors in the console.
+
+### Send, Max or Deploy is unavailable while loading fees
+
+Send, Max and signed deploys require the validator phlo terms. **Explore** in Deploy Pro can still run while they load. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. If it fails again, check that the validator endpoint answers `/api/status` and that `nodeApiProfile` matches the node.
+
+### A deploy is refused with `Phlo price must not be less than the node minimum` or `Phlo limit ... must not be greater than the node maximum`
+
+The SDK checks the phlo price and limit against the validator terms before it signs. Raise the price in Deploy Pro mode or lower the limit. If the validator minimum changed after the terms were loaded, reload the page or switch the network.
+
+### A transaction is refused with `Not accepted by the node: ...`
+
+The node refused the deploy at admission. The wallet may show the node's reason or a standard message for that error. Follow the on-screen guidance before retrying.
 
 ### Docker container will not start
 

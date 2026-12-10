@@ -5,7 +5,7 @@ export interface IDEFile {
   name: string;
   content: string;
   folderId?: string;
-  type: 'file' | 'folder';
+  type: 'file';
   modified: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -22,12 +22,16 @@ export interface IDEFolder {
 
 export type IDEItem = IDEFile | IDEFolder;
 
+const EXAMPLES_FOLDER_ID = 'examples-folder';
+const CONTRACTS_FOLDER_ID = 'contracts-folder';
+
 class IDEStorageService {
   private static readonly STORAGE_KEY = 'asi_wallet_ide_files';
   private static readonly WORKSPACE_KEY = 'asi_wallet_ide_workspace';
-  private static readonly EXAMPLES_VERSION = '1.2'; // Increment when examples change
+  private static readonly EXAMPLES_VERSION_KEY = 'asi_wallet_ide_files_version';
+  private static readonly EXAMPLES_VERSION = '1.3'; // Increment when examples change
 
-  static saveFiles(files: IDEItem[]): void {
+  static saveFiles(files: IDEItem[]): boolean {
     try {
       const serialized = JSON.stringify(files, (key, value) => {
         if (value instanceof Date) {
@@ -36,55 +40,105 @@ class IDEStorageService {
         return value;
       });
       localStorage.setItem(this.STORAGE_KEY, serialized);
+      return true;
     } catch (error) {
       console.error('Error saving IDE files:', error);
+      return false;
     }
+  }
+
+  private static saveMigratedFiles(files: IDEItem[]): boolean {
+    if (!this.saveFiles(files)) {
+      return false;
+    }
+
+    try {
+      localStorage.setItem(this.EXAMPLES_VERSION_KEY, this.EXAMPLES_VERSION);
+    } catch (error) {
+      console.error('Error saving IDE examples version:', error);
+    }
+    return true;
   }
 
   static loadFiles(): IDEItem[] {
     try {
       const stored = localStorage.getItem(this.STORAGE_KEY);
-      const versionStored = localStorage.getItem(this.STORAGE_KEY + '_version');
-      
-      // If no files or version mismatch, use defaults
-      if (!stored || versionStored !== this.EXAMPLES_VERSION) {
+      const versionStored = localStorage.getItem(this.EXAMPLES_VERSION_KEY);
+
+      if (!stored) {
         const defaultFiles = this.getDefaultFiles();
-        this.saveFiles(defaultFiles);
-        localStorage.setItem(this.STORAGE_KEY + '_version', this.EXAMPLES_VERSION);
+        this.saveMigratedFiles(defaultFiles);
         return defaultFiles;
       }
-      
-      const parsed = JSON.parse(stored, (key, value) => {
+
+      const parsed: IDEItem[] = JSON.parse(stored, (key, value) => {
         if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
           return new Date(value);
         }
         return value;
       });
-      
-      return parsed;
+
+      if (versionStored === this.EXAMPLES_VERSION) {
+        return parsed;
+      }
+
+      // Keep the user workspace and only add the bundled examples it lacks.
+      const merged = this.addMissingDefaultItems(parsed);
+      return this.saveMigratedFiles(merged) ? merged : parsed;
     } catch (error) {
       console.error('Error loading IDE files:', error);
       return this.getDefaultFiles();
     }
   }
 
+  private static addMissingDefaultItems(items: IDEItem[]): IDEItem[] {
+    const existingIds = new Set(items.map((item) => item.id));
+    const rootFoldersByName = new Map(
+      items
+        .filter((item) => item.type === 'folder' && !item.parentId)
+        .map((item) => [item.name, item.id]),
+    );
+    const examplesFolderId = existingIds.has(EXAMPLES_FOLDER_ID)
+      ? EXAMPLES_FOLDER_ID
+      : rootFoldersByName.get('Examples') ?? EXAMPLES_FOLDER_ID;
+    const existingExampleNames = new Set(
+      items
+        .filter((item) => item.type === 'file' && item.folderId === examplesFolderId)
+        .map((item) => item.name),
+    );
+    const missingItems = this.getDefaultFiles()
+      .filter((item) => !existingIds.has(item.id))
+      .filter((item) => item.type === 'folder'
+        ? !rootFoldersByName.has(item.name)
+        : !existingExampleNames.has(item.name))
+      .map((item) => item.type === 'file' ? { ...item, folderId: examplesFolderId } : item);
+
+    return missingItems.length > 0 ? [...items, ...missingItems] : items;
+  }
+
   static getDefaultFiles(): IDEItem[] {
     const now = new Date();
     return [
       {
-        id: 'examples-folder',
+        id: EXAMPLES_FOLDER_ID,
         name: 'Examples',
         type: 'folder',
         createdAt: now,
         updatedAt: now
       },
       {
-        id: 'contracts-folder',
+        id: CONTRACTS_FOLDER_ID,
         name: 'Contracts',
         type: 'folder',
         createdAt: now,
         updatedAt: now
       },
+      ...this.getExampleFiles(now),
+    ];
+  }
+
+  private static getExampleFiles(now: Date): IDEFile[] {
+    return [
       {
         id: 'hello-rho',
         name: 'hello.rho',
@@ -92,7 +146,137 @@ class IDEStorageService {
   stdout!("Hello from ASI Wallet!") |
   deployerId!("Deploy successful")
 }`,
-        folderId: 'examples-folder',
+        folderId: EXAMPLES_FOLDER_ID,
+        type: 'file',
+        modified: false,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: 'counter-rho',
+        name: 'counter.rho',
+        content: `// A counter contract with a private state cell.
+// Explore returns the values after three calls; Deploy stores the contract.
+
+new return, state, counter in {
+  state!(0) |
+
+  contract counter(@step, ack) = {
+    for (@value <- state) {
+      state!(value + step) |
+      ack!(value + step)
+    }
+  } |
+
+  new first, second, third in {
+    counter!(1, *first) |
+    for (@value1 <- first) {
+      counter!(2, *second) |
+      for (@value2 <- second) {
+        counter!(3, *third) |
+        for (@value3 <- third) {
+          return!({"after1": value1, "after2": value2, "after3": value3})
+        }
+      }
+    }
+  }
+}`,
+        folderId: EXAMPLES_FOLDER_ID,
+        type: 'file',
+        modified: false,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: 'collections-rho',
+        name: 'collections.rho',
+        content: `// Lists, sets, maps and pattern matching in one term.
+// Explore returns a map with the computed values.
+
+new return in {
+  new names in {
+    names!(["Alice", "Bob", "Carol"]) |
+    for (@list <- names) {
+      match list {
+        [first ...rest] => {
+          return!({
+            "first": first,
+            "count": rest.length() + 1,
+            "unique": Set("a", "b", "a").size(),
+            "network": {"name": "ASI Chain", "decimals": 18}
+          })
+        }
+      }
+    }
+  }
+}`,
+        folderId: EXAMPLES_FOLDER_ID,
+        type: 'file',
+        modified: false,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: 'hash-rho',
+        name: 'hash.rho',
+        content: `// Hash a message with the node's SHA-256 system channel.
+// Explore returns the digest as a hex string.
+
+new return, sha256(\`rho:crypto:sha256Hash\`) in {
+  new digest in {
+    sha256!("ASI Chain".toUtf8Bytes(), *digest) |
+    for (@bytes <- digest) {
+      return!(bytes.bytesToHex())
+    }
+  }
+}`,
+        folderId: EXAMPLES_FOLDER_ID,
+        type: 'file',
+        modified: false,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: 'token-metadata-rho',
+        name: 'token-metadata.rho',
+        content: `// Read the native token metadata from the on-chain TokenMetadata contract.
+// Explore returns (name, symbol, decimals) or a message if the contract is absent.
+
+new return, lookup(\`rho:registry:lookup\`), metadataCh in {
+  lookup!(\`rho:system:tokenMetadata\`, *metadataCh) |
+  for (@result <- metadataCh) {
+    match result {
+      (true, TokenMetadata) => {
+        @TokenMetadata!("all", *return)
+      }
+      _ => {
+        return!("TokenMetadata is not available on this network.")
+      }
+    }
+  }
+}`,
+        folderId: EXAMPLES_FOLDER_ID,
+        type: 'file',
+        modified: false,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: 'registry-rho',
+        name: 'registry.rho',
+        content: `// Publish a greeter contract in the on-chain registry.
+// Explore returns the generated rho:id URI. A real deploy also publishes it,
+// but the wallet console does not show the URI yet.
+
+new return, insert(\`rho:registry:insertArbitrary\`) in {
+  new greeter in {
+    contract greeter(@name, ack) = {
+      ack!("Hello, " ++ name ++ "!")
+    } |
+    insert!(bundle+{*greeter}, *return)
+  }
+}`,
+        folderId: EXAMPLES_FOLDER_ID,
         type: 'file',
         modified: false,
         createdAt: now,
@@ -138,6 +322,7 @@ class IDEStorageService {
   static exportWorkspace(files: IDEItem[]): void {
     const workspace = {
       version: '1.0',
+      examplesVersion: this.EXAMPLES_VERSION,
       exportedAt: new Date().toISOString(),
       files: files.filter(item => item.type === 'file'),
       folders: files.filter(item => item.type === 'folder')
@@ -179,7 +364,9 @@ class IDEStorageService {
             }))
           ];
           
-          resolve(items);
+          resolve(workspace.examplesVersion === this.EXAMPLES_VERSION
+            ? items
+            : this.addMissingDefaultItems(items));
         } catch (error) {
           reject(new Error('Failed to parse workspace file'));
         }
@@ -190,7 +377,11 @@ class IDEStorageService {
   }
 
   static saveWorkspaceState(state: any): void {
-    localStorage.setItem(this.WORKSPACE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(this.WORKSPACE_KEY, JSON.stringify(state));
+    } catch (error) {
+      console.error('Error saving IDE workspace state:', error);
+    }
   }
 
   static loadWorkspaceState(): any {

@@ -4,6 +4,7 @@ import {
     Routes,
     Route,
     Navigate,
+    useLocation,
 } from "react-router-dom";
 import { Provider } from "react-redux";
 import { ThemeProvider } from "styled-components";
@@ -12,7 +13,7 @@ import { Client } from "@asichain/asi-wallet-sdk";
 import { store, RootState } from "store";
 import { GlobalStyles } from "styles/GlobalStyles";
 import { lightTheme, darkTheme } from "styles/theme";
-import { Alert, Layout, Loader } from "components";
+import { Layout, Loader } from "components";
 import ErrorBoundary from "components/ErrorBoundary";
 import { Dashboard } from "pages/Dashboard";
 import { Send } from "pages/Send";
@@ -26,9 +27,8 @@ import { History } from "pages/History";
 import { ExistingAccountGuard } from "components/ExistingAccountGuard";
 import FeedbackForm from "components/community/FeedbackForm";
 import { QueryProvider } from "components/QueryProvider";
-import { bridgeFeature } from "config/bridgeFeature";
 import { loadWalletsFromStorage } from "store/WalletsStore/thunks";
-import { selectWalletsInitialLoadComplete } from "store/WalletsStore";
+import { selectActiveWallet, selectSelectedAccount, selectSelectedNetwork, selectWalletsInitialLoadComplete } from "store/WalletsStore";
 import { SdkClientProvider } from "sdk";
 import { useAppDispatch } from "store/hooks";
 import {
@@ -38,7 +38,11 @@ import {
 } from "store/SdkClient";
 import { connectSdkClient } from "store/SdkClient/thunks";
 import { ProtectedRoute } from "components/ProtectedRoute";
+import { bridgeConfigured, bridgeDeploymentForNetwork } from "bridge/routes";
+import { useBridgeActivity } from "hooks/useBridgeActivity";
 
+// Bridge pulls in wagmi, RainbowKit and the chain SDKs. Load it only when the
+// build is configured for Bridge and the user opens `/bridge`.
 const BridgeRoute = lazy(() => import("pages/Bridge"));
 
 const AppContent: React.FC = () => {
@@ -48,7 +52,17 @@ const AppContent: React.FC = () => {
     const isInitialLoadComplete = useSelector(selectWalletsInitialLoadComplete);
     const isSdkClientReady = useSelector(selectIsSdkClientReady);
     const sdkClientError = useSelector(selectSdkClientError);
+    const wallet = useSelector(selectActiveWallet);
+    const selectedAccount = useSelector(selectSelectedAccount);
+    const network = useSelector(selectSelectedNetwork);
     const theme = darkMode ? darkTheme : lightTheme;
+    const { pathname } = useLocation();
+    const onBridgePage = pathname.toLowerCase().replace(/\/+$/, "") === "/bridge";
+    const recoveryAccount = wallet?.accounts.find(({ id }) => id === selectedAccount?.id);
+    const recoveryEnvironment = isAuthenticated && isSdkClientReady && isInitialLoadComplete && !onBridgePage && recoveryAccount &&
+        network.nodeApiProfile === "rust" && network.nativeTokenDecimals === 18
+        ? bridgeDeploymentForNetwork(network)?.environment : undefined;
+    useBridgeActivity(recoveryEnvironment, recoveryAccount?.address, wallet?.id, recoveryAccount?.id, undefined, true);
 
     const loadWallets = async (): Promise<void> => {
         try {
@@ -120,28 +134,10 @@ const AppContent: React.FC = () => {
                         </ProtectedRoute>
                     }
                 />
-                {bridgeFeature.status === "invalid" && (
-                    <Route
-                        path="/bridge"
-                        element={
-                            <Layout>
-                                <Alert tone="warning">
-                                    <strong>Bridge is unavailable.</strong> Rebuild
-                                    the Wallet with the updated configuration:
-                                    <ul>
-                                        {bridgeFeature.issues.map((issue) => (
-                                            <li key={issue}>{issue}</li>
-                                        ))}
-                                    </ul>
-                                </Alert>
-                            </Layout>
-                        }
-                    />
-                )}
-                {bridgeFeature.status === "ready" && (
-                    <Route
-                        path="/bridge"
-                        element={
+                <Route
+                    path="/bridge"
+                    element={
+                        bridgeConfigured ? (
                             <ProtectedRoute>
                                 <Layout>
                                     <ErrorBoundary>
@@ -151,9 +147,14 @@ const AppContent: React.FC = () => {
                                     </ErrorBoundary>
                                 </Layout>
                             </ProtectedRoute>
-                        }
-                    />
-                )}
+                        ) : (
+                            <Navigate
+                                to={isAuthenticated ? "/" : "/login"}
+                                replace
+                            />
+                        )
+                    }
+                />
 
                 <Route
                     path="/receive"
