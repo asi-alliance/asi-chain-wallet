@@ -1,20 +1,21 @@
 import React, { Fragment } from "react";
 import styled from "styled-components";
 import { Input } from "components";
-import { AdaptiveSelect, ISelectOption } from "components/Select";
+import { AdaptiveSelect } from "components/Select";
 import {
-    DEFAULT_NODE_API_PROFILE,
+    DEFAULT_WALLET_NODE_API_PROFILE,
+    NODE_API_PROFILE_OPTIONS,
+} from "constants/nodeApiProfiles";
+import {
     DIGITS_ONLY_REGEX,
-    INetworkConfig,
-    INetworkEndpoints,
     isNodeApiProfile,
     isNativeTokenDecimals,
     MAX_NATIVE_TOKEN_DECIMALS,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     NetworkName,
-    NODE_API_PROFILE_DESCRIPTORS,
     validateUrl,
 } from "@asichain/asi-wallet-sdk";
+import type { INetworkSettings } from "types/wallet";
 
 const ConfigSection = styled.div`
     margin-bottom: ${({ theme }) => theme.spacing["4xl"]};
@@ -136,61 +137,72 @@ export const NetworkFormError = styled.div`
 
 export interface INetworkFormValues {
     name: NetworkName;
-    config: INetworkConfig;
+    config: INetworkSettings;
 }
+
+type TNetworkUrlField = keyof Omit<
+    INetworkSettings,
+    "nodeApiProfile" | "nativeTokenDecimals" | "shardId"
+>;
 
 export type TNetworkFormFieldKey =
     | "name"
     | "nativeTokenDecimals"
-    | keyof Pick<INetworkEndpoints, "ValidatorURL" | "ReadOnlyURL" | "IndexerURL">;
+    | TNetworkUrlField;
 
 export type TNetworkFormFieldErrors = Partial<
     Record<TNetworkFormFieldKey, string>
 >;
 
 interface INetworkUrlField {
-    field: keyof Pick<
-        INetworkEndpoints,
-        "ValidatorURL" | "ReadOnlyURL" | "IndexerURL"
-    >;
+    field: TNetworkUrlField;
     label: string;
     placeholder: string;
 }
 
 const URL_FIELDS: INetworkUrlField[] = [
     {
-        field: "ValidatorURL",
+        field: "validatorUrl",
         label: "Validator URL",
         placeholder: "http://localhost:40403",
     },
     {
-        field: "ReadOnlyURL",
+        field: "observerUrl",
         label: "Read-only URL",
         placeholder: "http://localhost:40453",
     },
     {
-        field: "IndexerURL",
+        field: "indexerUrl",
         label: "Indexer URL",
         placeholder: "http://localhost:3000",
     },
 ];
 
-const nodeApiOptions: ISelectOption[] = Object.values(
-    NODE_API_PROFILE_DESCRIPTORS,
-).map((descriptor) => ({
-    id: descriptor.profile,
-    value: descriptor.profile,
-    label: descriptor.label,
-    additionalLabel: descriptor.stability,
-}));
+const SERVICE_URL_FIELDS: INetworkUrlField[] = [
+    {
+        field: "bridgeBackendUrl",
+        label: "Bridge Backend URL",
+        placeholder: "https://bridge.example",
+    },
+    {
+        field: "explorerUrl",
+        label: "Explorer URL",
+        placeholder: "https://explorer.example",
+    },
+    {
+        field: "faucetUrl",
+        label: "Faucet URL",
+        placeholder: "https://faucet.example",
+    },
+];
 
 export const createEmptyNetworkFormValues = (): INetworkFormValues => ({
     name: "",
     config: {
-        ValidatorURL: "",
-        ReadOnlyURL: "",
-        IndexerURL: "",
-        nodeApiProfile: DEFAULT_NODE_API_PROFILE,
+        validatorUrl: "",
+        observerUrl: "",
+        indexerUrl: "",
+        nodeApiProfile: DEFAULT_WALLET_NODE_API_PROFILE,
         nativeTokenDecimals: NATIVE_TOKEN_DECIMALS_AMOUNT,
     },
 });
@@ -201,10 +213,14 @@ export const normalizeNetworkFormValues = ({
 }: INetworkFormValues): INetworkFormValues => ({
     name: name.trim(),
     config: {
-        ValidatorURL: config.ValidatorURL.trim(),
-        ReadOnlyURL: config.ReadOnlyURL.trim(),
-        IndexerURL: config.IndexerURL.trim(),
+        validatorUrl: config.validatorUrl.trim(),
+        observerUrl: config.observerUrl.trim(),
+        indexerUrl: config.indexerUrl.trim(),
+        bridgeBackendUrl: config.bridgeBackendUrl?.trim() || undefined,
+        explorerUrl: config.explorerUrl?.trim() || undefined,
+        faucetUrl: config.faucetUrl?.trim() || undefined,
         nodeApiProfile: config.nodeApiProfile,
+        shardId: config.shardId,
         nativeTokenDecimals: config.nativeTokenDecimals,
     },
 });
@@ -233,8 +249,13 @@ export const getNetworkFormFieldErrors = (
         }
     }
 
-    for (const { field, label } of URL_FIELDS) {
-        const { isValid, error } = validateUrl(config[field]);
+    for (const { field, label } of [...URL_FIELDS, ...SERVICE_URL_FIELDS]) {
+        const url = config[field];
+        if (url === undefined) {
+            continue;
+        }
+
+        const { isValid, error } = validateUrl(url);
 
         if (!isValid) {
             fieldErrors[field] = `${label}: ${error}`;
@@ -270,6 +291,40 @@ interface NetworkFormFieldsProps {
     fieldErrors?: TNetworkFormFieldErrors;
 }
 
+interface NetworkFormUrlFieldsProps {
+    fields: readonly INetworkUrlField[];
+    idPrefix: string;
+    config: INetworkSettings;
+    disabled: boolean;
+    fieldErrors: TNetworkFormFieldErrors;
+    onChange: (field: TNetworkUrlField, value: string) => void;
+}
+
+const NetworkFormUrlFields: React.FC<NetworkFormUrlFieldsProps> = ({
+    fields,
+    idPrefix,
+    config,
+    disabled,
+    fieldErrors,
+    onChange,
+}) => (
+    <FormRow>
+        {fields.map(({ field, label, placeholder }) => (
+            <FormGroup key={field}>
+                <InlineInput
+                    id={`${idPrefix}-${field}-input`}
+                    label={label}
+                    value={config[field] ?? ""}
+                    onChange={(event) => onChange(field, event.target.value)}
+                    placeholder={placeholder}
+                    disabled={disabled}
+                    error={fieldErrors[field]}
+                />
+            </FormGroup>
+        ))}
+    </FormRow>
+);
+
 export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
     idPrefix,
     values,
@@ -279,8 +334,8 @@ export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
 }) => {
     const { name, config } = values;
 
-    const updateEndpoint = (
-        field: keyof INetworkEndpoints,
+    const updateUrl = (
+        field: TNetworkUrlField,
         value: string,
     ): void => {
         onChange({
@@ -351,7 +406,7 @@ export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
                         value={config.nodeApiProfile}
                         onChange={updateNodeApiProfile}
                         disabled={disabled}
-                        options={nodeApiOptions}
+                        options={NODE_API_PROFILE_OPTIONS}
                     />
                 </NodeApiSelectWrapper>
             </ConfigSection>
@@ -379,28 +434,27 @@ export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
             <ConfigSection>
                 <ConfigTitle>Network Endpoints</ConfigTitle>
 
-                <FormRow>
-                    {URL_FIELDS.map(
-                        ({ field, label, placeholder }: INetworkUrlField) => (
-                            <FormGroup key={field}>
-                                <InlineInput
-                                    id={`${idPrefix}-${field.toLowerCase()}-input`}
-                                    label={label}
-                                    value={config[field]}
-                                    onChange={(event) =>
-                                        updateEndpoint(
-                                            field,
-                                            event.target.value,
-                                        )
-                                    }
-                                    placeholder={placeholder}
-                                    disabled={disabled}
-                                    error={fieldErrors[field]}
-                                />
-                            </FormGroup>
-                        ),
-                    )}
-                </FormRow>
+                <NetworkFormUrlFields
+                    fields={URL_FIELDS}
+                    idPrefix={idPrefix}
+                    config={config}
+                    disabled={disabled}
+                    fieldErrors={fieldErrors}
+                    onChange={updateUrl}
+                />
+            </ConfigSection>
+
+            <ConfigSection>
+                <ConfigTitle>Service URLs (optional)</ConfigTitle>
+
+                <NetworkFormUrlFields
+                    fields={SERVICE_URL_FIELDS}
+                    idPrefix={idPrefix}
+                    config={config}
+                    disabled={disabled}
+                    fieldErrors={fieldErrors}
+                    onChange={updateUrl}
+                />
             </ConfigSection>
 
             <ConfigSection>
@@ -422,9 +476,9 @@ export const NetworkFormFields: React.FC<NetworkFormFieldsProps> = ({
                                 type="button"
                                 disabled={
                                     disabled ||
-                                    !validateUrl(config[field]).isValid
+                                    !validateUrl(config[field] ?? "").isValid
                                 }
-                                onClick={() => openLink(config[field])}
+                                onClick={() => openLink(config[field] ?? "")}
                             >
                                 {label}: {config[field]}
                             </Link>

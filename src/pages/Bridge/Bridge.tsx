@@ -1,130 +1,77 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { isAddress } from "viem";
-import { sepolia, baseSepolia } from "viem/chains";
-import { useDispatch, useSelector } from "react-redux";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatEther } from "viem";
+import { skipToken } from "@reduxjs/toolkit/query";
+import { fromAtomicAmount, isAddress as isAsiAddress, toExactAtomicAmount } from "@asichain/asi-wallet-sdk";
 import styled from "styled-components";
-import { AppDispatch, RootState } from "store";
-import {
-    Card,
-    CardHeader,
-    CardTitle,
-    CardContent,
-    Button,
-    Input,
-    PasswordModal,
-    TransactionConfirmationModal,
-} from "components";
+import { Button, Card, CardContent, CardHeader, CardTitle, Input, PasswordModal, TransactionConfirmationModal } from "components";
+import { ASIWalletSection } from "components/BridgeWalletSelector";
+import CopyButton from "components/CopyButton";
+import { EvmWalletConnect } from "components/EvmWalletConnect";
+import { ReceiveIcon } from "components/Icons";
+import { Label } from "components/Input/Input";
+import { NetworkSelector } from "components/NetworkSelector";
 import { Select } from "components/Select";
-import { ISelectOption } from "components/Select/Select";
 import {
-    ContentPasteIcon,
-    ExploreIcon,
-    HistoryIcon,
-    ReceiveIcon,
-} from "components/Icons";
+    asiNetworkMatches,
+    bridgeDeploymentForNetwork,
+    bridgeWritesEnabled,
+    configuredBridgeNetworkIds,
+    isBridgeEvmAddress,
+    withAsiShard,
+} from "bridge/routes";
+import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
+import { exactBridgeAmounts } from "bridge/amounts";
+import { getApiRoute, loadBridgeConfig, validateBridgeQuote } from "bridge/api";
+import { AsiDeployTerms, getAsiDeployTerms } from "bridge/asi";
 import {
-    ASI_BRIDGE_URI,
-    BridgeChainKey,
-    bridgeChainForKey,
-    defaultDestinationFor,
-    DESTINATION_CHAIN_KEYS,
-} from "constants/bridgeChains";
-import { formatToken } from "utils/tokenFormat";
-import { useCardanoWallet } from "hooks/useCardanoWallet";
+    awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
+    requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
+} from "bridge/activity";
+import { cancelEvmBridgeLock, estimateEvmBridgeFee, submitEvmBridge, verifyEvmRecoveryHash } from "bridge/evm";
+import { disconnectEvmWallet, evmWalletConnectKey } from "bridge/evmWalletConnection";
+import { useBridgeActivity } from "hooks/useBridgeActivity";
 import { useEvmBridge } from "hooks/useEvmBridge";
-import { useCosmosWallet } from "hooks/useCosmosWallet";
-import { buildCardanoLockTx } from "utils/cardanoTx";
-import { useCopyToClipboard, useWalletSessionAction } from "hooks";
+import { useWalletSessionAction } from "hooks";
+import { useAppDispatch } from "store/hooks";
+import { networkOperationFinished, networkOperationStarted, selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     selectActiveWallet,
     selectSelectedAccount,
-    selectSelectedNetworkNativeTokenDecimals,
+    selectSelectedNetwork,
     selectSelectedNetworkRevision,
 } from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
-import { skipToken } from "@reduxjs/toolkit/query";
-import { IWalletSessionContext, WalletKind } from "types/bridgeWalletSession";
-import {
-    ASIWalletSection,
-    BridgeWalletSelector,
-} from "components/BridgeWalletSelector";
 import { bridgeLock } from "store/WalletsStore/thunks";
-import {
-    networkOperationFinished,
-    networkOperationStarted,
-} from "store/NetworkActivity";
-import { IUnlockedAccountMeta, IUnlockedWalletMeta } from "types/wallet";
-import { ASI_DECIMALS, fromAtomicAmount } from "@asichain/asi-wallet-sdk";
-import { BRIDGE_LOCK_MAX_GAS_COST } from "services/rchain";
-import {
-    getAmountValidationError,
-    getMaxSendableAmount,
-    isPositiveTokenAmount,
-} from "utils/balanceUtils";
-import { SdkWalletService } from "sdk";
-import { getTokenDisplayName } from "constants/token";
-
-const BALANCE_UNAVAILABLE_ERROR =
-    "Failed to load balance for the selected network. Locking is unavailable.";
-
-const BALANCE_LOADING_ERROR =
-    "Balance is still loading. Please wait and try again.";
-
-const INVALID_AMOUNT_FORMAT_ERROR =
-    "Invalid amount format. Enter a plain number, for example 0.01";
-
-const NETWORK_CHANGED_ERROR =
-    "Network changed while the lock was awaiting confirmation. Check the details and try again.";
-
-const LOCK_DETAILS_MISSING_ERROR = "Lock details are missing. Please retry.";
-
-const UNSUPPORTED_NETWORK_DECIMALS_ERROR = `Bridge supports only networks with ${ASI_DECIMALS}-decimal native tokens. Switch the network to lock tokens.`;
-
-const EVM_EXPLORER_URLS: Partial<Record<BridgeChainKey, string>> = {
-    sepolia: sepolia.blockExplorers.default.url,
-    baseSepolia: baseSepolia.blockExplorers.default.url,
-};
-
-interface IPendingBridgeLock {
-    walletId: string;
-    accountId: string;
-    accountName: string;
-    accountAddress: string;
-    networkId: string;
-    recipient: string;
-    amount: string;
-    destChainId: number;
-    bridgeUri: string;
-}
-
-const parseAtomicAmount = (value: string): bigint | null => {
-    try {
-        return SdkWalletService.toAtomicAmount(value);
-    } catch {
-        return null;
-    }
-};
 
 const BridgeContainer = styled.div`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing["3xl"]};
     width: 100%;
-    max-width: 946px;
+    max-width: 600px;
     margin: 0 auto;
 `;
 
 const BridgeCard = styled(Card)`
+    padding-bottom: ${({ theme }) => theme.spacing["4xl"]};
+
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        padding: ${({ theme }) => theme.spacing.xl};
+        padding-bottom: ${({ theme }) => theme.spacing["3xl"]};
     }
 `;
 
 const BridgeCardContent = styled(CardContent)`
     display: grid;
     gap: ${({ theme }) => theme.spacing["3xl"]};
+    min-width: 0;
+`;
 
-    @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        gap: ${({ theme }) => theme.spacing.xl};
-    }
+const FieldGroup = styled.div`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing.md};
+    min-width: 0;
 `;
 
 const RouteGrid = styled.div`
@@ -133,11 +80,10 @@ const RouteGrid = styled.div`
         minmax(0, 1fr) ${({ theme }) => theme.sizes.control.field}
         minmax(0, 1fr);
     align-items: end;
-    gap: ${({ theme }) => theme.spacing.xl};
+    gap: ${({ theme }) => theme.spacing.md};
 
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         grid-template-columns: minmax(0, 1fr);
-        gap: ${({ theme }) => theme.spacing.md};
     }
 `;
 
@@ -152,40 +98,9 @@ const MaxButton = styled(Button)`
     width: 60px;
     min-width: 0;
     height: ${({ theme }) => theme.sizes.control.field};
-    margin-top: ${({ theme }) => theme.spacing["3xl"]};
+    margin-top: calc(${({ theme }) => theme.typography.lineHeight.sm} + ${({ theme }) => theme.control.labelGap});
     padding: 0;
     font-size: ${({ theme }) => theme.typography.size.sm};
-`;
-
-const RecipientRow = styled.div`
-    display: flex;
-    gap: ${({ theme }) => theme.spacing.md};
-    align-items: end;
-
-    > :first-child {
-        flex: 1;
-        min-width: 0;
-    }
-`;
-
-const ExplorerLink = styled.a`
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: ${({ theme }) => theme.sizes.control.field};
-    height: ${({ theme }) => theme.sizes.control.field};
-    border: 1px solid ${({ theme }) => theme.primary};
-    border-radius: ${({ theme }) => theme.radii.md};
-    color: ${({ theme }) => theme.actionText};
-
-    &:hover[href] {
-        background: ${({ theme }) => theme.primarySubtle};
-    }
-
-    &:focus-visible {
-        outline: 2px solid ${({ theme }) => theme.focusRing};
-        outline-offset: 2px;
-    }
 `;
 
 const ActionButtons = styled.div`
@@ -197,122 +112,78 @@ const ActionButtons = styled.div`
 
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-
-        > :first-child {
-            grid-column: 1 / -1;
-        }
+        grid-template-columns: minmax(0, 1fr);
     }
 `;
 
 const LockButton = styled(Button)`
-    min-width: 220px;
-
-    @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        width: 100%;
-    }
+    min-width: min(220px, 100%);
 `;
 
-const ClearAllButton = styled(Button)`
-    @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
-        width: 100%;
-    }
-`;
-
-const ErrorMessage = styled.div`
-    padding: ${({ theme }) => theme.spacing.xl};
-    border: 1px solid ${({ theme }) => theme.danger};
-    border-radius: ${({ theme }) => theme.radii.md};
-    background: ${({ theme }) => theme.colors.background.tertiary};
-    color: ${({ theme }) => theme.dangerText};
+const StatusText = styled.div`
+    color: ${({ theme }) => theme.text.secondary};
+    font-size: ${({ theme }) => theme.typography.size.sm};
+    line-height: ${({ theme }) => theme.typography.lineHeight.md};
     overflow-wrap: anywhere;
 `;
 
-const SuccessMessage = styled.div`
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: ${({ theme }) => theme.spacing.xl};
-    padding: ${({ theme }) => theme.spacing.xl};
-    border: 1px solid ${({ theme }) => theme.primary};
+const ErrorMessage = styled(StatusText)`
+    padding: ${({ theme }) => theme.spacing.lg};
+    border: 1px solid ${({ theme }) => theme.danger};
     border-radius: ${({ theme }) => theme.radii.md};
-    background: ${({ theme }) => theme.primarySubtle};
-    color: ${({ theme }) => theme.text.primary};
-
-    strong {
-        color: ${({ theme }) => theme.actionText};
-    }
-
-    code {
-        display: block;
-        margin-top: ${({ theme }) => theme.spacing.md};
-        overflow-wrap: anywhere;
-    }
-`;
-
-const LoadingMessage = styled.div`
-    padding: ${({ theme }) => theme.spacing.xl};
-    border: 1px solid ${({ theme }) => theme.primary};
-    border-radius: ${({ theme }) => theme.radii.md};
-    background: ${({ theme }) => theme.primarySubtle};
-    color: ${({ theme }) => theme.actionText};
-
-    .spinner {
-        display: inline-block;
-        width: 16px;
-        height: 16px;
-        border: 2px solid ${({ theme }) => theme.primary};
-        border-top-color: transparent;
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-        margin-right: 8px;
-        vertical-align: middle;
-    }
-
-    @keyframes spin {
-        to {
-            transform: rotate(360deg);
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .spinner {
-            animation: none;
-        }
-    }
+    background: ${({ theme }) => `${theme.danger}12`};
+    color: ${({ theme }) => theme.dangerText};
 `;
 
 const ChainField = styled.div`
     min-width: 0;
 `;
 
-const ChainFieldLabel = styled.span`
-    display: block;
-    margin-bottom: ${({ theme }) => theme.control.labelGap};
+const TransferSummary = styled.dl`
+    display: grid;
+    gap: ${({ theme }) => theme.spacing.xs};
+    margin: 0;
+    color: ${({ theme }) => theme.text.secondary};
     font-size: ${({ theme }) => theme.typography.size.sm};
-    font-weight: ${({ theme }) => theme.typography.weight.medium};
-    color: ${({ theme }) => theme.text.primary};
+    line-height: ${({ theme }) => theme.typography.lineHeight.md};
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        column-gap: ${({ theme }) => theme.spacing.lg};
+    }
+
+    dd {
+        margin: 0;
+        color: ${({ theme }) => theme.text.primary};
+        overflow-wrap: anywhere;
+    }
 `;
 
-const StaticChainValue = styled.div`
+const RecipientRow = styled.div`
     display: flex;
     align-items: center;
-    width: 100%;
-    height: ${({ theme }) => theme.sizes.control.field};
-    padding: ${({ theme }) => theme.control.fieldPadding};
-    border: ${({ theme }) =>
-        `${theme.control.borderWidth} solid ${theme.control.fieldBorder}`};
-    border-radius: ${({ theme }) => theme.radii.sm};
-    background: ${({ theme }) => theme.control.fieldBackground};
-    color: ${({ theme }) => theme.text.primary};
-    font-family: ${({ theme }) => theme.typography.controlFontFamily};
+    gap: ${({ theme }) => theme.spacing.md};
+
+    .copy-container {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+
+    .copy-button,
+    .copy-button:hover {
+        position: static;
+        transform: none;
+        cursor: pointer;
+    }
+`;
+
+const RecipientValue = styled.span`
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: ${({ theme }) => theme.typography.size.sm};
-    font-weight: ${({ theme }) => theme.typography.weight.medium};
     line-height: ${({ theme }) => theme.typography.lineHeight.sm};
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 `;
 
 const ChainArrow = styled.span`
@@ -331,680 +202,749 @@ const ChainArrow = styled.span`
     }
 `;
 
-export const Bridge: React.FC = () => {
-    const dispatch = useDispatch<AppDispatch>();
-    const navigate = useNavigate();
-    const activeWallet: IUnlockedWalletMeta | null =
-        useSelector(selectActiveWallet);
-    const selectedAccount: IUnlockedAccountMeta | null = useSelector(
-        selectSelectedAccount,
-    );
-    const selectedNetwork = useSelector(
-        (state: RootState) => state.walletsStore.selectedNetwork,
-    );
-    const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const isNetworkDecimalsSupported =
-        useSelector(selectSelectedNetworkNativeTokenDecimals) === ASI_DECIMALS;
+const TransferHistoryTitle = styled(CardTitle)`
+    font-size: ${({ theme }) => theme.typography.size.xl};
+    line-height: ${({ theme }) => theme.typography.lineHeight.xl};
+`;
 
-    const cardano = useCardanoWallet();
+const TransferList = styled.ul`
+    list-style: none;
+    margin: 0;
+    padding: 0;
 
-    const {
-        currentData: currentASIAccountBalance,
-        isFetching: isBalanceFetching,
-        isError: isBalanceError,
-    } = useGetBalanceQuery(
-        selectedAccount
-            ? { accountId: selectedAccount.id, networkRevision }
-            : skipToken,
-    );
+    li {
+        display: grid;
+        gap: ${({ theme }) => theme.spacing.sm};
+        padding: ${({ theme }) => theme.spacing.lg} 0;
+        border-top: 1px solid ${({ theme }) => theme.border};
+        overflow-wrap: anywhere;
+    }
+`;
 
-    const selectedASIAccountBalance = currentASIAccountBalance ?? "0";
-    const isBalanceReady =
-        currentASIAccountBalance !== undefined && !isBalanceError;
+const statusLabels: Record<BridgeTransfer["status"], string> = {
+    prepared: "Preparing source submission",
+    pending: "Waiting for source confirmation",
+    unknown: "Source submission awaiting verification",
+    "source-unverified": "Source outcome unverified",
+    "source-failed": "Source lock failed",
+    "source-confirmed": "Source lock confirmed · waiting for bridge",
+    processing: "Source lock confirmed · bridge processing",
+    "relay-error": "Source lock confirmed · bridge delivery needs attention",
+    delivered: "Delivered",
+};
 
-    const [amount, setAmount] = useState("");
-    const [showConfirmation, setShowConfirmation] = useState(false);
-    const txHashClipboard = useCopyToClipboard(1500);
-    const [pendingLock, setPendingLock] = useState<IPendingBridgeLock | null>(
-        null,
-    );
+const chainOption = ({ key, label }: BridgeRoute["source"]) => ({ id: key, value: key, label });
+const errorMessage = (error: unknown) => {
+    if (typeof error === "string") return error;
+    return error instanceof Error ? error.message : "Bridge request failed.";
+};
 
-    const srcChainKey: BridgeChainKey = "asi";
-    const [dstChainKey, setDstChainKey] = useState<BridgeChainKey>(() =>
-        defaultDestinationFor(srcChainKey),
-    );
+function routeIsAvailable(route: BridgeRoute, config: Awaited<ReturnType<typeof loadBridgeConfig>>): boolean {
+    try {
+        getApiRoute(route, config);
+        return true;
+    } catch {
+        return false;
+    }
+}
 
-    const [txHash, setTxHash] = useState("");
-    const [lockError, setLockError] = useState("");
-    const [isLoading, setIsLoading] = useState(false);
+function TransferId({ label, id, href }: { label: string; id: string; href?: string }) {
+    return <div>{label} {href
+        ? <a href={href} target="_blank" rel="noreferrer">{id}</a>
+        : <code>{id}</code>}</div>;
+}
 
-    const srcChain = bridgeChainForKey(srcChainKey);
-    const dstChain = bridgeChainForKey(dstChainKey);
-    const srcKind = srcChain.kind;
+const evmSubmissionKey = ["bridge-evm-submission"];
+const evmCancellationKey = ["bridge-evm-cancellation"];
 
-    const evm = useEvmBridge(srcChain, false);
-    const evmDestination = useEvmBridge(dstChain, true);
-    const cosmos = useCosmosWallet();
-
-    const asiSession: IWalletSessionContext["asi"] = {
-        account: selectedAccount,
-    };
-
-    const sourceWalletSessionContext: IWalletSessionContext = {
-        asi: asiSession,
-        cardano: cardano.session,
-        cosmos: cosmos.session,
-        evm: evm.session,
-    };
-
-    const destinationWalletSessionContext: IWalletSessionContext = {
-        asi: asiSession,
-        cardano: cardano.session,
-        cosmos: cosmos.session,
-        evm: evmDestination.session,
-    };
-
-    const sourceWallet = sourceWalletSessionContext[srcKind];
-    const destinationWallet = destinationWalletSessionContext[dstChain.kind];
-
-    const hasWalletAccount = (
-        wallet: IWalletSessionContext[WalletKind],
-    ): boolean => {
-        return Boolean(wallet.account?.address);
-    };
-
-    const sourceAccountLoaded = hasWalletAccount(sourceWallet);
-    const destinationAccountLoaded = hasWalletAccount(destinationWallet);
-    const destinationNeedsConnection =
-        "connected" in destinationWallet && !destinationWallet.connected;
-
-    const asiLock = useWalletSessionAction({
-        walletId: activeWallet?.id,
-        action: (password?: string) => {
-            if (!pendingLock) {
-                throw new Error(LOCK_DETAILS_MISSING_ERROR);
-            }
-
-            if (pendingLock.networkId !== selectedNetwork.id) {
-                throw new Error(NETWORK_CHANGED_ERROR);
-            }
-
-            return dispatch(
-                bridgeLock({
-                    walletId: pendingLock.walletId,
-                    accountId: pendingLock.accountId,
-                    recipient: pendingLock.recipient,
-                    amount: pendingLock.amount,
-                    destChainId: pendingLock.destChainId,
-                    bridgeUri: pendingLock.bridgeUri,
-                    password,
-                    network: selectedNetwork,
-                }),
-            ).unwrap();
+function EvmRecovery({ item, chain, connectorId, cancelDisabled, canStartWalletAction, replacement, onReplacement }: {
+    item: BridgeTransfer; chain: EvmBridgeChain; connectorId?: string; cancelDisabled: boolean;
+    canStartWalletAction: () => boolean;
+    replacement?: string;
+    onReplacement: (hash: string) => void;
+}) {
+    const [input, setInput] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState<"verify" | "cancel">();
+    const cancellation = useMutation({
+        mutationKey: evmCancellationKey,
+        mutationFn: (connectorId: string) => {
+            const key = `${chain.chainId}:${item.sender.toLowerCase()}`;
+            return withBridgeSourceLock(key, async () => {
+                const current = (await readPendingBridgeSource(key)).find(({ id }) => id === item.id);
+                if (!current || current.status === "prepared") throw new Error("The source is no longer awaiting recovery.");
+                return cancelEvmBridgeLock(chain, current, connectorId);
+            });
         },
-        onSuccess: ({ deployId }) => {
-            setPendingLock(null);
-            setTxHash(deployId);
-            setAmount("");
-        },
-        onError: (message: string) => {
-            setPendingLock(null);
-            setLockError(message);
-        },
-        errorFallback: "Failed to lock tokens",
+        networkMode: "always",
+        retry: false,
     });
 
-    useEffect(() => {
-        if (!pendingLock) {
-            return;
-        }
-
-        dispatch(networkOperationStarted());
-
-        return () => {
-            dispatch(networkOperationFinished());
-        };
-    }, [dispatch, pendingLock]);
-
-    const parsedAmount: bigint | null = amount.trim()
-        ? parseAtomicAmount(amount)
-        : BigInt(0);
-    const atomicAmount: bigint = parsedAmount ?? BigInt(0);
-
-    const needsEvmApproval =
-        srcKind === "evm" &&
-        evm.allowance !== undefined &&
-        atomicAmount > BigInt(0) &&
-        evm.allowance < atomicAmount;
-
-    const busy =
-        srcKind === "evm"
-            ? evm.isPending ||
-              evm.isConfirming ||
-              (evm.isSuccess && evm.lastAction === "approve")
-            : isLoading || asiLock.isRunning;
-    const isEvmLockSuccess =
-        srcKind === "evm" &&
-        evm.isSuccess &&
-        evm.lastAction === "lock" &&
-        !!evm.txHash;
-    const shownTxHash = isEvmLockSuccess
-        ? (evm.txHash as string)
-        : srcKind === "evm"
-          ? ""
-          : txHash;
-
-    const getAmountError = (): string => {
-        if (!isBalanceReady || !isNetworkDecimalsSupported) {
-            return "";
-        }
-
-        const validationError = getAmountValidationError(
-            amount,
-            selectedASIAccountBalance,
-            BRIDGE_LOCK_MAX_GAS_COST,
-            true,
-            ASI_DECIMALS,
-        );
-
-        return (
-            validationError ||
-            (parsedAmount === null ? INVALID_AMOUNT_FORMAT_ERROR : "")
-        );
-    };
-
-    const amountError = getAmountError();
-    const balanceLoadingStatus =
-        !isBalanceReady && !isBalanceError ? BALANCE_LOADING_ERROR : "";
-    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR : "";
-    const networkDecimalsError = isNetworkDecimalsSupported
-        ? ""
-        : UNSUPPORTED_NETWORK_DECIMALS_ERROR;
-    const shownError =
-        (srcKind === "evm" ? evm.error?.message : lockError) ||
-        networkDecimalsError ||
-        balanceError ||
-        "";
-
-    useEffect(() => {
-        if (srcKind !== "evm" || !evm.isSuccess || !evm.lastAction) {
-            return;
-        }
-
-        if (evm.lastAction === "approve") {
-            const approveTxHash = evm.txHash;
-            let cancelled = false;
-
-            void (async () => {
-                try {
-                    await evm.refetch();
-                } finally {
-                    if (!cancelled) {
-                        evm.resetIfCurrent(approveTxHash);
-                    }
+    const recover = async () => {
+        setBusy("verify");
+        setError("");
+        try {
+            await withBridgeSourceLock(item.sourceKey, async () => {
+                const txId = await verifyEvmRecoveryHash(chain, item, input);
+                if (!await updateBridgeTransfer(item, { txId, status: "pending", detail: undefined })) {
+                    throw new Error("The transfer status changed. Check the current status.");
                 }
-            })();
-
-            return () => {
-                cancelled = true;
-            };
+            });
+        } catch (failure) {
+            setError(errorMessage(failure));
+        } finally {
+            setBusy(undefined);
         }
+    };
 
-        if (evm.lastAction === "lock") {
-            void evm.refetch();
+    const cancel = async () => {
+        if (!connectorId || !bridgeWritesEnabled || cancelDisabled || !canStartWalletAction()) return;
+        setBusy("cancel");
+        setError("");
+        try {
+            onReplacement(await cancellation.mutateAsync(connectorId));
+        } catch (failure) {
+            setError(errorMessage(failure));
+        } finally {
+            setBusy(undefined);
+        }
+    };
+
+    return <FieldGroup>
+        <StatusText>{chain.label} · {item.sender} · nonce {item.evmNonce}</StatusText>
+        <Input id={`bridge-recovery-${item.id}`} label="Lock or replacement transaction hash"
+            value={input} onChange={(event) => setInput(event.target.value)} error={error} disabled={!!busy} />
+        <Button variant="secondary" size="small" loading={busy === "verify"} disabled={!!busy || !input.trim()}
+            onClick={() => void recover()}>Verify hash</Button>
+        {bridgeWritesEnabled && !connectorId && (
+            <StatusText>Use the sending account on {chain.label} in your EVM wallet to request cancellation.</StatusText>
+        )}
+        {connectorId && bridgeWritesEnabled && <>
+            <StatusText id={`bridge-cancellation-fee-${item.id}`}>
+                Cancellation sends a 0 ETH transaction to your own address and costs a network fee in ETH on {chain.label}.
+                Your wallet shows the fee before you confirm. The original Lock can still confirm first.
+            </StatusText>
+            <Button variant="secondary" size="small" loading={busy === "cancel"} disabled={!!busy || cancelDisabled}
+                aria-describedby={`bridge-cancellation-fee-${item.id}`}
+                onClick={() => void cancel()}>Request EVM cancellation</Button>
+        </>}
+        {replacement && <TransferId label="Cancellation submitted · waiting for confirmation"
+            id={replacement} href={chain.txUrl?.(replacement)} />}
+    </FieldGroup>;
+}
+
+export const Bridge = () => {
+    const dispatch = useAppDispatch();
+    const queryClient = useQueryClient();
+    const navigate = useNavigate();
+    const wallet = useSelector(selectActiveWallet);
+    const account = useSelector(selectSelectedAccount);
+    const network = useSelector(selectSelectedNetwork);
+    const networkOperationPending = useSelector(selectIsNetworkOperationPending);
+    const hasBridgeNetworks = configuredBridgeNetworkIds.length > 0;
+    const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const [routeId, setRouteId] = useState<string>();
+    const [amount, setAmount] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [evmReplacements, setEvmReplacements] = useState<Record<string, string>>({});
+    const submittingEvm = useIsMutating({ mutationKey: evmSubmissionKey }) > 0;
+    const cancellingEvm = useIsMutating({ mutationKey: evmCancellationKey }) > 0;
+    const connectingEvm = useIsMutating({ mutationKey: evmWalletConnectKey }) > 0;
+    const guard = useRef(false);
+    const [confirmation, setConfirmation] = useState<{
+        amount: bigint; input: string; recipient: string; terms: AsiDeployTerms; revision: number;
+    }>();
+    const [confirmOpen, setConfirmOpen] = useState(false);
+
+    const deployment = bridgeDeploymentForNetwork(network);
+    const bridgeEnvironment = deployment?.environment;
+    const bridgeRoutes = deployment?.routes ?? [];
+    const apiBase = deployment?.apiBase;
+    const canCheckRoutes = bridgeRoutes.length > 0 && !!apiBase;
+    const config = useQuery({
+        queryKey: ["bridge-config", bridgeEnvironment, apiBase],
+        queryFn: () => {
+            if (!apiBase) throw new Error("Bridge API is not configured.");
+            return loadBridgeConfig(apiBase);
+        },
+        enabled: canCheckRoutes,
+        staleTime: 30_000,
+        retry: false,
+        refetchInterval: ({ state }) => {
+            const data = state.data;
+            const hasAvailableRoute = data && bridgeRoutes.some((candidate) => routeIsAvailable(candidate, data));
+            return canCheckRoutes && (state.status === "error" || (data && !hasAvailableRoute)) ? 15_000 : false;
+        },
+    });
+    const apiConfig = config.data;
+    const routes = apiConfig ? bridgeRoutes.filter((candidate) => routeIsAvailable(candidate, apiConfig)) : [];
+    const route = routes.find((candidate) => candidate.id === routeId) ?? routes[0];
+    const previousRoute = useRef<BridgeRoute>();
+    useLayoutEffect(() => {
+        const previous = previousRoute.current;
+        previousRoute.current = route;
+        if (previous && previous.environment === bridgeEnvironment && previous.id !== route?.id &&
+            !routes.some((candidate) => candidate.id === previous.id)) {
+            setRouteId(route?.id);
             setAmount("");
+            setError(route ? "The selected route is no longer available. Review the route before sending." : "");
         }
-    }, [
-        srcKind,
-        evm.isSuccess,
-        evm.lastAction,
-        evm.txHash,
-        evm.refetch,
-        evm.resetIfCurrent,
-    ]);
+    }, [bridgeEnvironment, route, routes]);
+    const source = route?.source;
+    const destination = route?.destination;
+    const asiSource = source?.kind === "asi";
+    const asiChain = source?.kind === "asi" ? source : destination?.kind === "asi" ? destination : undefined;
+    const evmChain = source?.kind === "evm" ? source : destination?.kind === "evm" ? destination : undefined;
+    const validNetwork = !!asiChain && asiNetworkMatches(asiChain, network);
+    const evm = useEvmBridge(evmChain, source?.kind === "evm" && !!account && validNetwork);
+    const evmAddress = evm.address;
+    const canStartWalletAction = () => !guard.current && !networkOperationPending &&
+        ![evmWalletConnectKey, evmCancellationKey, evmSubmissionKey]
+            .some((mutationKey) => queryClient.isMutating({ mutationKey }));
+    const recipient = (asiSource ? evmAddress : account?.address) ?? "";
+    const sender = (asiSource ? account?.address : evmAddress) ?? "";
+    const validRecipient = asiSource ? isBridgeEvmAddress(recipient) : isAsiAddress(recipient);
+    const wrongEvmNetwork = !!evmAddress && !asiSource && evm.connection?.chainId !== evmChain?.chainId;
+    const revision = useRef(0);
+    useLayoutEffect(() => {
+        revision.current += 1;
+        return () => { revision.current += 1; };
+    }, [route?.id, amount, recipient, sender, networkRevision, account?.id, wallet?.id,
+        evm.connection?.connector.uid, evm.connection?.chainId]);
 
-    const destinationOptions = useMemo<ISelectOption[]>(
-        () =>
-            DESTINATION_CHAIN_KEYS.filter((key) => key !== srcChainKey).map(
-                (key) => {
-                    const chain = bridgeChainForKey(key);
-                    return { id: key, value: key, label: chain.label };
-                },
-            ),
-        [srcChainKey],
+    useLayoutEffect(() => {
+        setRouteId(undefined);
+        setAmount("");
+        setError("");
+        setConfirmOpen(false);
+        setConfirmation(undefined);
+    }, [networkRevision]);
+
+    const assertSelection = (expected: number) => {
+        if (revision.current !== expected) {
+            throw new Error("The transfer details changed. Review them and try again.");
+        }
+    };
+
+    const terms = useQuery({
+        queryKey: ["bridge-asi-phlo", bridgeEnvironment, networkRevision, asiChain?.shardId],
+        queryFn: () => {
+            if (!asiChain) throw new Error("ASI network is unavailable.");
+            return getAsiDeployTerms(network, asiChain);
+        },
+        enabled: validNetwork && !!account,
+        staleTime: 15_000,
+        refetchInterval: 20_000,
+        retry: false,
+    });
+    const balance = useGetBalanceQuery(
+        asiSource && validNetwork && account ? { accountId: account.id, networkRevision } : skipToken,
     );
+    const sourceKey = route && sender ? bridgeSourceKey(route, sender) : undefined;
+    const activity = useBridgeActivity(bridgeEnvironment, account?.address, wallet?.id, account?.id,
+        source?.kind === "evm" ? sourceKey : undefined);
+    const transfers = activity.transfers ?? [];
+    const blockingEvmIds = new Set(activity.pendingEvm.map(({ id }) => id));
+    const recoveryItems = [
+        ...transfers,
+        ...activity.pendingEvm.filter((item) => !transfers.some(({ id }) => id === item.id)),
+    ].filter((item) => (item.status === "unknown" || item.status === "pending") && item.evmNonce !== undefined)
+        .flatMap((item) => {
+            const chain = transferRoute(item)?.source;
+            return chain?.kind === "evm" ? [{ item, chain }] : [];
+        });
+    const blockingRecoveries = recoveryItems.filter(({ item }) => blockingEvmIds.has(item.id));
+    const canConnectForRecovery = bridgeWritesEnabled && recoveryItems.length > 0;
 
-    const handleDestinationChange = (key: string): void => {
-        const nextKey = key as BridgeChainKey;
-        if (nextKey === srcChainKey) {
+    let atomicAmount: bigint | undefined;
+    let amountError: string | undefined;
+    let available: bigint | undefined;
+    try {
+        if (asiSource && balance.currentData !== undefined && terms.data && source) {
+            available = toExactAtomicAmount(balance.currentData, source.decimals) - terms.data.fee;
+        } else if (!asiSource) {
+            available = evm.state.data?.balance;
+        }
+        if (validNetwork && source && destination && amount.trim()) {
+            const parsed = toExactAtomicAmount(amount.trim(), source.decimals);
+            exactBridgeAmounts(parsed, source.decimals, destination.decimals);
+            atomicAmount = parsed;
+            if (available !== undefined && atomicAmount > available) {
+                amountError = "Insufficient balance including the source fee.";
+            }
+        }
+    } catch (failure) {
+        amountError = errorMessage(failure);
+    }
+
+    const approval = !asiSource && atomicAmount !== undefined && evm.state.data !== undefined &&
+        evm.state.data.allowance < atomicAmount;
+    const evmLock = source?.kind === "evm" && route && evmAddress && atomicAmount !== undefined
+        ? { chain: source, amount: atomicAmount, recipient, destination: route.destination.routeId,
+            sender: evmAddress, approvalBlock: evm.approvalBlock }
+        : undefined;
+    const spender = evm.state.data?.vault;
+    const approvalPending = !!evm.approvalHash && !evm.approvalResult;
+    const { refreshingAllowance } = evm;
+    const evmFee = useQuery({
+        queryKey: ["bridge-evm-fee", bridgeEnvironment, evmLock?.chain.chainId, evmLock?.chain.bridge, route?.id,
+            evmLock?.amount.toString(), recipient, evmAddress, spender, approval],
+        queryFn: () => {
+            if (!evmLock || !spender) throw new Error("EVM fee estimate is unavailable.");
+            return estimateEvmBridgeFee(evmLock, spender, approval);
+        },
+        enabled: !!evmLock && !!spender && !!config.data && !amountError &&
+            !wrongEvmNetwork && validNetwork && validRecipient && bridgeWritesEnabled &&
+            !approvalPending && !refreshingAllowance,
+        retry: false,
+        refetchInterval: 15_000,
+    });
+    const hasPending = asiSource
+        ? transfers.some((item) => awaitingSource(item.status) && item.sourceKey === sourceKey)
+        : activity.hasPendingEvmSource;
+    const ready = !!route && !!asiChain?.shardId && !!wallet && !!account && !!evmAddress && validRecipient && validNetwork &&
+        !!config.data && !config.isError && !!atomicAmount && !amountError &&
+        available !== undefined && available > 0n && activity.transfers !== undefined && !activity.isError && !hasPending &&
+        !!terms.data && !terms.isError &&
+        (asiSource ? !balance.isError :
+            !approvalPending && !refreshingAllowance &&
+            !!evm.state.data && !evm.state.isError && evm.state.data.gasBalance > 0n &&
+            evmFee.data !== undefined && !evmFee.isError && evm.state.data.gasBalance >= evmFee.data && !wrongEvmNetwork);
+
+    const cancelConfirmation = () => {
+        setConfirmOpen(false);
+        setConfirmation(undefined);
+    };
+
+    const asiAction = useWalletSessionAction({
+        walletId: wallet?.id,
+        action: async (password) => {
+            if (!wallet || !account || !route || !confirmation || guard.current) {
+                throw new Error("Review the bridge transfer details again.");
+            }
+            assertSelection(confirmation.revision);
+            guard.current = true;
+            dispatch(networkOperationStarted());
+            try {
+                await withBridgeSourceLock(bridgeSourceKey(route, account.address), () => dispatch(bridgeLock({
+                    walletId: wallet.id, accountId: account.id, routeId: route.id, environment: route.environment,
+                    recipient: confirmation.recipient, atomicAmount: confirmation.amount,
+                    terms: confirmation.terms, networkRevision, password,
+                    assertSelection: () => assertSelection(confirmation.revision),
+                })));
+            } finally {
+                guard.current = false;
+                dispatch(networkOperationFinished());
+            }
+        },
+        onSuccess: () => { cancelConfirmation(); setAmount(""); },
+        onError: (message) => { cancelConfirmation(); setError(message); },
+    });
+
+    const evmSubmission = useMutation({
+        mutationKey: evmSubmissionKey,
+        networkMode: "always",
+        retry: false,
+        mutationFn: async (currentRevision: number) => {
+            if (!evmLock || !evm.connection || !route || !asiChain || !account || !atomicAmount) return;
+            dispatch(networkOperationStarted());
+            let walletOperationPending = true;
+            try {
+                const { sender } = evmLock;
+                const connectorId = evm.connection.connector.uid;
+                const sourceKey = bridgeSourceKey(route, sender);
+                await withBridgeSourceLock(sourceKey, async () => {
+                    await requireClearBridgeSource(sourceKey);
+                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                    let transfer: BridgeTransfer | undefined;
+                    const hash = await submitEvmBridge(
+                        evmLock, connectorId, approval, () => assertSelection(currentRevision),
+                        approval ? undefined : {
+                            prepare: async (nonce, startBlock) => {
+                                const pending: BridgeTransfer = {
+                                    ...newBridgeTransfer(withAsiShard(route, asiTerms.shardId), account.address, atomicAmount, sender, recipient, ""),
+                                    evmNonce: nonce, evmStartBlock: startBlock.toString(), status: "prepared",
+                                };
+                                await saveBridgeTransfer(pending, true);
+                                transfer = pending;
+                            },
+                            markSubmitting: async () => {
+                                const changes = {
+                                    status: "unknown" as const, detail: "The wallet has not acknowledged the EVM lock yet.",
+                                };
+                                if (!transfer || !await updateBridgeTransfer(transfer, changes)) {
+                                    throw new Error("This bridge submission was interrupted before sending.");
+                                }
+                                transfer = { ...transfer, ...changes };
+                            },
+                            abort: async () => {
+                                if (transfer) await updateBridgeTransfer(transfer, { status: "source-failed", detail: "EVM lock was not submitted." });
+                            },
+                        },
+                    );
+                    if (approval) {
+                        const tracking = evm.trackApproval(hash);
+                        walletOperationPending = false;
+                        dispatch(networkOperationFinished());
+                        await tracking;
+                        return;
+                    }
+                    try {
+                        if (transfer) await updateBridgeTransfer(transfer, { status: "pending", txId: hash, detail: undefined });
+                    } catch {
+                        throw new Error(`EVM transaction ${hash} was submitted. Bridge history could not save it.`);
+                    }
+                    if (revision.current === currentRevision) setAmount("");
+                    void evm.state.refetch();
+                });
+            } finally {
+                if (walletOperationPending) dispatch(networkOperationFinished());
+            }
+        },
+        onError: (failure) => setError(errorMessage(failure)),
+    });
+
+    const submit = async () => {
+        if (!ready || !bridgeWritesEnabled || !route || !asiChain || !account || !atomicAmount ||
+            !canStartWalletAction()) return;
+        const currentRevision = revision.current;
+        setError("");
+        if (source?.kind !== "asi") {
+            evmSubmission.mutate(currentRevision);
             return;
         }
-        setDstChainKey(nextKey);
-        setTxHash("");
-        setLockError("");
-        evm.reset();
-    };
-
-    const maxAmount = (): void => {
-        if (srcKind === "asi") {
-            const max = getMaxSendableAmount(
-                selectedASIAccountBalance,
-                BRIDGE_LOCK_MAX_GAS_COST,
-                ASI_DECIMALS,
-            );
-
-            if (!isPositiveTokenAmount(max, ASI_DECIMALS)) {
-                setAmount("");
-                setLockError(
-                    "Insufficient balance to cover the estimated fee.",
-                );
-                return;
-            }
-
-            setAmount(max);
-            setLockError("");
-        } else if (srcKind === "cardano") {
-            setAmount(
-                formatToken(
-                    BigInt(cardano.balanceRaw || "0"),
-                    srcChain.nativeDecimals,
-                ),
-            );
-        } else if (srcKind === "evm") {
-            setAmount(
-                formatToken(
-                    evm.tokenBalance ?? BigInt(0),
-                    srcChain.nativeDecimals,
-                ),
-            );
-        } else if (srcKind === "cosmos") {
-            setAmount(
-                formatToken(
-                    BigInt(cosmos.balanceRaw || "0"),
-                    srcChain.nativeDecimals,
-                ),
-            );
-        }
-    };
-
-    const handleCancelLock = (): void => {
-        setShowConfirmation(false);
-        asiLock.passwordPrompt.onClose();
-        setPendingLock(null);
-    };
-
-    const handleClearAll = (): void => {
-        setAmount("");
-        setTxHash("");
-
-        setLockError("");
-        handleCancelLock();
-        evm.reset();
-    };
-
-    const handleEvmAction = (): void => {
-        if (evm.wrongNetwork) {
-            evm.switchToSource();
-        } else if (needsEvmApproval) {
-            evm.approve(atomicAmount);
-        } else {
-            evm.lock(
-                atomicAmount,
-                destinationWallet.account!.address,
-                dstChain.routeId,
-            );
-        }
-    };
-
-    const handleCosmosLock = async (): Promise<void> => {
-        setLockError("");
-        setTxHash("");
-        setIsLoading(true);
+        guard.current = true;
+        setBusy(true);
         try {
-            const result = await cosmos.lock(
-                atomicAmount,
-                destinationWallet.account!.address,
-                dstChain.routeId,
-            );
-            setTxHash(result.transactionHash);
-            setAmount("");
-        } catch (err: any) {
-            setLockError(err?.message || String(err));
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleAsiLock = (): void => {
-        setShowConfirmation(false);
-        setLockError("");
-        setTxHash("");
-
-        void asiLock.run();
-    };
-
-    const handleCardanoLock = async (): Promise<void> => {
-        if (!cardano.api || !cardano.address) return;
-        setLockError("");
-        setTxHash("");
-        setIsLoading(true);
-        try {
-            const build = await buildCardanoLockTx({
-                wallet: cardano.api,
-                chain: srcChain,
-                senderAddress: cardano.address,
-                recipient: destinationWallet.account!.address,
-                amount: atomicAmount,
-                destChainId: dstChain.routeId,
-            });
-            const signed = await cardano.api.signTx(
-                build.unsignedTxCbor,
-                false,
-            );
-            const submitted = await cardano.api.submitTx(signed);
-            setTxHash(submitted || build.txHash);
-            setAmount("");
-        } catch (err: any) {
-            setLockError(err?.message || String(err));
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleLockClick = (): void => {
-        if (srcKind === "asi") {
-            const recipient = destinationWallet.account?.address;
-
-            if (!activeWallet || !selectedAccount || !recipient) {
-                setLockError("Wallet not opened. Please login again.");
-
-                return;
+            const freshTerms = await getAsiDeployTerms(network, source);
+            assertSelection(currentRevision);
+            if (!balance.currentData || toExactAtomicAmount(balance.currentData, source.decimals) <
+                atomicAmount + freshTerms.fee) {
+                void terms.refetch();
+                throw new Error("Insufficient ASI balance including the current maximum fee.");
             }
-
-            setPendingLock({
-                walletId: activeWallet.id,
-                accountId: selectedAccount.id,
-                accountName: selectedAccount.name,
-                accountAddress: selectedAccount.address,
-                networkId: selectedNetwork.id,
-                recipient,
-                amount,
-                destChainId: dstChain.routeId,
-                bridgeUri: srcChain.bridgeUri || ASI_BRIDGE_URI,
+            setConfirmation({
+                amount: atomicAmount, input: amount, recipient, terms: freshTerms, revision: currentRevision,
             });
-            setShowConfirmation(true);
-        } else if (srcKind === "cardano") {
-            handleCardanoLock();
-        } else if (srcKind === "evm") {
-            handleEvmAction();
-        } else if (srcKind === "cosmos") {
-            handleCosmosLock();
+            setConfirmOpen(true);
+        } catch (failure) {
+            setError(errorMessage(failure));
+        } finally {
+            setBusy(false);
+            guard.current = false;
         }
     };
 
-    const handleAmountChange = (value: string) => {
-        setAmount(value);
-        setLockError("");
+    const submissionBusy = busy || submittingEvm || networkOperationPending;
+    const formBusy = (submissionBusy && !approvalPending) || connectingEvm || cancellingEvm || asiAction.isRunning || !!confirmation;
+    const renderRecovery = ({ item, chain }: typeof recoveryItems[number]) => {
+        const connectorId = evmAddress?.toLowerCase() === item.sender.toLowerCase() &&
+            evm.connection?.chainId === chain.chainId ? evm.connection.connector.uid : undefined;
+        return <EvmRecovery key={item.id} item={item} chain={chain} connectorId={connectorId}
+            replacement={evmReplacements[item.id]}
+            onReplacement={(hash) => setEvmReplacements((current) => ({ ...current, [item.id]: hash }))}
+            cancelDisabled={submissionBusy || formBusy} canStartWalletAction={canStartWalletAction} />;
     };
-
-    const isAmountValid =
-        amount.trim() !== "" && atomicAmount > BigInt(0) && !amountError;
-
-    const isAmountInputDisabled = !isBalanceReady || !isNetworkDecimalsSupported;
-
-    const lockDisabled =
-        busy ||
-        isAmountInputDisabled ||
-        isBalanceFetching ||
-        !sourceAccountLoaded ||
-        !destinationAccountLoaded ||
-        !isAmountValid;
-
-    const assetSymbol = getTokenDisplayName();
-    const recipientAddress = destinationWallet.account?.address ?? "";
-    const explorerBaseUrl = EVM_EXPLORER_URLS[dstChainKey];
-    const recipientExplorerUrl =
-        explorerBaseUrl && isAddress(recipientAddress)
-            ? `${explorerBaseUrl}/address/${encodeURIComponent(recipientAddress)}`
-            : undefined;
-
-    const lockLabel = (() => {
-        if (srcKind === "cardano")
-            return `Lock with ${cardano.walletName || "wallet"}`;
-        if (srcKind === "evm") {
-            if (evm.wrongNetwork) return `Switch to ${srcChain.label}`;
-            if (needsEvmApproval) return "Approve";
-        }
-        return `Lock on ${srcChain.label}`;
-    })();
-
-    const isTxHashCopied =
-        txHashClipboard.result?.status === "copied" &&
-        txHashClipboard.result.value === shownTxHash;
-
-    if (!selectedAccount) {
-        return (
-            <BridgeContainer>
-                <BridgeCard>
-                    <CardHeader>
-                        <CardTitle>Bridge</CardTitle>
-                    </CardHeader>
-                    <BridgeCardContent>
-                        <p>Please select an account first.</p>
-                        <Button onClick={() => navigate("/accounts")}>
-                            Select Account
-                        </Button>
-                    </BridgeCardContent>
-                </BridgeCard>
-            </BridgeContainer>
-        );
-    }
+    const approvalError = !submissionBusy && evm.approvalResult?.status === "reverted"
+        ? "Token approval reverted. Check the transaction in your wallet, then try approving again."
+        : !submissionBusy && evm.approvalResult?.status === "replaced"
+            ? "Token approval was replaced or cancelled. Check the transaction in your wallet before trying again."
+            : "";
+    // The SDK keeps the HTTP status in the error message and drops the response body and headers.
+    const balanceError = balance.isError
+        ? typeof balance.error === "string" && balance.error.endsWith("Request failed with status code 503")
+            ? "The server is busy. Please try again in 15 seconds."
+            : "ASI source balance is unavailable."
+        : "";
+    const formError = error || approvalError ||
+        (bridgeWritesEnabled && asiChain && !asiChain.shardId ? "Configure the ASI shard for this bridge deployment before sending." : "") ||
+        (terms.isError ? errorMessage(terms.error) : "") || balanceError ||
+        (evm.state.isError && !approvalPending && !refreshingAllowance ? errorMessage(evm.state.error) : "") ||
+        (evmFee.isError && !approvalPending && !refreshingAllowance ? errorMessage(evmFee.error) : "");
+    const routeStatus = config.isPaused ? "Waiting for a network connection to check bridge routes…"
+        : config.isFetching ? "Checking available bridge routes…"
+        : config.isError ? "Bridge configuration is temporarily unavailable. We’ll check again automatically."
+        : "No bridge routes are currently available for this network. We’ll check again automatically.";
+    const sourceOptions = Array.from(new Map(routes.map(({ source }) => [source.key, chainOption(source)])).values());
+    const destinations = routes.filter((item) => item.source.key === source?.key);
 
     return (
         <BridgeContainer>
             <BridgeCard>
-                <CardHeader>
-                    <CardTitle>Bridge</CardTitle>
-                </CardHeader>
+                <CardHeader><CardTitle>Bridge</CardTitle></CardHeader>
                 <BridgeCardContent>
-                    {shownTxHash && (
-                        <SuccessMessage role="status">
-                            <div>
-                                <strong>Lock submitted successfully</strong>
-                                <code>
-                                    {srcKind === "asi" ? "Deploy ID" : "Tx hash"}: {shownTxHash}
-                                </code>
-                            </div>
-                            <Button
-                                variant="secondary"
-                                size="small"
-                                onClick={() => txHashClipboard.copy(shownTxHash)}
-                            >
-                                {isTxHashCopied
-                                    ? "Copied!"
-                                    : srcKind === "asi"
-                                      ? "Copy deploy ID"
-                                      : "Copy hash"}
-                            </Button>
-                        </SuccessMessage>
-                    )}
-
-                    {busy && (
-                        <LoadingMessage role="status" aria-live="polite">
-                            <span className="spinner" aria-hidden="true" />
-                            {srcKind === "evm" && evm.lastAction === "approve"
-                                ? `Approving tokens on ${srcChain.label}...`
-                                : `Locking tokens on ${srcChain.label}...`}
-                        </LoadingMessage>
-                    )}
-
-                    {balanceLoadingStatus && (
-                        <LoadingMessage role="status" aria-live="polite">
-                            <span className="spinner" aria-hidden="true" />
-                            {balanceLoadingStatus}
-                        </LoadingMessage>
-                    )}
-
-                    {shownError && <ErrorMessage role="alert">{shownError}</ErrorMessage>}
-
-                    <div>
-                        <ChainFieldLabel>Account</ChainFieldLabel>
-                        <ASIWalletSection account={selectedAccount} />
-                    </div>
-
-                    <RouteGrid role="group" aria-label="Bridge route">
-                        <ChainField>
-                            <ChainFieldLabel id="bridge-source-label">Source</ChainFieldLabel>
-                            <StaticChainValue id="bridge-source-chain" aria-labelledby="bridge-source-label">
-                                {srcChain.label}
-                            </StaticChainValue>
-                        </ChainField>
-                        <ChainArrow aria-hidden="true">
-                            <ReceiveIcon size={24} />
-                        </ChainArrow>
-                        <ChainField>
-                            <ChainFieldLabel id="bridge-destination-label">
-                                Destination
-                            </ChainFieldLabel>
-                            <Select
-                                id="bridge-destination-select"
-                                value={dstChainKey}
-                                onChange={handleDestinationChange}
-                                options={destinationOptions}
-                                style={{ width: "100%" }}
-                                aria-labelledby="bridge-destination-label"
-                            />
-                        </ChainField>
-                    </RouteGrid>
-
-                    <AmountRow>
-                        <Input
-                            id="bridge-amount-input"
-                            className="bridge-amount-input"
-                            label="Amount"
-                            wrapperStyle={{ marginBottom: 0 }}
-                            type="number"
-                            value={amount}
-                            onChange={(e) => handleAmountChange(e.target.value)}
-                            placeholder="Enter Amount"
-                            step="0.00000001"
-                            min="0"
-                            disabled={isAmountInputDisabled}
-                            error={amountError || undefined}
-                            helperText={`8 decimal places (1 ${assetSymbol} = 1.00000000)`}
-                            copyable
-                            copyTitle="Copy amount"
-                            CustomCopyIcon={ContentPasteIcon}
-                        />
-                        <MaxButton
-                            id="bridge-max-amount-button"
-                            variant="secondary"
-                            onClick={maxAmount}
-                            disabled={isAmountInputDisabled}
-                            aria-label={`Use maximum available ${assetSymbol} amount`}
-                        >
-                            Max
-                        </MaxButton>
-                    </AmountRow>
-
-                    <div>
-                        {destinationNeedsConnection && (
-                            <BridgeWalletSelector
-                                chainKind={dstChain.kind}
-                                wallet={destinationWallet}
-                            />
+                    <FieldGroup>
+                        {hasBridgeNetworks ? (
+                            <ChainField>
+                                <Label as="span" id="bridge-network-label">ASI network</Label>
+                                <NetworkSelector id="bridge-network-select" aria-labelledby="bridge-network-label"
+                                    placeholder="Choose an ASI network"
+                                    builtinNetworkIds={configuredBridgeNetworkIds}
+                                    variant="default" disabled={formBusy} onSwitchError={setError} />
+                            </ChainField>
+                        ) : (
+                            <StatusText role="status">
+                                Configure a bridge backend URL for Testnet or Internal Dev.
+                            </StatusText>
                         )}
-                        <RecipientRow>
-                            <Input
-                                id="bridge-recipient-address"
-                                label={
-                                    dstChain.kind === "evm"
-                                        ? "ETH recipient address (0x...)"
-                                        : "Recipient address"
-                                }
-                                value={recipientAddress}
-                                placeholder="Connect destination wallet to see the recipient"
-                                readOnly
-                                copyable
-                                copyTitle="Copy address"
-                                wrapperStyle={{ marginBottom: 0 }}
-                            />
-                            {recipientExplorerUrl && (
-                                <ExplorerLink
-                                    href={recipientExplorerUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={`View recipient in ${dstChain.label} explorer`}
-                                    aria-label={`View recipient in ${dstChain.label} explorer`}
-                                >
-                                    <ExploreIcon size={20} />
-                                </ExplorerLink>
-                            )}
-                        </RecipientRow>
-                    </div>
+                        {hasBridgeNetworks && !canCheckRoutes && (
+                            error ? <ErrorMessage role="alert">{error}</ErrorMessage> : (
+                                <StatusText role="status">
+                                    {!deployment ? "Select ASI Testnet or ASI Internal Dev." :
+                                        "Bridge API and contracts are not configured for this ASI network."}
+                                </StatusText>
+                            )
+                        )}
+                        {canCheckRoutes && (config.isError || !route) && (
+                            <>
+                                <StatusText role="status">{routeStatus}</StatusText>
+                                {!config.isPending && <div>
+                                    <Button variant="secondary" size="small" disabled={config.isFetching || config.isPaused}
+                                        onClick={() => void config.refetch()}>Check again</Button>
+                                </div>}
+                            </>
+                        )}
+                        {canCheckRoutes && error && (!account || !route) && <ErrorMessage role="alert">{error}</ErrorMessage>}
+                    </FieldGroup>
+                    {!account && <div><Button onClick={() => navigate("/accounts")}>Select an ASI account</Button></div>}
+                    {account && route && <div><ASIWalletSection account={account} /></div>}
+                    {evmAddress ? (
+                        <FieldGroup>
+                            <div>
+                                <Button type="button" variant="secondary"
+                                    disabled={submissionBusy || formBusy}
+                                    onClick={() => {
+                                        if (!canStartWalletAction()) return;
+                                        disconnectEvmWallet();
+                                        setError("");
+                                    }}>
+                                    Disconnect EVM wallet
+                                </Button>
+                            </div>
+                        </FieldGroup>
+                    ) : ((account && (route || canConnectForRecovery)) || evm.disconnected) && (
+                        <FieldGroup>
+                            <div><EvmWalletConnect disabled={submissionBusy || formBusy} /></div>
+                            <StatusText>Connect again after a page reload or if your wallet disconnects.</StatusText>
+                        </FieldGroup>
+                    )}
+                    {account && route && source && destination && (
+                        <>
+                            <RouteGrid role="group" aria-label="Bridge route">
+                                <ChainField>
+                                    <Label as="span" id="bridge-source-label">Source</Label>
+                                    <Select id="bridge-source-chain" value={source.key} options={sourceOptions}
+                                        disabled={formBusy} aria-labelledby="bridge-source-label"
+                                        onChange={(key) => {
+                                            const next = routes.find((item) => item.source.key === key);
+                                            setRouteId(next?.id);
+                                            setError("");
+                                        }} />
+                                </ChainField>
+                                <ChainArrow aria-hidden="true"><ReceiveIcon size={24} /></ChainArrow>
+                                <ChainField>
+                                    <Label as="span" id="bridge-destination-label">Destination</Label>
+                                    <Select id="bridge-destination-select" value={destination.key}
+                                        options={destinations.map((item) => chainOption(item.destination))}
+                                        disabled={formBusy} aria-labelledby="bridge-destination-label"
+                                        onChange={(key) => { setRouteId(`${source.key}:${key}`); setError(""); }} />
+                                </ChainField>
+                            </RouteGrid>
 
-                    <ActionButtons>
-                        <LockButton
-                            id="bridge-transaction-button"
-                            onClick={handleLockClick}
-                            loading={busy}
-                            //TODO: Return disabling after Bridge full scenario e2e test
-                            disabled={true}
-                            // disabled={lockDisabled}
-                        >
-                            {lockLabel}
-                        </LockButton>
-                        <ClearAllButton
-                            variant="secondary"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                handleClearAll();
-                            }}
-                        >
-                            Clear all
-                        </ClearAllButton>
-                        <Button
-                            id="history-button"
-                            title="View transaction history"
-                            aria-label="View transaction history"
-                            onClick={() => {
-                                navigate("/history");
-                            }}
-                            variant="icon-button-black"
-                            fullWidth={false}
-                            secondaryHover
-                        >
-                            <HistoryIcon />
-                        </Button>
-                    </ActionButtons>
+                            {(!bridgeWritesEnabled || !validNetwork || formError || (asiSource && hasPending)) && (
+                                <FieldGroup>
+                                    {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
+                                    {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
+                                    {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
+                                    {asiSource && hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
+                                </FieldGroup>
+                            )}
+                            {source.kind === "evm" && approvalPending && evm.approvalHash && (
+                                <FieldGroup>
+                                    <StatusText role="status">
+                                        <TransferId label={evm.approvalLookupFailed
+                                            ? `Could not check approval on ${source.label}. Retrying…`
+                                            : `Waiting for approval on ${source.label}`}
+                                            id={evm.approvalHash} href={source.txUrl?.(evm.approvalHash)} />
+                                    </StatusText>
+                                    {submittingEvm && <StatusText>You can leave Bridge now. Wallet actions unlock after the initial approval check.</StatusText>}
+                                    {!submissionBusy && (
+                                        <div>
+                                            <StatusText>Check your wallet before stopping. The original approval may still confirm.</StatusText>
+                                            <Button variant="secondary" onClick={evm.stopTrackingApproval}>Stop waiting</Button>
+                                        </div>
+                                    )}
+                                </FieldGroup>
+                            )}
+
+                            {wrongEvmNetwork && evmChain && (
+                                <StatusText role="status">Switch to {evmChain.label} in your EVM wallet to continue.</StatusText>
+                            )}
+
+                            {recipient && (
+                                <div>
+                                    <Label as="span">Recipient address</Label>
+                                    <RecipientRow>
+                                        <RecipientValue id="bridge-recipient-address">{recipient}</RecipientValue>
+                                        <CopyButton dataToCopy={recipient} title="Copy recipient address" size={16} />
+                                    </RecipientRow>
+                                </div>
+                            )}
+
+                            <FieldGroup>
+                                <AmountRow>
+                                    <Input id="bridge-amount-input" label="Amount" type="text" inputMode="decimal"
+                                        value={amount} onChange={(event) => { setAmount(event.target.value); setError(""); }}
+                                        placeholder="0.0" disabled={formBusy || !validNetwork} error={amountError}
+                                        wrapperStyle={{ marginBottom: 0 }} />
+                                    <MaxButton variant="secondary" disabled={formBusy || !validNetwork || available === undefined || available <= 0n}
+                                        onClick={() => {
+                                            if (available !== undefined) setAmount(fromAtomicAmount(available, source.decimals));
+                                            setError("");
+                                        }}>Max</MaxButton>
+                                </AmountRow>
+                                {(available !== undefined || (asiSource && terms.data) ||
+                                    (!asiSource && evmFee.data !== undefined) || (atomicAmount !== undefined && !amountError)) && (
+                                    <TransferSummary>
+                                        {available !== undefined && (
+                                            <div>
+                                                <dt>Available to bridge</dt>
+                                                <dd>{fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</dd>
+                                            </div>
+                                        )}
+                                        {asiSource && terms.data && (
+                                            <div>
+                                                <dt>Maximum ASI fee</dt>
+                                                <dd>{fromAtomicAmount(terms.data.fee, source.decimals)} ASI</dd>
+                                            </div>
+                                        )}
+                                        {!asiSource && evmFee.data !== undefined && (
+                                            <div>
+                                                <dt>Estimated {approval ? "approval" : "lock"} fee</dt>
+                                                <dd>{formatEther(evmFee.data)} ETH</dd>
+                                            </div>
+                                        )}
+                                        {atomicAmount !== undefined && !amountError && (
+                                            <div>
+                                                <dt>Recipient gets</dt>
+                                                <dd>{fromAtomicAmount(
+                                                    exactBridgeAmounts(atomicAmount, source.decimals, destination.decimals).destination,
+                                                    destination.decimals,
+                                                )} ASI</dd>
+                                            </div>
+                                        )}
+                                    </TransferSummary>
+                                )}
+                                {!asiSource && evm.state.data && (evm.state.data.gasBalance === 0n ||
+                                    (evmFee.data !== undefined && evm.state.data.gasBalance < evmFee.data)) && (
+                                    <StatusText role="status">Insufficient ETH for the source network fee.</StatusText>
+                                )}
+                            </FieldGroup>
+                            <ActionButtons>
+                                <LockButton id="bridge-transaction-button" onClick={() => void submit()}
+                                    loading={(submissionBusy && !approvalPending) || asiAction.isRunning}
+                                    aria-describedby={!asiSource && hasPending ? "bridge-lock-status" : undefined}
+                                    disabled={!ready || formBusy || !bridgeWritesEnabled}>
+                                    {approvalPending ? "Approval pending" : refreshingAllowance ? "Updating allowance…"
+                                        : approval ? "Approve ASI" : `Lock on ${source.label}`}
+                                </LockButton>
+                                <Button variant="secondary" disabled={formBusy || !amount}
+                                    onClick={() => { setAmount(""); setError(""); }}>Clear amount</Button>
+                            </ActionButtons>
+                            {source.kind === "evm" && hasPending && (
+                                <FieldGroup as="section" aria-label="Lock recovery">
+                                    <StatusText id="bridge-lock-status" role="status">
+                                        A previous Lock on {source.label} must be resolved before you can send again from this account.
+                                        {activity.pendingEvm.map((item) => {
+                                            const chain = transferRoute(item)?.source ?? source;
+                                            const status = item.status === "prepared" ? statusLabels.prepared : item.txId
+                                                ? "Waiting for network confirmation" : "Wallet submission status is unknown";
+                                            return <div key={item.id}>
+                                                {fromAtomicAmount(BigInt(item.amount), chain.decimals)} ASI · {status}
+                                                {item.txId && <TransferId label="Source" id={item.txId} href={chain.txUrl?.(item.txId)} />}
+                                            </div>;
+                                        })}
+                                    </StatusText>
+                                    <ActionButtons>
+                                        <Button variant="secondary" size="small" loading={activity.isFetching}
+                                            onClick={() => void activity.refetch()}>Check Lock status</Button>
+                                    </ActionButtons>
+                                    {!submittingEvm && blockingRecoveries.length > 0 && (
+                                        <details>
+                                            <summary>Recovery options</summary>
+                                            {blockingRecoveries.some(({ item }) => !item.txId) && (
+                                                <StatusText>If the previous Lock request is still open in your wallet, decline it before requesting cancellation.</StatusText>
+                                            )}
+                                            {blockingRecoveries.map(renderRecovery)}
+                                        </details>
+                                    )}
+                                </FieldGroup>
+                            )}
+                            {refreshingAllowance && <StatusText role="status">Approval confirmed. Updating allowance…</StatusText>}
+                            {evm.approvalResult?.status === "confirmed" && !refreshingAllowance && !hasPending && !submittingEvm &&
+                                !!evm.state.data && !evm.state.isError && !approval && !!atomicAmount && (
+                                <StatusText role="status">Approval confirmed. Select Lock on {source.label} to start the transfer.</StatusText>
+                            )}
+                        </>
+                    )}
                 </BridgeCardContent>
             </BridgeCard>
 
+            {account && (route || transfers.length > 0 || recoveryItems.length > 0) && (
+                <BridgeCard>
+                    <CardHeader><TransferHistoryTitle as="h2">Bridge transfers</TransferHistoryTitle></CardHeader>
+                    <BridgeCardContent>
+                        {activity.isError || activity.unavailable
+                            ? <StatusText role="status">Some transfer statuses are temporarily unavailable.</StatusText> : null}
+                        {!transfers.length && !activity.isPending && !activity.isError && <StatusText>No bridge transfers for this account.</StatusText>}
+                        {transfers.some((item) => !terminalTransfer(item) && !blockingEvmIds.has(item.id)) && (
+                            <div>
+                                <Button variant="secondary" size="small" loading={activity.isFetching}
+                                    onClick={() => void activity.refetch()}>Check status</Button>
+                            </div>
+                        )}
+                        {transfers.length > 0 && <TransferList>
+                            {transfers.map((item) => {
+                                const original = transferRoute(item);
+                                return <li key={item.id}>
+                                    <strong>{original ? `${original.source.label} → ${original.destination.label}` : item.routeId}</strong>
+                                    <span>{fromAtomicAmount(BigInt(item.amount), original?.source.decimals ?? 18)} ASI</span>
+                                    <span>{statusLabels[item.status]}</span>
+                                    {item.detail && <span>{item.detail}</span>}
+                                    {item.txId && <TransferId label="Source" id={item.txId} href={original?.source.txUrl?.(item.txId)} />}
+                                    {item.destinationTx && (
+                                        <TransferId label="Destination" id={item.destinationTx}
+                                            href={original?.destination.txUrl?.(item.destinationTx)} />
+                                    )}
+                                </li>;
+                            })}
+                        </TransferList>}
+                        {recoveryItems.filter(({ item }) => !blockingEvmIds.has(item.id)).map(renderRecovery)}
+                    </BridgeCardContent>
+                </BridgeCard>
+            )}
+
             <TransactionConfirmationModal
-                isOpen={showConfirmation}
-                onClose={handleCancelLock}
-                onConfirm={handleAsiLock}
-                amount={pendingLock?.amount ?? ""}
-                recipient={pendingLock?.recipient ?? ""}
-                senderAddress={pendingLock?.accountAddress ?? ""}
-                senderName={pendingLock?.accountName ?? ""}
-                maxFee={BRIDGE_LOCK_MAX_GAS_COST}
-                nativeTokenDecimals={ASI_DECIMALS}
-                feeLabel={`up to ${fromAtomicAmount(
-                    BRIDGE_LOCK_MAX_GAS_COST,
-                    ASI_DECIMALS,
-                )}`}
+                isOpen={confirmOpen && !!confirmation}
+                onClose={cancelConfirmation}
+                onConfirm={() => { setConfirmOpen(false); void asiAction.run(); }}
+                amount={confirmation?.input ?? ""}
+                recipient={confirmation?.recipient ?? ""}
+                senderAddress={account?.address ?? ""}
+                senderName={account?.name ?? ""}
+                maxFee={confirmation?.terms.fee ?? 0n}
+                nativeTokenDecimals={source?.decimals ?? 18}
+                feeLabel={confirmation ? `up to ${fromAtomicAmount(confirmation.terms.fee, source?.decimals ?? 18)}` : ""}
                 feeDetailLabel="Estimated maximum fee"
                 totalLabel="Maximum total"
-                loading={asiLock.isRunning}
+                loading={asiAction.isRunning}
             />
-
-            <PasswordModal
-                {...asiLock.passwordPrompt}
-                onClose={handleCancelLock}
-                title="Enter password to sign transaction"
-                description="Your wallet session has expired. Enter your password to sign and send this bridge lock."
-            />
+            <PasswordModal {...asiAction.passwordPrompt} onClose={() => {
+                asiAction.passwordPrompt.onClose();
+                cancelConfirmation();
+            }} title="Enter password to sign transaction"
+                description="Unlock your wallet to sign this bridge transfer." />
         </BridgeContainer>
     );
 };

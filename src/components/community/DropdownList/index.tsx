@@ -8,20 +8,18 @@ export interface OptionType {
 
 interface DropdownListProps {
     options: OptionType[];
+    value: string;
     onSelect: (option: OptionType) => void;
 }
 
-const DropdownList = ({ options, onSelect }: DropdownListProps) => {
+const DropdownList = ({ options, value, onSelect }: DropdownListProps) => {
     const [isOptionsShown, setIsOptionsShown] = useState(false);
-    const [selectedItem, setSelectedItem] = useState<OptionType>(
-        options[0] ?? { value: "", title: "" }
-    );
+    const selectedItem = options.find((option) => option.value === value);
 
     const dropdownRef = useRef<HTMLDivElement>(null);
 
     const selectItem = useCallback(
         (option: OptionType) => {
-            setSelectedItem(option);
             onSelect(option);
             setIsOptionsShown(false);
         },
@@ -56,11 +54,10 @@ const DropdownList = ({ options, onSelect }: DropdownListProps) => {
             onClick={toggleVisibility}
         >
             <div className="dropdown-title">
-                <div>{selectedItem.title}</div>
+                <div>{selectedItem?.title}</div>
                 <div
-                    className={`arrow-svg-container ${
-                        isOptionsShown ? "arrow-turn" : ""
-                    }`}
+                    className={`arrow-svg-container ${isOptionsShown ? "arrow-turn" : ""
+                        }`}
                 >
                     <svg
                         width="10px"
