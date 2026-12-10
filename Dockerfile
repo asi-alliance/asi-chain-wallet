@@ -1,5 +1,5 @@
 # Build stage
-FROM node:26.13.1-alpine AS builder
+FROM node:26.15.0-alpine AS builder
 
 # Set working directory
 WORKDIR /app

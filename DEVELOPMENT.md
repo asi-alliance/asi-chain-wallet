@@ -21,8 +21,8 @@ For configuration details, see the [Configuration Guide](CONFIGURATION.md).
 
 ## Prerequisites
 
-- **Node.js**: 26.13.1 or later in the 26.x LTS line. The version in `.nvmrc` matches the Docker builder and the CodeBuild example.
-- **npm**: use the version bundled with Node.js (11.20.0 with Node.js 26.13.1).
+- **Node.js**: 26.15.0 or later in the 26.x LTS line. The version in `.nvmrc` matches the Docker builder; the CodeBuild example selects the latest 26.x runtime.
+- **npm**: use the version bundled with Node.js (11.21.3 with Node.js 26.15.0).
 - **Git**
 - **Docker** (optional): only needed to run the published image
 

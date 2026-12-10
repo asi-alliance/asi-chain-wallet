@@ -4,7 +4,7 @@
   "description": "ASI Wallet - A modern wallet for the Firefly network with DApp Connectivity",
   "private": true,
   "engines": {
-    "node": "^26.13.1"
+    "node": "^26.15.0"
   },
   "homepage": ".",
   "scripts": {

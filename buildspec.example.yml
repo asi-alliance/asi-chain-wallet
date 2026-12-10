@@ -3,7 +3,7 @@ version: 0.2
 phases:
   install:
     runtime-versions:
-      nodejs: 26.13.1
+      nodejs: 26.x
     commands:
       - |
           cat <<EOF > .env
