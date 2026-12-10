@@ -311,7 +311,12 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
     const handleAccountSelect = (accountId: string) => {
         if (disabled) return;
 
-        onSelect(accountId);
+        // Re-picking the current account must not re-run consumer side
+        // effects such as reselecting it or refreshing balances.
+        if (accountId !== selectedId) {
+            onSelect(accountId);
+        }
+
         setIsOpen(false);
     };
 
