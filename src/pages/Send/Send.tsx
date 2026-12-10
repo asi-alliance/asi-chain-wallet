@@ -9,6 +9,7 @@ import { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
 import {
     deployWatchCleared,
+    selectBalanceRefreshRequest,
     selectDeployWatch,
     selectSelectedAccount,
     selectSelectedNetworkNativeTokenDecimals,
@@ -339,20 +340,29 @@ export const Send: React.FC = () => {
         phloTerms && !isPhloTermsError && !isPhloTermsFetching
             ? BigInt(phloTerms.transferGasReserve)
             : undefined;
+    const balanceArgs = selectedAccount
+        ? { accountId: selectedAccount.id, networkRevision }
+        : skipToken;
+    const balanceRefreshRequest = useSelector((state: RootState) =>
+        balanceArgs === skipToken
+            ? undefined
+            : selectBalanceRefreshRequest(state, balanceArgs),
+    );
     const {
         currentData: currentBalance,
+        requestId: balanceRequestId,
         isFetching,
         isError: isBalanceError,
         refetch: refetchBalance,
-    } = useGetBalanceQuery(
-        selectedAccount
-            ? { accountId: selectedAccount.id, networkRevision }
-            : skipToken,
-        { pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS },
-    );
+    } = useGetBalanceQuery(balanceArgs, {
+        pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
+    });
 
     const balance = currentBalance ?? "0";
-    const isBalanceReady = currentBalance !== undefined && !isBalanceError;
+    const isBalanceReady =
+        currentBalance !== undefined &&
+        !isBalanceError &&
+        balanceRefreshRequest === undefined;
     const [recipient, setRecipient] = useState("");
     const [amount, setAmount] = useState("");
     const [txHash, setTxHash] = useState("");
@@ -380,11 +390,6 @@ export const Send: React.FC = () => {
         deployWatch?.status === DeployStatus.FINALIZED;
     const unresolvedReason = deployWatch?.unresolvedReason ?? "";
     const failedReason = deployWatch?.failedReason ?? "";
-    const isWaitingForConfirmation =
-        !!txHash &&
-        !isTransactionConfirmed &&
-        !unresolvedReason &&
-        !failedReason;
     const walletId = selectedWallet?.id;
     const txHashClipboard = useCopyToClipboard(1500);
     const txHashCopyStatus =
@@ -392,12 +397,20 @@ export const Send: React.FC = () => {
             ? txHashClipboard.result.status
             : null;
 
-    const clearDeployWatch = (): void => {
-        if (txHash) {
+    useEffect(() => {
+        if (!txHash) return;
+
+        return () => {
             dispatch(deployWatchCleared(txHash));
+        };
+    }, [dispatch, txHash]);
+
+    useEffect(() => {
+        // Invalidation can be skipped while a pre-submission query is running.
+        if (!isFetching && balanceRefreshRequest === (balanceRequestId ?? null)) {
+            void refetchBalance();
         }
-        setTxHash("");
-    };
+    }, [balanceRefreshRequest, balanceRequestId, isFetching, refetchBalance]);
 
     const sendAction = useWalletSessionAction({
         walletId: pendingTransfer?.walletId ?? walletId,
@@ -412,7 +425,6 @@ export const Send: React.FC = () => {
                 throw new Error(NETWORK_CHANGED_ERROR);
             }
 
-            clearDeployWatch();
             return dispatch(
                 sendTransaction({
                     walletId: pendingTransfer.walletId,
@@ -727,7 +739,6 @@ export const Send: React.FC = () => {
         setAddressError("");
         setScanError("");
         setCameraError("");
-        clearDeployWatch();
         handleCancelTransfer();
     };
 
@@ -1039,7 +1050,6 @@ export const Send: React.FC = () => {
                                 loading={isSending}
                                 disabled={
                                     isFormFrozen ||
-                                    isWaitingForConfirmation ||
                                     !recipient.trim() ||
                                     !amount.trim() ||
                                     !!addressError ||
