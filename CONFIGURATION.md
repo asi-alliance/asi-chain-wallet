@@ -21,15 +21,15 @@ All configuration is **build time**. The application reads `process.env` only, a
 
 1. Create React App loads `.env.development.local`, `.env.local`, `.env.development` and `.env` in its usual order and exposes every `REACT_APP_*` variable.
 2. [config-overrides.js](config-overrides.js) additionally parses `.env.local` if it exists, otherwise `.env`, with its own parser that unescapes the quoted `NETWORKS` JSON, and writes the result into `process.env`.
-3. `DefinePlugin` then inlines `process.env.NETWORKS`, `process.env.NODE_ENV`, `process.env.REACT_APP_EXPLORER_URL` and `process.env.REACT_APP_FAUCET_URL` explicitly. `NETWORKS` needs this because it is not prefixed with `REACT_APP_` and CRA would otherwise drop it.
+3. `DefinePlugin` then inlines `process.env.NETWORKS` and `process.env.NODE_ENV` explicitly. `NETWORKS` needs this because it is not prefixed with `REACT_APP_` and CRA would otherwise drop it.
 
 Startup logs from that step are prefixed with `[config-overrides]` and report whether `NETWORKS` was found, its length and the network ids it contains.
 
 `config-overrides.js` also validates `NETWORKS` with the same rules the application applies at startup (see [Validation Rules](#validation-rules)). Warnings are logged, and any error aborts both `npm start` and `npm run build` before webpack compiles anything, so a bundle with an invalid or duplicated network configuration is never produced or deployed.
 
-> **There is no runtime configuration.** `docker-entrypoint.sh` still writes a `window._env_` object into `index.html`, and `src/utils/env.ts` still reads it, but nothing in the application imports that helper any more. Changing environment variables requires a rebuild.
+> **There is no runtime configuration.** `docker-entrypoint.sh` still writes a `window._env_` object into `index.html`, but nothing in the application reads it. Changing environment variables requires a rebuild.
 
-`.env.example` lists exactly the variables described below and is the template to copy.
+`.env.example` lists exactly the variables described below and is the template to copy. Its values are empty; the comment above `NETWORKS` shows the entry format with placeholder endpoints.
 
 ## Environment Variables
 
@@ -52,8 +52,6 @@ Missing or invalid: `npm start` and `npm run build` stop in `config-overrides.js
 
 | Variable | Required | Read by | Purpose |
 | --- | --- | --- | --- |
-| `REACT_APP_EXPLORER_URL` | No | Layout navigation components | Target of the Explorer link. `DefinePlugin` falls back to the build mode name, so when the variable is unset the link points at the relative path `development` or `production` |
-| `REACT_APP_FAUCET_URL` | No | Layout navigation components | Target of the Faucet link, with the same fallback |
 | `REACT_APP_FEEDBACK_FORM_URL` | No | [src/components/community/FeedbackForm/meta.ts](src/components/community/FeedbackForm/meta.ts) | Endpoint the feedback form posts to. Defaults to an empty string, which makes submission fail |
 | `REACT_APP_JSAPI_URL` | No | [src/utils/captchaFetch.ts](src/utils/captchaFetch.ts) | AWS WAF captcha JS API bundle. Required together with `REACT_APP_CAPTCHA_TOKEN` for the captcha to be applied |
 
@@ -114,21 +112,39 @@ In the application, `process.env.NETWORKS` is read in exactly one place, [src/co
 | `UNCONFIGURED_NETWORK` | Placeholder network used when no entry survived validation |
 
 The JSON key of every entry is the network id, and it is the same id the SDK uses in `setNetwork(id)`.
+Use lowercase IDs for new entries and set the display label in `name`. IDs are case-sensitive. Keep the existing ID when changing only the display label.
 
 ### Entry Format
 
 ```json
 {
-  "DevNet": {
+  "devnet": {
+    "name": "Devnet",
     "ValidatorURL": "https://validator.example/HTTP_API",
     "ReadOnlyURL": "https://observer.example/HTTP_API",
     "IndexerURL": "https://indexer.example/v1/graphql",
-    "nodeApiProfile": "rust"
+    "nodeApiProfile": "rust",
+    "nativeTokenDecimals": 8
   }
 }
 ```
 
-An entry may also carry `name`; without it the id is used as the display name. `nodeApiProfile` selects the node API dialect (`scala` or `rust`, validated by the SDK) and falls back to the SDK default when absent.
+| Field | Required | Purpose |
+| --- | --- | --- |
+| `ValidatorURL` | Yes | Validator HTTP API: deploys, transfers and the validator phlo terms |
+| `ReadOnlyURL` | Yes for a complete network | Read-only node: balances, explore and status checks |
+| `IndexerURL` | Yes for a complete network | Indexer GraphQL endpoint: transaction history |
+| `ExplorerURL` | No | HTTP(S) link to show in the menu when this network is selected |
+| `FaucetURL` | No | HTTP(S) link to show in the menu when this network is selected |
+| `BridgeBackendURL` | For bridge access | Bridge API base for the built-in `testnet` and `internal-dev` networks. See [Bridge Configuration](#bridge-configuration) |
+| `nodeApiProfile` | Recommended | Node API dialect, `rust` or the legacy `scala` (validated by the SDK). Defaults to the Wallet default, `rust` |
+| `shardId` | No | Signing shard for standard transfers and deploys. The SDK uses this value when the validator omits its shard and checks for a match when the validator reports it |
+| `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
+| `name` | No | Display name. Defaults to the id |
+
+**Set `nodeApiProfile` explicitly for every network**: `rust` for networks served by the Rust node, `scala` for networks served by the legacy Scala node. A missing profile logs a startup warning and defaults to the Wallet default, `rust`, and a network on the wrong profile talks to the node through the wrong API. The profile also decides the highest phlo price the SDK accepts (`MAX_UINT256` for `rust`, `Number.MAX_SAFE_INTEGER` for `scala`) and how the transfer gas reserve is computed.
+
+`nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page requires 18 decimals.
 
 ### Validation Rules
 
@@ -137,24 +153,25 @@ Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`,
 - `NETWORKS` is missing or empty
 - `NETWORKS` is not valid JSON (the parser message is included)
 - `NETWORKS` is not a non-empty JSON object mapping ids to configurations
-- **No entry is fully configured**: at least one network needs a valid `http(s)` `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`
-- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL` and `nodeApiProfile` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
+- **No entry is fully configured**: at least one network needs valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and a valid `nativeTokenDecimals` when specified
+- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
 - **Duplicate names**: two or more loaded entries have the same display name (`name`, or the id when `name` is absent), compared ignoring case. The message lists the name and the ids of the conflicting networks
 
 Warnings keep the app running and are reported per network:
 
 - The entry is not a non-empty object: skipped
-- A field is present but not a string: ignored, with the received type in the message
-- `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `MainNet` and `TestNet` with empty URLs never reach the SDK or the UI
+- A string field (`name`, `nodeApiProfile` or an endpoint URL) has a non-string value other than `null`: the value is ignored, with the received type in the warning. `null` is treated as missing
+- `ValidatorURL` is missing or not a valid `http(s)` URL: **the whole entry is skipped**. This is why placeholder entries such as `mainnet` and `testnet` with empty URLs never reach the SDK or the UI
 - `ReadOnlyURL` is missing or invalid: kept as empty, reported as `reads is unavailable`. There is **no** fallback to `ValidatorURL`
 - `IndexerURL` is missing or invalid: kept as empty, reported as `transaction history is unavailable`
-- `nodeApiProfile` is missing or unsupported: the SDK default profile is used
+- `nodeApiProfile` is missing or unsupported: the Wallet default profile, `rust`, is used
+- `nativeTokenDecimals` is present but not an integer from 0 to 18: **the whole entry is skipped**
 
-A URL is accepted when it parses as a URL, uses the `http` or `https` protocol and contains a host. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
+Network URLs must use `http` or `https` and contain a host. `BridgeBackendURL` also accepts same-origin paths and has the additional restrictions below. Every issue is logged once at startup with the `[NETWORKS env]` prefix, errors through `console.error` and warnings through `console.warn`.
 
 ### Network Model In The App
 
-In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile`.
+In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile` and `nativeTokenDecimals`.
 
 The selected network id is persisted in `localStorage` under `asi_wallet_selected_network` by `WalletPreferencesStorage` ([src/services/walletPreferences.ts](src/services/walletPreferences.ts)) and restored by `getInitialNetwork()` on the next start. When no network survived validation, `UNCONFIGURED_NETWORK` is selected and the UI shows `Network is not configured`.
 
@@ -164,20 +181,27 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 - Custom networks are added, edited and deleted on the **Network Settings** page.
 - They are stored by the SDK in **IndexedDB** together with wallets and accounts, not in `localStorage`, and are shared by every wallet on the device.
-- The form validates the name and the endpoint URLs before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`.
-- Editing the endpoints of the currently selected custom network invalidates the cached balance and history, so both are reloaded from the new endpoints.
+- The form takes the name, the node API profile, the native token decimals and the endpoint URLs, and validates them before the network is created or updated. The name is required and must differ, ignoring case, from the names of all other networks, including the ones from `NETWORKS`. The profile defaults to `rust` and the decimals to 8, as in `NETWORKS`.
+- Changing the configuration of the currently selected custom network invalidates the cached balance, history and validator phlo terms, so all three are reloaded from the new configuration.
 - Networks from `NETWORKS` are marked as default: they are not listed on Network Settings, cannot be edited or deleted, and are always available in the network selector.
 - Clearing browser storage removes custom networks along with the wallets.
 
 ## Bridge Configuration
 
-The bridge reads its configuration through the `envStr` and `envNum` helpers in [src/constants/bridgeChains.ts](src/constants/bridgeChains.ts), at module load, into module-level constants. Both helpers **throw** when a variable is missing, empty, or (for `envNum`) not a finite number.
+The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
 
-Because the Bridge page is imported statically by the router, that throw happens while the bundle is evaluated, before React mounts: the page stays blank and the console shows `Env variable with key REACT_APP_... not found`. Treat every bridge variable in the tables above as required for the application to start, not only for the Bridge page to work.
+For each deployment that sends transfers, set `shardId` in its `NETWORKS` entry or use `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet and `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. If both settings are present, they must agree. Both ASI nodes must report that shard before either direction can send.
 
-The only exception is `REACT_APP_CARDANO_PREPROD_KOIOS_URL`, which is read in [src/utils/cardanoTx.ts](src/utils/cardanoTx.ts) with an empty-string default and fails later, when a Cardano lock transaction is built.
+A bridge API base can be an HTTP(S) URL without credentials, a query string or a fragment. It can also be a same-origin path such as `/internal-bridge-api` with a reverse proxy serving that path.
 
-The gas reserved for a bridge lock is not configurable: `BRIDGE_LOCK_PHLO_LIMIT` and `BRIDGE_LOCK_PHLO_PRICE` in [src/services/rchain.ts](src/services/rchain.ts) define the maximum cost that the Bridge page validates the amount against.
+Before rebuilding an existing deployment, move these values into the corresponding entries in `NETWORKS`:
+
+| Previous setting | Destination |
+| --- | --- |
+| `REACT_APP_BRIDGE_API_BASE` | `testnet.BridgeBackendURL` |
+| `REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE` | `internal-dev.BridgeBackendURL` |
+| `REACT_APP_EXPLORER_URL` | `ExplorerURL` on each network that should show the Explorer link |
+| `REACT_APP_FAUCET_URL` | `FaucetURL` on each network that should show the Faucet link |
 
 ## Data Storage
 
@@ -203,6 +227,7 @@ Polling intervals are constants, not environment variables. The earlier `REACT_A
 | --- | --- | --- |
 | Balance and history refresh on Dashboard and History, balance refresh on Send | 30 s | `ACCOUNT_DATA_POLLING_INTERVAL_SECONDS` in [src/constants/polling.ts](src/constants/polling.ts) |
 | Network status check in the header | 60 s, and immediately on a network switch; results of checks started for the previous network are dropped | [src/components/Layout/Layout.tsx](src/components/Layout/Layout.tsx) |
+| Validator phlo terms (minimum phlo price, maximum phlo limit, transfer gas reserve) | Not polled | Cached by the SDK network session (`SdkWalletService.getPhloTerms`, the `getPhloTerms` query in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts)). The wallet reloads the terms when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1 |
 | Signing session auto-lock | 15 min | SDK default `DEFAULT_AUTO_LOCK_MS`; [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) does not override it with `security.autoLockMs` |
 | Deploy status | Event driven | The SDK deploy watcher, wired in [src/store/WalletsStore/thunks.ts](src/store/WalletsStore/thunks.ts): the `subscribe` callback returned by `transfer` and `deploy` for transfers and contract deploys, and `SdkWalletService.watchDeploy` for bridge locks |
 
@@ -220,7 +245,7 @@ services:
     ports:
       - "3000:80"
     environment:
-      - NETWORKS=${NETWORKS:-<default DevNet/TestNet/MainNet JSON>}
+      - NETWORKS=${NETWORKS:-<default devnet/testnet/mainnet JSON>}
     restart: unless-stopped
 ```
 
@@ -232,7 +257,7 @@ The multi-stage `Dockerfile` installs dependencies, copies `.env.example` to `.e
 
 ### docker-entrypoint.sh
 
-The entrypoint writes `/usr/share/nginx/html/env-config.js` with `window._env_` (`REACT_APP_WALLETCONNECT_PROJECT_ID` and three `REACT_APP_RCHAIN_*` variables), injects the script tag into `index.html` and runs `envsubst` over the nginx template. None of this reaches the application: the `REACT_APP_RCHAIN_*` variables are not read by any current code path, the nginx template contains no placeholders to substitute, and the helper that would read `window._env_` is unused.
+The entrypoint writes `/usr/share/nginx/html/env-config.js` with `window._env_` (`REACT_APP_WALLETCONNECT_PROJECT_ID` and three `REACT_APP_RCHAIN_*` variables), injects the script tag into `index.html` and runs `envsubst` over the nginx template. None of this reaches the application: the `REACT_APP_RCHAIN_*` variables are not read by any current code path, the nginx template contains no placeholders to substitute, and no application code reads `window._env_`.
 
 ### nginx
 

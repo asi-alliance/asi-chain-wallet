@@ -1,6 +1,6 @@
 {
   "name": "asi-wallet-v2-dappconnect",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ASI Wallet - A modern wallet for the Firefly network with DApp Connectivity",
   "private": true,
   "homepage": ".",
@@ -24,10 +24,10 @@
     "test:lt:web:homePage": "npx wdio wdio.web.conf.js --suite homePageTests"
   },
   "dependencies": {
-    "@asichain/asi-wallet-sdk": "^2.2.0",
-    "@cosmjs/cosmwasm-stargate": "^0.32.4",
-    "@cosmjs/proto-signing": "^0.32.4",
-    "@cosmjs/stargate": "^0.32.4",
+    "@asichain/asi-wallet-sdk": "^2.3.0",
+    "@cosmjs/cosmwasm-stargate": "^0.34.1",
+    "@cosmjs/proto-signing": "^0.34.1",
+    "@cosmjs/stargate": "^0.34.1",
     "@emurgo/cardano-serialization-lib-browser": "^15.0.3",
     "@meshsdk/core": "^1.9.1",
     "@monaco-editor/react": "^4.7.0",
@@ -44,7 +44,7 @@
     "@walletconnect/utils": "^2.17.3",
     "@walletconnect/web3wallet": "^1.15.5",
     "ajv": "^8.17.1",
-    "axios": "^0.27.2",
+    "axios": "^1.21.1",
     "blake2b": "^2.1.4",
     "blakejs": "^1.2.1",
     "bs58": "^6.0.0",
@@ -71,6 +71,7 @@
     "web3": "^4.0.3"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
@@ -87,6 +88,7 @@
     "buffer": "^6.0.3",
     "chromedriver": "^139.0.0",
     "crypto-browserify": "^3.12.1",
+    "fake-indexeddb": "^6.2.5",
     "gh-pages": "^5.0.0",
     "glob": "^11.0.3",
     "ipfs-http-client": "^60.0.0",
@@ -100,6 +102,11 @@
     "typescript": "^5.9.3",
     "wdio-lambdatest-service": "^4.0.0",
     "webdriverio": "^9.18.4"
+  },
+  "jest": {
+    "moduleNameMapper": {
+      "^@asichain/asi-wallet-sdk$": "<rootDir>/node_modules/@asichain/asi-wallet-sdk/dist/index.cjs"
+    }
   },
   "browserslist": {
     "production": [
