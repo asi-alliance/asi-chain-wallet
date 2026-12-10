@@ -8,11 +8,13 @@ import { newBridgeTransfer, readBridgeTransfers, readPendingBridgeSource, requir
 import { getEvmLockStatus } from "./evm";
 import { getAsiLockStatus } from "./asi";
 import { getBridgeDelivery } from "./api";
+import { bridgeRouteById, withAsiShard } from "./routes";
 import type { BridgeRoute } from "./routes";
 
 jest.mock("./evm", () => ({ getEvmLockStatus: jest.fn() }));
 jest.mock("./asi", () => ({ getAsiLockStatus: jest.fn() }));
 jest.mock("./api", () => ({ getBridgeDelivery: jest.fn() }));
+jest.mock("./routes", () => ({ ...jest.requireActual("./routes"), bridgeRouteById: jest.fn() }));
 jest.mock("store/hooks", () => ({ useAppDispatch: () => jest.fn() }));
 jest.mock("store/WalletsStore/thunks", () => ({ releaseAsiBridgeReservation: jest.fn() }));
 
@@ -31,6 +33,16 @@ const route: BridgeRoute = {
 };
 const sender = "1111sender";
 const recipient = "0x3333333333333333333333333333333333333333";
+
+test("restores a snapshotless transfer on root after the configured shard changes", () => {
+    const legacy = newBridgeTransfer(route, sender, 1n, sender, recipient, "ab".repeat(64));
+    const { routeSnapshot: _snapshot, ...transfer } = legacy;
+    const current = withAsiShard(route, "named");
+    (bridgeRouteById as jest.Mock).mockReturnValue(current);
+    expect(transferRoute(transfer)).toEqual(route);
+    (bridgeRouteById as jest.Mock).mockReturnValue({ ...current, destination: { ...current.destination, routeId: 1 } });
+    expect(transferRoute(transfer)).toBeUndefined();
+});
 
 beforeEach(() => {
     Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: new IDBFactory() });
@@ -144,9 +156,37 @@ test("recovers a blocking EVM lock from another account and environment without 
     }
 });
 
-test("keeps the ASI hold during incomplete observations and recovers a delivered transfer without the observer", async () => {
+test("releases a stale EVM hold on a manual check after the journal changes in another tab", async () => {
+    const fromEvm = { ...route, id: "sepolia:asi", source: route.destination, destination: route.source };
+    const transfer = newBridgeTransfer(fromEvm, sender, 1n, recipient, sender, "ab".repeat(32));
+    await saveBridgeTransfer(transfer, true);
+    const observe = getEvmLockStatus as jest.Mock;
+    observe.mockResolvedValue(undefined);
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(
+        () => useBridgeActivity("public-testnet", sender, "wallet", "account", transfer.sourceKey),
+        { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children) },
+    );
+    try {
+        await waitFor(() => expect(result.current.hasPendingEvmSource).toBe(true));
+        await waitFor(() => expect(result.current.isFetching).toBe(false));
+        observe.mockClear();
+        await updateBridgeTransfer(transfer, { status: "source-failed" }, false);
+        expect(result.current.hasPendingEvmSource).toBe(true);
+
+        await act(async () => { await result.current.refetch(); });
+
+        await waitFor(() => expect(result.current.hasPendingEvmSource).toBe(false));
+        expect(observe).not.toHaveBeenCalled();
+    } finally {
+        unmount();
+        client.clear();
+    }
+});
+
+test("keeps the ASI hold during incomplete observations and recovers an Internal Dev transfer from relay history", async () => {
     const original = {
-        ...newBridgeTransfer(route, sender, 1n, sender, recipient, "ab".repeat(64)),
+        ...newBridgeTransfer({ ...route, environment: "internal-dev", apiBase: "/internal-bridge-api" }, sender, 1n, sender, recipient, "ab".repeat(64)),
         status: "unknown" as const, observerUrl: "https://observer.example",
     };
     await saveBridgeTransfer(original, true);
@@ -156,7 +196,7 @@ test("keeps the ASI hold during incomplete observations and recovers a delivered
     delivery.mockResolvedValue({ status: "processing" });
     const client = new QueryClient();
     const { result, unmount } = renderHook(
-        () => useBridgeActivity("public-testnet", sender),
+        () => useBridgeActivity("internal-dev", sender),
         { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children) },
     );
     try {
@@ -197,6 +237,31 @@ test("resolves an ASI hold in the background from the original validator", async
             status: "source-failed",
         }));
         await expect(requireClearBridgeSource(original.sourceKey)).resolves.toBeUndefined();
+    } finally {
+        unmount();
+        client.clear();
+    }
+});
+
+test("restores a public transfer's missing GUID from its source receipt before checking delivery", async () => {
+    const original = {
+        ...newBridgeTransfer(route, sender, 5n, sender, recipient, "ab".repeat(64)),
+        status: "processing" as const, observerUrl: "https://observer.example",
+    };
+    await saveBridgeTransfer(original);
+    const bridgeGuid = `0x${"34".repeat(32)}`;
+    const destinationTx = `0x${"12".repeat(32)}`;
+    (getAsiLockStatus as jest.Mock).mockResolvedValue({ status: "source-confirmed", bridgeGuid });
+    (getBridgeDelivery as jest.Mock).mockResolvedValue({ status: "delivered", destinationTx });
+    const client = new QueryClient();
+    const { result, unmount } = renderHook(() => useBridgeActivity("public-testnet", sender), {
+        wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+    });
+    try {
+        await waitFor(() => expect(result.current.transfers?.[0]?.bridgeGuid).toBe(bridgeGuid));
+        await act(async () => { await result.current.refetch(); });
+        await waitFor(() => expect(result.current.transfers?.[0]).toMatchObject({ status: "delivered", destinationTx }));
+        expect(getBridgeDelivery).toHaveBeenCalledWith(expect.anything(), original.txId, bridgeGuid, expect.anything());
     } finally {
         unmount();
         client.clear();
