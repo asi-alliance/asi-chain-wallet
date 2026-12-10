@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseDotenv } from "dotenv";
 import react from "@vitejs/plugin-react";
 import {
     defineConfig,
@@ -17,7 +18,6 @@ import {
     getNetworksEnvErrorMessage,
     parseNetworksEnv,
 } from "./src/config/networksEnv.ts";
-import { BRIDGE_ENV_KEYS } from "./src/config/bridgeEnv.ts";
 
 const LOG_PREFIX = "[vite.config]";
 
@@ -45,50 +45,10 @@ const SERVICE_WORKER_SOURCE = path.resolve(SRC_DIR, "service-worker.js");
 
 const SERVICE_WORKER_FILE_NAME = "service-worker.js";
 
-const SERVICE_WORKER_STATIC_URLS = ["./", "./manifest.json", "./favicon.ico"];
-
-const VENDOR_CHUNK_GROUPS = [
-    {
-        name: "monaco-editor",
-        test: /[\\/]node_modules[\\/]monaco-editor[\\/]/,
-        priority: 30,
-    },
-    {
-        name: "ethers",
-        test: /[\\/]node_modules[\\/](ethers|@ethersproject)[\\/]/,
-        priority: 25,
-    },
-    {
-        name: "ledger",
-        test: /[\\/]node_modules[\\/]@ledgerhq[\\/]/,
-        priority: 25,
-    },
-    {
-        name: "trezor",
-        test: /[\\/]node_modules[\\/]@trezor[\\/]/,
-        priority: 25,
-    },
-    {
-        name: "react",
-        test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-redux)[\\/]/,
-        priority: 20,
-    },
-    {
-        name: "redux",
-        test: /[\\/]node_modules[\\/]@reduxjs[\\/]/,
-        priority: 20,
-    },
-    {
-        name: "crypto",
-        test: /[\\/]node_modules[\\/](crypto-js|elliptic|ethereumjs-util|blakejs|blake2b|js-sha3)[\\/]/,
-        priority: 20,
-    },
-    {
-        name: "vendors",
-        test: /[\\/]node_modules[\\/]/,
-        priority: 10,
-        minShareCount: 2,
-    },
+const SERVICE_WORKER_PUBLIC_FILES = [
+    "manifest.json",
+    "favicon.ico",
+    "walletconnect-error-handler.js",
 ];
 
 const srcBaseUrlAliases = (): Plugin => ({
@@ -152,12 +112,21 @@ const collectInitialFiles = (bundle: Rolldown.OutputBundle): string[] => {
 const serviceWorker = (): Plugin => ({
     name: "service-worker",
     apply: "build",
+    enforce: "post",
     generateBundle(_options, bundle) {
         const precacheUrls = [
-            ...SERVICE_WORKER_STATIC_URLS,
+            "./",
+            ...SERVICE_WORKER_PUBLIC_FILES.map((fileName) => `./${fileName}`),
             ...collectInitialFiles(bundle).map((fileName) => `./${fileName}`),
         ];
-        const buildId = createHash("sha256")
+        const html = bundle["index.html"];
+        if (html?.type !== "asset") throw new Error("Missing built index.html");
+
+        const hash = createHash("sha256").update(html.source);
+        for (const fileName of SERVICE_WORKER_PUBLIC_FILES) {
+            hash.update(fs.readFileSync(path.join(ROOT_DIR, "public", fileName)));
+        }
+        const buildId = hash
             .update(Object.keys(bundle).sort().join("\n"))
             .digest("hex")
             .slice(0, 12);
@@ -195,7 +164,7 @@ const validateNetworksEnv = (networksEnv: string | undefined): void => {
 
     if (networksEnvError) {
         throw new Error(
-            `${LOG_PREFIX} Invalid VITE_NETWORKS env config: ${networksEnvError}`,
+            `${LOG_PREFIX} Invalid NETWORKS env config: ${networksEnvError}`,
         );
     }
 
@@ -205,26 +174,34 @@ const validateNetworksEnv = (networksEnv: string | undefined): void => {
     );
 };
 
-const validateBridgeEnv = (env: Record<string, string>): void => {
-    const missingKeys = Object.values(BRIDGE_ENV_KEYS).filter(
-        (key) => !env[key]?.trim(),
-    );
+// Some existing .env files store NETWORKS as a JSON string containing escaped JSON.
+// Vite's dotenv parser stops at its first escaped quote. Decode that format only.
+const readNetworks = (mode: string, value: string | undefined) => {
+    if (process.env.NETWORKS !== undefined) return value;
 
-    if (missingKeys.length) {
-        throw new Error(
-            `${LOG_PREFIX} Missing required env variables: ${missingKeys.join(", ")}`,
-        );
+    for (const name of [`.env.${mode}.local`, `.env.${mode}`, ".env.local", ".env"]) {
+        const file = path.join(ROOT_DIR, name);
+        if (!fs.existsSync(file)) continue;
+        const raw = parseDotenv(fs.readFileSync(file)).NETWORKS;
+        if (raw === undefined) continue;
+        return /^\s*\{\s*\\"/.test(raw) ? JSON.parse(`"${raw}"`) as string : value;
     }
+    return value;
 };
 
-export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, ROOT_DIR);
-
-    validateNetworksEnv(env.VITE_NETWORKS);
-    validateBridgeEnv(env);
+export default defineConfig(({ mode, isPreview }) => {
+    const env = loadEnv(mode, ROOT_DIR, "");
+    const networks = readNetworks(mode, env.NETWORKS);
+    if (!isPreview) {
+        validateNetworksEnv(networks);
+    }
 
     return {
         base: "./",
+        envPrefix: "REACT_APP_",
+        define: {
+            "import.meta.env.NETWORKS": JSON.stringify(networks ?? ""),
+        },
         plugins: [
             srcBaseUrlAliases(),
             nodePersistStub(),
@@ -246,17 +223,22 @@ export default defineConfig(({ mode }) => {
             },
         },
         server: {
-            port: 3000,
+            port: Number(env.PORT || 3000),
         },
         build: {
             outDir: "build",
-            target: "es2022",
+            target: ["es2022", "safari16"],
             chunkSizeWarningLimit: 1000,
             rolldownOptions: {
                 output: {
                     codeSplitting: {
-                        minSize: 20000,
-                        groups: VENDOR_CHUNK_GROUPS,
+                        groups: [
+                            {
+                                name: "monaco",
+                                test: /monaco-editor[/\\]esm[/\\]vs[/\\](base|editor|platform)[/\\]/,
+                            },
+                            { name: "ethers", test: /node_modules[/\\](ethers|@ethersproject)[/\\]/ },
+                        ],
                     },
                 },
             },

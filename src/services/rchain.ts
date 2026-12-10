@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from "axios";
-import { SignedResult } from "@asichain/asi-wallet-sdk";
+import { DEFAULT_PHLO_PRICE, isPhloPrice } from "@asichain/asi-wallet-sdk";
+import type { SignedResult } from "@asichain/asi-wallet-sdk";
 import { signDeploy } from "utils/crypto";
 
 // Global balance cache to prevent excessive API calls
@@ -41,6 +42,11 @@ export interface IPreparedDeploy {
     };
 }
 
+interface DeployTerms {
+    shardId: string;
+    phloPrice: number;
+}
+
 export const createPrivateKeySigner =
     (privateKey: string): TDeploySigner =>
     async (deployData: Deploy): Promise<IDeploySignature> => {
@@ -66,13 +72,13 @@ export class RChainService {
     private readOnlyUrl: string;
     private adminUrl?: string;
     private graphqlUrl: string;
-    private shardId: string;
+    private deployTermsRequest?: Promise<DeployTerms>;
 
     constructor(
         nodeUrl: string,
         readOnlyUrl?: string,
         adminUrl?: string,
-        shardId: string = "root",
+        private readonly configuredShard?: string,
         graphqlUrl?: string,
     ) {
         if (!nodeUrl || !nodeUrl.trim()) {
@@ -91,7 +97,6 @@ export class RChainService {
         this.graphqlUrl =
             (graphqlUrl && graphqlUrl.trim()) ||
             "http://18.142.221.192:8080/v1/graphql";
-        this.shardId = shardId;
 
         // Validator client for state-changing operations (only if nodeUrl is provided)
         this.validatorClient = axios.create({
@@ -356,6 +361,30 @@ export class RChainService {
     `;
     }
 
+    private async resolveDeployTerms(): Promise<DeployTerms> {
+        if (!this.deployTermsRequest) {
+            this.deployTermsRequest = this.validatorClient
+                .get<{ shardId?: unknown; minPhloPrice?: unknown }>("/api/status")
+                .then(response => response.data, () => undefined)
+                .then(status => {
+                    const reported = status?.shardId;
+                    const shardId = typeof reported === "string" && reported.trim() ? reported : this.configuredShard;
+                    if (!shardId?.trim()) throw new Error("Validator status is missing shardId.");
+                    if (this.configuredShard !== undefined && shardId !== this.configuredShard) {
+                        throw new Error("Validator shard does not match the configured shard.");
+                    }
+                    const price = status?.minPhloPrice ?? DEFAULT_PHLO_PRICE;
+                    if (!isPhloPrice(price) || BigInt(price) > BigInt(Number.MAX_SAFE_INTEGER)) {
+                        throw new Error("Validator phlo price cannot be represented by this deploy signer.");
+                    }
+                    return { shardId, phloPrice: Number(price) };
+                }).finally(() => {
+                    this.deployTermsRequest = undefined;
+                });
+        }
+        return this.deployTermsRequest;
+    }
+
     async prepareDeploy(
         rholangCode: string,
         sign: TDeploySigner,
@@ -365,15 +394,15 @@ export class RChainService {
         const blocks = await this.rnodeHttp("blocks/1");
         const blockNumber =
             blocks && blocks.length > 0 ? blocks[0].blockNumber : 0;
+        const terms = await this.resolveDeployTerms();
 
         // Create deploy data
         const deployData: Deploy = {
             term: rholangCode,
             phloLimit,
-            phloPrice: 1,
             validAfterBlockNumber: blockNumber,
             timestamp: Date.now(),
-            shardId: this.shardId,
+            ...terms,
         };
 
         const signature = await sign(deployData);
@@ -741,253 +770,6 @@ export class RChainService {
                     "Deploy submitted successfully. Status check services are unavailable, but the deploy was sent to the network. Status will be checked automatically when services are available.",
                 deployId: deployId,
             };
-        }
-    }
-
-    async fetchTransactionHistory(
-        address: string,
-        publicKey: string,
-        limit: number = 50,
-    ): Promise<any[]> {
-        const graphqlEndpoint = this.graphqlUrl;
-
-        if (!address || !address.trim()) {
-            console.error("[GraphQL] Invalid address provided:", address);
-            throw new Error("Address is required for transaction history");
-        }
-
-        if (!publicKey || !publicKey.trim()) {
-            console.error("[GraphQL] Invalid publicKey provided:", publicKey);
-            throw new Error("Public key is required for transaction history");
-        }
-
-        if (!graphqlEndpoint) {
-            console.error(
-                "[GraphQL] No GraphQL endpoint configured. Current value:",
-                graphqlEndpoint,
-            );
-            throw new Error("GraphQL endpoint is not configured");
-        }
-
-        try {
-            const graphqlQuery = {
-                query: `
-          query GetTransactionHistory($address: String!, $publicKey: String!, $limit: Int!) {
-            transfers(
-              where: {
-                _or: [
-                  {from_public_key: {_eq: $publicKey}},
-                  {to_address: {_eq: $address}}
-                ]
-              },
-              order_by: {block_number: desc},
-              limit: $limit
-            ) {
-              deploy_id
-              block_number
-              from_address
-              to_address
-              amount_asi
-              timestamp
-              from_public_key
-            }
-            deployments(
-              where: {
-                deployer: {_eq: $publicKey}
-              },
-              order_by: {block_number: desc},
-              limit: $limit
-            ) {
-              deploy_id
-              block_number
-              deployer
-              timestamp
-              block {
-                block_hash
-              }
-            }
-          }
-        `,
-                variables: {
-                    address: address.trim(),
-                    publicKey: publicKey.trim(),
-                    limit: limit,
-                },
-            };
-
-            const isTestQuery = address === "test" && publicKey === "test";
-
-            if (!isTestQuery && (!address || !publicKey)) {
-                return [];
-            }
-
-            if (isTestQuery) {
-                return [];
-            }
-
-            let response;
-            try {
-                response = await axios.post(graphqlEndpoint, graphqlQuery, {
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                });
-
-                if (response.data?.errors) {
-                    console.error(
-                        "[GraphQL] GraphQL errors:",
-                        response.data.errors,
-                    );
-                }
-            } catch (error: any) {
-                console.error("[GraphQL] Request failed:", {
-                    message: error.message,
-                    code: error.code,
-                    response: error.response?.status,
-                    responseData: error.response?.data,
-                    config: {
-                        url: error.config?.url,
-                        method: error.config?.method,
-                    },
-                });
-
-                if (
-                    error.code === "ERR_NETWORK" ||
-                    error.message.includes("CORS") ||
-                    error.message.includes("ERR_FAILED")
-                ) {
-                    console.warn(
-                        "[GraphQL] CORS or network error detected. Transaction history will be empty until API is configured properly.",
-                    );
-                    return [];
-                }
-
-                throw error;
-            }
-
-            const transfers = response.data?.data?.transfers || [];
-            const deployments = response.data?.data?.deployments || [];
-
-            const deployTimestampMap = new Map();
-            deployments.forEach((deploy: any) => {
-                deployTimestampMap.set(deploy.deploy_id, deploy.timestamp);
-            });
-
-            const transferTxs = transfers.map((tx: any) => {
-                const normalizedAddress = address?.toLowerCase().trim();
-                const normalizedToAddress = tx.to_address?.toLowerCase().trim();
-                const normalizedFromAddress = tx.from_address
-                    ?.toLowerCase()
-                    .trim();
-
-                const isReceive =
-                    normalizedToAddress &&
-                    normalizedToAddress === normalizedAddress;
-                const isSend =
-                    normalizedFromAddress &&
-                    normalizedFromAddress === normalizedAddress;
-
-                let type: "send" | "receive" = "send";
-                if (isReceive && !isSend) {
-                    type = "receive";
-                } else if (isSend && !isReceive) {
-                    type = "send";
-                } else if (isReceive && isSend) {
-                    type = "send";
-                } else {
-                    type = "receive";
-                }
-
-                let timestamp: string;
-                if (tx.timestamp) {
-                    const date = new Date(parseInt(tx.timestamp));
-                    timestamp = date.toISOString();
-                } else {
-                    timestamp = new Date(0).toISOString();
-                }
-
-                return {
-                    deployId: tx.deploy_id,
-                    blockNumber: tx.block_number,
-                    from: tx.from_address,
-                    to: tx.to_address,
-                    amount: tx.amount_asi,
-                    status: "confirmed",
-                    timestamp: timestamp,
-                    blockHash: undefined,
-                    type: type,
-                };
-            });
-
-            const deployTxs = deployments.map((tx: any) => {
-                let timestamp: string;
-                if (tx.timestamp) {
-                    const date = new Date(parseInt(tx.timestamp));
-                    timestamp = date.toISOString();
-                } else {
-                    timestamp = new Date(0).toISOString();
-                }
-
-                return {
-                    deployId: tx.deploy_id,
-                    blockNumber: tx.block_number,
-                    from: tx.deployer,
-                    to: undefined,
-                    amount: undefined,
-                    status: "confirmed",
-                    timestamp: timestamp,
-                    blockHash: tx.block?.block_hash,
-                    type: "deploy" as const,
-                };
-            });
-
-            const allTxs = [...transferTxs, ...deployTxs];
-
-            const txMap = new Map();
-
-            allTxs.forEach((tx) => {
-                const existingTx = txMap.get(tx.deployId);
-
-                if (!existingTx) {
-                    txMap.set(tx.deployId, tx);
-                } else {
-                    if (tx.type === "deploy" && existingTx.type !== "deploy") {
-                        txMap.set(tx.deployId, {
-                            ...existingTx,
-                            blockHash: tx.blockHash,
-                        });
-                    } else if (
-                        existingTx.type === "deploy" &&
-                        tx.type !== "deploy"
-                    ) {
-                        txMap.set(tx.deployId, {
-                            ...tx,
-                            blockHash: existingTx.blockHash,
-                        });
-                    } else if (
-                        tx.type === "deploy" &&
-                        existingTx.type === "deploy"
-                    ) {
-                        txMap.set(tx.deployId, tx);
-                    } else {
-                        txMap.set(tx.deployId, tx);
-                    }
-                }
-            });
-
-            const sortedTxs = Array.from(txMap.values()).sort(
-                (a, b) =>
-                    new Date(b.timestamp).getTime() -
-                    new Date(a.timestamp).getTime(),
-            );
-
-            return sortedTxs;
-        } catch (error) {
-            console.error(
-                "Error fetching transaction history from indexer:",
-                error,
-            );
-            return [];
         }
     }
 

@@ -35,22 +35,7 @@ RUN npm run build
 # Production stage
 FROM nginx:alpine
 
-# Install gettext for envsubst
-RUN apk add --no-cache gettext
-
-# Copy built files from builder stage
 COPY --from=builder /app/build /usr/share/nginx/html
+COPY nginx.conf.template /etc/nginx/conf.d/default.conf
 
-# Copy nginx configuration template
-COPY nginx.conf.template /etc/nginx/templates/default.conf.template
-
-# Copy env injection script
-COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
-
-# Expose port 80
 EXPOSE 80
-
-# Use custom entrypoint to inject environment variables
-ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["nginx", "-g", "daemon off;"]

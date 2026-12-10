@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import type { UTxO } from "@meshsdk/core";
 import { BridgeChainConfig } from "constants/bridgeChains";
 import type { CardanoWalletApi } from "hooks/useCardanoWallet";
@@ -23,7 +24,7 @@ type BuildCardanoLockTxInput = {
 const MIN_BROWSER_LOCK_LOVELACE = BigInt(3000000);
 
 const cardanoProviderUrl = (): string =>
-    import.meta.env.VITE_CARDANO_PREPROD_KOIOS_URL ?? "";
+    walletEnv.REACT_APP_CARDANO_PREPROD_KOIOS_URL ?? "";
 
 const formatAda = (lovelace: bigint): string => {
     const sign = lovelace < BigInt(0) ? "-" : "";

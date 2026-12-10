@@ -1,22 +1,29 @@
 import React, { useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { AdaptiveSelect, ISelectOption, ISelectProps } from "components/Select";
-import { useBusyNetworkIds } from "sdk";
 import { AppDispatch } from "store";
 import { selectNetworks, selectSelectedNetwork } from "store/WalletsStore";
 import { selectNetwork } from "store/WalletsStore/thunks";
-import { selectIsNetworkOperationPending } from "store/networkOperationSlice";
+import {
+    selectBusyNetworkIds,
+    selectIsNetworkOperationPending,
+} from "store/NetworkActivity";
 import { Network } from "types/wallet";
 
 type NetworkSelectorProps = Omit<
     ISelectProps,
     "value" | "onChange" | "options"
->;
+> & {
+    builtinNetworkIds?: readonly string[];
+    onSwitchError?: (error: string) => void;
+};
 
 export const NetworkSelector: React.FC<NetworkSelectorProps> = ({
     disabled = false,
     variant = "ghost",
     "aria-labelledby": ariaLabelledBy,
+    builtinNetworkIds,
+    onSwitchError,
     ...props
 }) => {
     const dispatch = useDispatch<AppDispatch>();
@@ -24,7 +31,7 @@ export const NetworkSelector: React.FC<NetworkSelectorProps> = ({
     const networks = useSelector(selectNetworks);
     const selectedNetwork = useSelector(selectSelectedNetwork);
 
-    const busyNetworkIds = useBusyNetworkIds();
+    const busyNetworkIds = useSelector(selectBusyNetworkIds);
     const isNetworkOperationPending = useSelector(
         selectIsNetworkOperationPending,
     );
@@ -33,7 +40,11 @@ export const NetworkSelector: React.FC<NetworkSelectorProps> = ({
         dispatch(selectNetwork({ id: networkId }))
             .unwrap()
             .catch((error: string) => {
-                console.error("Failed to select network:", error);
+                if (onSwitchError) {
+                    onSwitchError(error);
+                } else {
+                    console.error("Failed to select network:", error);
+                }
             });
     };
 
@@ -45,7 +56,10 @@ export const NetworkSelector: React.FC<NetworkSelectorProps> = ({
         const isSwitchingBlocked =
             isNetworkOperationPending || isSelectedNetworkBusy;
 
-        return networks.map((network: Network) => {
+        const availableNetworks = builtinNetworkIds
+            ? networks.filter((network) => network.isDefault && builtinNetworkIds.includes(network.id))
+            : networks;
+        return availableNetworks.map((network: Network) => {
             const isBusy = busyNetworkIdSet.has(network.id);
             const isSelected = network.id === selectedNetwork.id;
 
@@ -58,6 +72,7 @@ export const NetworkSelector: React.FC<NetworkSelectorProps> = ({
             };
         });
     }, [
+        builtinNetworkIds,
         busyNetworkIds,
         isNetworkOperationPending,
         networks,

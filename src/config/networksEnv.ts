@@ -1,13 +1,18 @@
 import {
-    DEFAULT_NODE_API_PROFILE,
+    INetworkConfig,
     INetworkEndpoints,
+    INetworkServiceUrls,
+    isNativeTokenDecimals,
     isNodeApiProfile,
     isSameNetworkConfig,
+    MAX_NATIVE_TOKEN_DECIMALS,
+    NATIVE_TOKEN_DECIMALS_AMOUNT,
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
-import { SdkWalletService } from "../sdk/SdkWalletService";
-import type { Network } from "../types/wallet";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
+import type { INetworkSettings, Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
+import { readBridgeApiBase } from "./bridgeUrls";
 
 type TNetworkEnvEntry = Record<string, unknown>;
 
@@ -71,7 +76,7 @@ const readEntryString = (
 
 const readNetworkUrl = (
     entry: TNetworkEnvEntry,
-    field: keyof INetworkEndpoints,
+    field: keyof (INetworkEndpoints & Omit<INetworkServiceUrls, "BridgeBackendURL">),
     networkId: string,
     issues: INetworksEnvIssue[],
 ): string => {
@@ -96,6 +101,26 @@ const readNetworkUrl = (
     return url;
 };
 
+const readBridgeBackendUrl = (
+    entry: TNetworkEnvEntry,
+    networkId: string,
+    issues: INetworksEnvIssue[],
+): string | undefined => {
+    const url = readEntryString(entry, "BridgeBackendURL", networkId, issues);
+    if (!url) return;
+
+    const apiBase = readBridgeApiBase(url);
+    if (!apiBase) {
+        issues.push({
+            level: "warning",
+            networkId,
+            message: "BridgeBackendURL was ignored. Use a same-origin path or an HTTP(S) URL without credentials, query parameters or a fragment.",
+        });
+    }
+
+    return apiBase;
+};
+
 const readNodeApiProfile = (
     entry: TNetworkEnvEntry,
     networkId: string,
@@ -104,37 +129,75 @@ const readNodeApiProfile = (
     const profile = readEntryString(entry, "nodeApiProfile", networkId, issues);
 
     if (profile === null) {
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!profile) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is missing: falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is missing: falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!isNodeApiProfile(profile)) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     return profile;
 };
 
+const readNativeTokenDecimals = (
+    entry: TNetworkEnvEntry,
+    networkId: string,
+    issues: INetworksEnvIssue[],
+): number | null => {
+    const decimals: unknown = entry.nativeTokenDecimals;
+
+    if (decimals === undefined) {
+        return NATIVE_TOKEN_DECIMALS_AMOUNT;
+    }
+
+    if (!isNativeTokenDecimals(decimals)) {
+        issues.push({
+            level: "warning",
+            networkId,
+            message: `skipped: nativeTokenDecimals must be an integer from 0 to ${MAX_NATIVE_TOKEN_DECIMALS}`,
+        });
+
+        return null;
+    }
+
+    return decimals;
+};
+
+export const toSdkNetworkConfig = (
+    network: INetworkSettings,
+): INetworkConfig => ({
+    ValidatorURL: network.validatorUrl,
+    ReadOnlyURL: network.observerUrl,
+    IndexerURL: network.indexerUrl,
+    // Relative bridge paths are used by the wallet. The SDK accepts absolute URLs.
+    BridgeBackendURL: network.bridgeBackendUrl?.startsWith("/")
+        ? undefined
+        : network.bridgeBackendUrl,
+    ExplorerURL: network.explorerUrl,
+    FaucetURL: network.faucetUrl,
+    nodeApiProfile: network.nodeApiProfile,
+    shardId: network.shardId,
+    nativeTokenDecimals: network.nativeTokenDecimals,
+});
+
 const isSameNetworkEndpoints = (first: Network, second: Network): boolean =>
-    isSameNetworkConfig(
-        SdkWalletService.toNetworkConfig(first),
-        SdkWalletService.toNetworkConfig(second),
-    );
+    isSameNetworkConfig(toSdkNetworkConfig(first), toSdkNetworkConfig(second));
 
 const isSameNetworkName = (first: Network, second: Network): boolean =>
     first.name.toLowerCase() === second.name.toLowerCase();
@@ -173,7 +236,7 @@ const validateNetworksUniqueness = (
         (group: Network[]) => {
             issues.push({
                 level: "error",
-                message: `VITE_NETWORKS contains networks with the same URLs and nodeApiProfile: ${formatNetworkIds(group)}`,
+                message: `NETWORKS contains networks with the same URLs, nodeApiProfile and nativeTokenDecimals: ${formatNetworkIds(group)}`,
             });
         },
     );
@@ -182,7 +245,7 @@ const validateNetworksUniqueness = (
         (group: Network[]) => {
             issues.push({
                 level: "error",
-                message: `VITE_NETWORKS contains networks with the same name "${group[0].name}": ${formatNetworkIds(group)}`,
+                message: `NETWORKS contains networks with the same name "${group[0].name}": ${formatNetworkIds(group)}`,
             });
         },
     );
@@ -197,7 +260,7 @@ export const parseNetworksEnv = (
     if (!rawEnv) {
         issues.push({
             level: "error",
-            message: "VITE_NETWORKS environment variable is not set",
+            message: "NETWORKS environment variable is not set",
         });
 
         return { networks: [], issues };
@@ -210,7 +273,7 @@ export const parseNetworksEnv = (
     } catch (error) {
         issues.push({
             level: "error",
-            message: `VITE_NETWORKS is not valid JSON: ${(error as Error).message}`,
+            message: `NETWORKS is not valid JSON: ${(error as Error).message}`,
         });
 
         return { networks: [], issues };
@@ -220,7 +283,7 @@ export const parseNetworksEnv = (
         issues.push({
             level: "error",
             message:
-                "VITE_NETWORKS must be a non-empty JSON object mapping network ids to their configuration",
+                "NETWORKS must be a non-empty JSON object mapping network ids to their configuration",
         });
 
         return { networks: [], issues };
@@ -288,6 +351,26 @@ export const parseNetworksEnv = (
             });
         }
 
+        const nativeTokenDecimals = readNativeTokenDecimals(
+            entry,
+            networkId,
+            issues,
+        );
+
+        if (nativeTokenDecimals === null) {
+            return;
+        }
+
+        const { shardId } = entry;
+        if (shardId !== undefined && (typeof shardId !== "string" || !shardId.trim())) {
+            issues.push({
+                level: "error",
+                networkId,
+                message: "shardId must be a non-empty string when set",
+            });
+            return;
+        }
+
         networks.push({
             id: networkId,
             name:
@@ -295,7 +378,16 @@ export const parseNetworksEnv = (
             validatorUrl,
             observerUrl,
             indexerUrl,
+            bridgeBackendUrl: readBridgeBackendUrl(entry, networkId, issues),
+            explorerUrl:
+                readNetworkUrl(entry, "ExplorerURL", networkId, issues) ||
+                undefined,
+            faucetUrl:
+                readNetworkUrl(entry, "FaucetURL", networkId, issues) ||
+                undefined,
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
+            shardId: shardId?.trim(),
+            nativeTokenDecimals,
             isDefault: true,
         });
     });
@@ -310,8 +402,7 @@ export const parseNetworksEnv = (
     if (!hasCompleteNetwork) {
         issues.push({
             level: "error",
-            message:
-                "VITE_NETWORKS contains no fully configured network: at least one entry needs valid http(s) ValidatorURL, ReadOnlyURL and IndexerURL",
+            message: `NETWORKS contains no fully configured network: at least one entry needs valid http(s) ValidatorURL, ReadOnlyURL and IndexerURL and, if set, nativeTokenDecimals from 0 to ${MAX_NATIVE_TOKEN_DECIMALS}`,
         });
     }
 

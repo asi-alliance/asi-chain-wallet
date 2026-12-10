@@ -5,7 +5,7 @@ import { ClipboardIcon, ExternalIcon } from "components/Icons";
 import { Transaction } from "types/transactions";
 import { formatDateParts } from "utils/formatDateParts";
 import { truncateText } from "utils/textUtils";
-import { formatTransactionAmount } from "utils/transactionUtils";
+import { TransactionAmount } from "../TransactionAmount";
 import {
     TransactionStatusIcon,
     TransactionTypeIcon,
@@ -124,7 +124,9 @@ export const MobileTransactionRow: FC<IMobileTransactionRowProps> = ({
                         "—"}
                 </AddressValue>
             </TableCell>
-            <TableCell>{formatTransactionAmount(transaction.amount)}</TableCell>
+            <TableCell>
+                <TransactionAmount transaction={transaction} />
+            </TableCell>
             <TableCell>
                 <DeployIdValue title={transaction.deployId}>
                     {transaction.deployId || "—"}

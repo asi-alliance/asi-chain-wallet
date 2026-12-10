@@ -1,7 +1,7 @@
+import { walletEnv } from "config/walletEnv";
 import { sepolia, baseSepolia } from "viem/chains";
 import { CARDANO_TOKEN_DECIMALS } from "utils/tokenFormat";
 import { ASI_DECIMALS } from "@asichain/asi-wallet-sdk";
-import { BRIDGE_ENV_KEYS, TBridgeEnvKey } from "config/bridgeEnv";
 
 export type BridgeChainKey =
     | "asi"
@@ -34,15 +34,15 @@ export interface BridgeChainConfig {
     assetName?: string;
 }
 
-export const envStr = (key: TBridgeEnvKey): string => {
-    if (!import.meta.env[key]) {
+export const envStr = (key: string): string => {
+    if (!walletEnv[key]) {
         throw new Error(`Env variable with key ${key} not found`);
     }
 
-    return import.meta.env[key];
+    return walletEnv[key];
 };
-export const envNum = (key: TBridgeEnvKey): number => {
-    const raw: string | undefined = import.meta.env[key];
+export const envNum = (key: string): number => {
+    const raw: string | undefined = walletEnv[key];
 
     if (raw === undefined || raw.trim() === "") {
         throw new Error(`Env variable with key ${key} not found`);
@@ -62,31 +62,31 @@ export const envNum = (key: TBridgeEnvKey): number => {
 const SEPOLIA_ROUTE_ID = sepolia.id;
 const BASE_SEPOLIA_ROUTE_ID = baseSepolia.id;
 
-export const ASI_BRIDGE_URI = envStr(BRIDGE_ENV_KEYS.ASI_BRIDGE_URI);
+export const ASI_BRIDGE_URI = envStr("REACT_APP_ASI_BRIDGE_URI");
 
-const ASI_ROUTE_ID = envNum(BRIDGE_ENV_KEYS.ASI_CHAIN_ID);
-const FETCHHUB_DORADO_ROUTE_ID = envNum(BRIDGE_ENV_KEYS.FETCHHUB_DORADO_ROUTE_ID);
-const CARDANO_PREPROD_ROUTE_ID = envNum(BRIDGE_ENV_KEYS.CARDANO_PREPROD_ROUTE_ID);
+const ASI_ROUTE_ID = envNum("REACT_APP_ASI_CHAIN_ID");
+const FETCHHUB_DORADO_ROUTE_ID = envNum("REACT_APP_FETCHHUB_DORADO_ROUTE_ID");
+const CARDANO_PREPROD_ROUTE_ID = envNum("REACT_APP_CARDANO_PREPROD_ROUTE_ID");
 
 const FETCHHUB_DORADO_BRIDGE_ADDRESS = envStr(
-    BRIDGE_ENV_KEYS.FETCHHUB_DORADO_BRIDGE_ADDRESS,
+    "REACT_APP_FETCHHUB_DORADO_BRIDGE_ADDRESS",
 );
-const FETCHHUB_DORADO_CHAIN_ID = envStr(BRIDGE_ENV_KEYS.FETCHHUB_DORADO_CHAIN_ID);
-const FETCHHUB_DORADO_RPC_URL = envStr(BRIDGE_ENV_KEYS.FETCHHUB_DORADO_RPC_URL);
-const FETCHHUB_DORADO_REST_URL = envStr(BRIDGE_ENV_KEYS.FETCHHUB_DORADO_REST_URL);
-const FETCHHUB_DORADO_DENOM = envStr(BRIDGE_ENV_KEYS.FETCHHUB_DORADO_DENOM);
+const FETCHHUB_DORADO_CHAIN_ID = envStr("REACT_APP_FETCHHUB_DORADO_CHAIN_ID");
+const FETCHHUB_DORADO_RPC_URL = envStr("REACT_APP_FETCHHUB_DORADO_RPC_URL");
+const FETCHHUB_DORADO_REST_URL = envStr("REACT_APP_FETCHHUB_DORADO_REST_URL");
+const FETCHHUB_DORADO_DENOM = envStr("REACT_APP_FETCHHUB_DORADO_DENOM");
 const CARDANO_PREPROD_BRIDGE_ADDRESS = envStr(
-    BRIDGE_ENV_KEYS.CARDANO_PREPROD_BRIDGE_ADDRESS,
+    "REACT_APP_CARDANO_PREPROD_BRIDGE_ADDRESS",
 );
-const CARDANO_PREPROD_POLICY_ID = envStr(BRIDGE_ENV_KEYS.CARDANO_PREPROD_POLICY_ID);
+const CARDANO_PREPROD_POLICY_ID = envStr("REACT_APP_CARDANO_PREPROD_POLICY_ID");
 const CARDANO_PREPROD_ASSET_NAME = envStr(
-    BRIDGE_ENV_KEYS.CARDANO_PREPROD_ASSET_NAME,
+    "REACT_APP_CARDANO_PREPROD_ASSET_NAME",
 );
 const CARDANO_PREPROD_NETWORK_ID = envStr(
-    BRIDGE_ENV_KEYS.CARDANO_PREPROD_NETWORK_ID,
+    "REACT_APP_CARDANO_PREPROD_NETWORK_ID",
 );
 const CARDANO_PREPROD_NETWORK_MAGIC = envNum(
-    BRIDGE_ENV_KEYS.CARDANO_PREPROD_NETWORK_MAGIC,
+    "REACT_APP_CARDANO_PREPROD_NETWORK_MAGIC",
 );
 
 export const BRIDGE_CHAINS: BridgeChainConfig[] = [

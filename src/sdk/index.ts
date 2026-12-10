@@ -1,9 +1,11 @@
-export { getSdkClient, requireSdkClient, setSdkClient } from "./client";
-export { isInvalidPasswordError, isWalletLockedError } from "./errors";
 export {
-    SdkClientProvider,
-    useBusyNetworkIds,
-    useIsNetworkBusy,
-    useSdkClient,
-} from "./SdkClientProvider";
+    getDeployVerdictMessage,
+    getWalletActionErrorMessage,
+    isInvalidPasswordError,
+    isUnknownSubmissionOutcome,
+    isWalletLockedError,
+    toWalletActionError,
+} from "./errors";
+export type { IWalletActionError } from "./errors";
+export { SdkClientProvider } from "./SdkClientProvider";
 export { SdkWalletService } from "./SdkWalletService";

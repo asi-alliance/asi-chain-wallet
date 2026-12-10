@@ -1,5 +1,6 @@
+import { walletEnv } from "config/walletEnv";
 import {
-    DEFAULT_NODE_API_PROFILE,
+    NATIVE_TOKEN_DECIMALS_AMOUNT,
     TNetworksConfig,
 } from "@asichain/asi-wallet-sdk";
 import {
@@ -7,8 +8,9 @@ import {
     getNetworksEnvErrorMessage,
     INetworksEnvIssue,
     parseNetworksEnv,
+    toSdkNetworkConfig,
 } from "config/networksEnv";
-import { SdkWalletService } from "sdk/SdkWalletService";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "constants/nodeApiProfiles";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { Network } from "types/wallet";
 
@@ -18,11 +20,12 @@ export const UNCONFIGURED_NETWORK: Network = {
     validatorUrl: "",
     observerUrl: "",
     indexerUrl: "",
-    nodeApiProfile: DEFAULT_NODE_API_PROFILE,
+    nodeApiProfile: DEFAULT_WALLET_NODE_API_PROFILE,
+    nativeTokenDecimals: NATIVE_TOKEN_DECIMALS_AMOUNT,
     isDefault: true,
 };
 
-const { networks, issues } = parseNetworksEnv(import.meta.env.VITE_NETWORKS);
+const { networks, issues } = parseNetworksEnv(walletEnv.NETWORKS);
 
 export const NETWORKS: Network[] = networks;
 
@@ -32,7 +35,7 @@ const buildNetworksConfig = (): TNetworksConfig => {
     const config: TNetworksConfig = {};
 
     NETWORKS.forEach((network: Network) => {
-        config[network.id] = SdkWalletService.toNetworkConfig(network);
+        config[network.id] = toSdkNetworkConfig(network);
     });
 
     return config;

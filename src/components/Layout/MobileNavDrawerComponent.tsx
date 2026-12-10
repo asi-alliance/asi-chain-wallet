@@ -16,7 +16,8 @@ import {
     useDeleteActiveWallet,
     useFocusTrap,
 } from "hooks";
-import { selectIsNetworkOperationPending } from "store/networkOperationSlice";
+import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectNetworkExternalLinks } from "store/WalletsStore";
 
 const MobileNavDrawerStyled = styled.div<{ $isOpen: boolean }>`
     position: fixed;
@@ -176,11 +177,6 @@ const IconButton = styled.button`
     }
 `;
 
-const externalLinksSet = [
-    { path: `${import.meta.env.VITE_EXPLORER_URL}`, label: "Explorer" },
-    { path: `${import.meta.env.VITE_FAUCET_URL}`, label: "Faucet" },
-];
-
 const openExternalLink = (url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
 };
@@ -202,6 +198,7 @@ export const MobileNavDrawerComponent: React.FC<
     const navigate = useNavigate();
     const location = useLocation();
     const dispatch = useAppDispatch();
+    const externalLinks = useSelector(selectNetworkExternalLinks);
     const isAuthenticated = useSelector(
         (state: RootState) => state.auth.isAuthenticated,
     );
@@ -297,11 +294,11 @@ export const MobileNavDrawerComponent: React.FC<
                                 {item.label}
                             </MobileNavLink>
                         ))}
-                        <DelimiterLine />
-                        {externalLinksSet.map((item) => (
+                        {externalLinks.length > 0 && <DelimiterLine />}
+                        {externalLinks.map((item) => (
                             <ExternalNavLinkMobile
                                 $active={false}
-                                key={item.path}
+                                key={item.label}
                                 type="button"
                                 className="text-1"
                                 aria-label={`${item.label} (opens in a new tab)`}

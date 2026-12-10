@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import { connectorsForWallets } from "@rainbow-me/rainbowkit";
 import { injectedWallet } from "@rainbow-me/rainbowkit/wallets";
 import { createConfig, http } from "wagmi";
@@ -13,7 +14,7 @@ const connectors = connectorsForWallets(
     {
         appName: "ASI Wallet Bridge",
         projectId:
-            import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ||
+            walletEnv.REACT_APP_WALLETCONNECT_PROJECT_ID ||
             "asi-wallet-bridge",
     },
 );
@@ -25,5 +26,6 @@ export const wagmiConfig = createConfig({
         [sepolia.id]: http(),
         [baseSepolia.id]: http(),
     },
-    ssr: false,
+    // Hydrate once on mount, without clearing connections when App renders again.
+    ssr: true,
 });
