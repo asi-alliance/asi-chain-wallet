@@ -28,14 +28,21 @@ export interface Deploy {
     timestamp: number;
 }
 
-export interface Network {
-    id: string;
-    name: string;
+export interface INetworkSettings {
     validatorUrl: string;
     observerUrl: string;
     indexerUrl: string;
+    bridgeBackendUrl?: string;
+    explorerUrl?: string;
+    faucetUrl?: string;
     nodeApiProfile: NodeApiProfile;
+    shardId?: string;
     nativeTokenDecimals: number;
+}
+
+export interface Network extends INetworkSettings {
+    id: string;
+    name: string;
     isDefault: boolean;
 }
 
@@ -46,6 +53,12 @@ export type TCustomNetworkRecord = Omit<INetworkRecord, "isDefault"> & {
 export type TCustomNetwork = Omit<Network, "isDefault"> & {
     isDefault: false;
 };
+
+export interface IPhloTerms {
+    minPhloPrice: string;
+    maxPhloLimit: string | null;
+    transferGasReserve: string;
+}
 
 export interface IDeployWatchState {
     status: DeployStatus;
@@ -58,7 +71,9 @@ export interface WalletStoreState {
     selectedAccountId: string | null;
     networks: Network[];
     selectedNetwork: Network;
+    phloTermsRevision: number;
     deployWatches: Record<string, IDeployWatchState>;
+    balanceRefreshRequests: Record<string, string | null | undefined>;
     isLoading: boolean;
     isInitialLoadComplete: boolean;
 }

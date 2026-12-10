@@ -1,216 +1,76 @@
-import { useCallback, useRef, useState } from "react";
-import { useConnectModal } from "@rainbow-me/rainbowkit";
-import {
-    useAccount,
-    useChainId,
-    useReadContract,
-    useSwitchChain,
-    useWaitForTransactionReceipt,
-    useWriteContract,
-} from "wagmi";
-import {
-    BridgeABI,
-    TokenABI,
-    contractsForChain,
-} from "contracts/bridgeContracts";
-import { BridgeChainConfig } from "constants/bridgeChains";
-import { formatToken } from "utils/tokenFormat";
-import { EvmWalletSession } from "types/bridgeWalletSession";
+import { QueryObserver, queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
+import type { Hash } from "viem";
+import { useConfig } from "wagmi";
+import { ApprovalBlockNotReachedError, EVM_APPROVAL_WAIT_MS, getEvmBridgeState, waitForEvmApproval } from "bridge/evm";
+import { getBridgeEvmConnection, getEvmWalletSelection, subscribeEvmWalletSelection } from "bridge/evmWalletConnection";
+import type { EvmBridgeChain } from "bridge/routes";
 
-const EVM_APPROVE_GAS = BigInt(100000);
-const EVM_LOCK_GAS = BigInt(500000);
-
-export type EvmWriteAction = "approve" | "lock" | null;
-
-export interface EvmBridgeState {
-    address?: `0x${string}`;
-    isConnected: boolean;
-    wrongNetwork: boolean;
-    tokenBalance?: bigint;
-    allowance?: bigint;
-    totalLocked?: bigint;
-    txHash?: `0x${string}`;
-    isPending: boolean;
-    isConfirming: boolean;
-    isSuccess: boolean;
-    lastAction: EvmWriteAction;
-    error: Error | null;
-    openConnect: () => void;
-    switchToSource: () => void;
-    approve: (amountRaw: bigint) => void;
-    lock: (amountRaw: bigint, recipient: string, destChainId: number) => void;
-    refetch: () => Promise<void>;
-    reset: () => void;
-    resetIfCurrent: (expectedTxHash: `0x${string}` | undefined) => void;
-    session: EvmWalletSession;
+function approvalReceiptOptions(chain?: EvmBridgeChain, hash?: Hash) {
+    return queryOptions({
+        queryKey: ["bridge-evm-approval-receipt", chain?.chainId, hash],
+        queryFn: chain && hash ? () => waitForEvmApproval(chain, hash) : skipToken,
+        staleTime: Infinity,
+        retry: false,
+        refetchInterval: ({ state }) => state.data ? false : 3_000,
+        refetchIntervalInBackground: true,
+    });
 }
 
-export const useEvmBridge = (
-    chain: BridgeChainConfig,
-    isDestination = false,
-): EvmBridgeState => {
-    const evmId = chain.evmId;
-    const { address, isConnected } = useAccount();
-    const currentChainId = useChainId();
-    const { openConnectModal } = useConnectModal();
-    const { switchChain } = useSwitchChain();
-    const contracts = contractsForChain(evmId);
-    const [lastAction, setLastAction] = useState<EvmWriteAction>(null);
-
-    const enabledReads = !!address && !!evmId;
-
-    const { data: tokenBalance, refetch: refetchBalance } = useReadContract({
-        address: contracts.token,
-        abi: TokenABI,
-        functionName: "balanceOf",
-        args: address ? [address] : undefined,
-        chainId: evmId,
-        query: { enabled: enabledReads, refetchInterval: 30000 },
+export function useEvmBridge(chain: EvmBridgeChain | undefined, isSource: boolean) {
+    const config = useConfig();
+    const selection = useSyncExternalStore(subscribeEvmWalletSelection, getEvmWalletSelection);
+    const subscribeToConnections = useCallback((onChange: () => void) =>
+        config.subscribe((state) => state, onChange), [config]);
+    const walletState = useSyncExternalStore(subscribeToConnections, () => config.state);
+    const connection = getBridgeEvmConnection(walletState, selection);
+    const queryClient = useQueryClient();
+    const address = connection?.accounts[0];
+    const approvalKey = ["bridge-evm-approval", chain?.chainId, chain?.bridge, chain?.token, address?.toLowerCase()];
+    const { data: approvalHash } = useQuery<Hash | null>({ queryKey: approvalKey, queryFn: skipToken });
+    const approvalReceipt = approvalReceiptOptions(chain, isSource ? approvalHash ?? undefined : undefined);
+    const approval = useQuery(approvalReceipt);
+    const approvalBlock = isSource && approval.data?.status === "confirmed" ? approval.data.blockNumber : undefined;
+    const stateKey = ["bridge-evm", chain?.chainId, chain?.bridge, chain?.token, address,
+        approvalBlock === undefined ? undefined : approvalHash];
+    const state = useQuery({
+        queryKey: stateKey,
+        queryFn: () => {
+            if (!chain || !address) throw new Error("Connect the source EVM account.");
+            return getEvmBridgeState(chain, address, approvalBlock);
+        },
+        enabled: !!chain && !!address && isSource,
+        refetchInterval: 15_000,
+        retry: false,
     });
-
-    const { data: allowance, refetch: refetchAllowance } = useReadContract({
-        address: contracts.token,
-        abi: TokenABI,
-        functionName: "allowance",
-        args: address ? [address, contracts.bridge] : undefined,
-        chainId: evmId,
-        query: { enabled: enabledReads, refetchInterval: 30000 },
-    });
-
-    const { data: totalLocked } = useReadContract({
-        address: contracts.bridge,
-        abi: BridgeABI,
-        functionName: "totalLocked",
-        chainId: evmId,
-        query: { enabled: !!evmId, refetchInterval: 30000 },
-    });
-
-    const {
-        writeContract,
-        data: txHash,
-        isPending,
-        error,
-        reset: writeReset,
-    } = useWriteContract();
-
-    const txHashRef = useRef(txHash);
-    txHashRef.current = txHash;
-
-    const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt(
-        { hash: txHash },
-    );
-
-    const wrongNetwork = isConnected && !!evmId && currentChainId !== evmId;
-
-    const switchToSource = (): void => {
-        if (evmId) switchChain({ chainId: evmId });
-    };
-
-    const approve = (amountRaw: bigint): void => {
-        setLastAction("approve");
-        writeContract({
-            address: contracts.token,
-            abi: TokenABI,
-            functionName: "approve",
-            args: [contracts.bridge, amountRaw],
-            chainId: evmId,
-            gas: EVM_APPROVE_GAS,
-        });
-    };
-
-    const lock = (
-        amountRaw: bigint,
-        recipient: string,
-        destChainId: number,
-    ): void => {
-        setLastAction("lock");
-        writeContract({
-            address: contracts.bridge,
-            abi: BridgeABI,
-            functionName: "lock",
-            args: [amountRaw, recipient, BigInt(destChainId)],
-            chainId: evmId,
-            gas: EVM_LOCK_GAS,
-        });
-    };
-
-    const refetch = useCallback(async (): Promise<void> => {
-        await Promise.all([refetchBalance(), refetchAllowance()]);
-    }, [refetchBalance, refetchAllowance]);
-
-    const reset = useCallback((): void => {
-        setLastAction(null);
-        writeReset();
-    }, [writeReset]);
-
-    const resetIfCurrent = useCallback(
-        (expectedTxHash: `0x${string}` | undefined): void => {
-            if (!expectedTxHash || txHashRef.current !== expectedTxHash) {
-                return;
-            }
-            setLastAction(null);
-            writeReset();
-        },
-        [writeReset],
-    );
-
-    const openConnect = (): void => {
-        openConnectModal?.();
-    };
-
-    const balanceDisplay = formatToken(
-        tokenBalance ?? BigInt(0),
-        chain.nativeDecimals,
-    );
-
-    const session: EvmWalletSession = {
-        connected: isConnected,
-        loading: isPending,
-        error: error?.message,
-
-        connect: openConnect,
-
-        account: {
-            id: "evm-wallet",
-            name: "EVM Wallet",
-            address: address || "",
-            balance: balanceDisplay,
-        },
-
-        balance: balanceDisplay,
-
-        refreshBalance: async () => {
-            refetch();
-        },
-
-        wrongNetwork: isDestination ? false : wrongNetwork,
-        switchNetwork: async () => {
-            if (!isDestination) {
-                switchToSource();
-            }
-        },
-    };
-
     return {
-        address,
-        isConnected,
-        wrongNetwork,
-        tokenBalance,
-        allowance,
-        totalLocked,
-        txHash,
-        isPending,
-        isConfirming,
-        isSuccess,
-        lastAction,
-        error,
-        openConnect,
-        switchToSource,
-        approve,
-        lock,
-        refetch,
-        reset,
-        resetIfCurrent,
-        session,
+        connection, address, disconnected: selection === null,
+        state,
+        approvalBlock,
+        approvalHash: isSource ? approvalHash : undefined,
+        approvalResult: isSource ? approval.data : undefined,
+        approvalLookupFailed: approval.isError,
+        refreshingAllowance: approvalBlock !== undefined &&
+            (state.isPending || state.error instanceof ApprovalBlockNotReachedError),
+        stopTrackingApproval: () => {
+            if (!approvalHash || queryClient.getQueryData(approvalReceipt.queryKey)) return;
+            queryClient.setQueryData<Hash | null>(approvalKey, (current) => current === approvalHash ? null : current);
+        },
+        trackApproval: async (hash: Hash) => {
+            queryClient.setQueryData(approvalKey, hash);
+            const observer = new QueryObserver(queryClient, approvalReceiptOptions(chain, hash));
+            let timeout: ReturnType<typeof setTimeout> | undefined;
+            try {
+                await new Promise<void>((resolve) => {
+                    // Preserve the previous submission guard window while the form tracks longer waits.
+                    timeout = setTimeout(resolve, EVM_APPROVAL_WAIT_MS);
+                    observer.subscribe(({ data }) => { if (data) resolve(); });
+                    if (observer.getCurrentResult().data) resolve();
+                });
+            } finally {
+                clearTimeout(timeout);
+                observer.destroy();
+            }
+        },
     };
-};
+}
