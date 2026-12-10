@@ -20,23 +20,24 @@ Part of the [**Artificial Superintelligence Alliance**](https://superintelligenc
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Key Features](#key-features)
-3. [Wallets and Accounts](#wallets-and-accounts)
-4. [Wallet Session and Auto-Lock](#wallet-session-and-auto-lock)
-5. [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals)
-6. [Bridge](#bridge)
-7. [Built on the ASI Wallet SDK](#built-on-the-asi-wallet-sdk)
-8. [Known Limitations](#known-limitations)
-9. [Quick Start](#quick-start)
-10. [Architecture Overview](#architecture-overview)
-11. [Security Model](#security-model)
-12. [Project Structure](#project-structure)
-13. [Commands](#commands)
-14. [E2E Testing](#e2e-testing)
-15. [Documentation](#documentation)
-16. [Contributing](#contributing)
-17. [Quick Troubleshooting](#quick-troubleshooting)
-18. [License](#license)
+2. [Branches and Testnet Image](#branches-and-testnet-image)
+3. [Key Features](#key-features)
+4. [Wallets and Accounts](#wallets-and-accounts)
+5. [Wallet Session and Auto-Lock](#wallet-session-and-auto-lock)
+6. [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals)
+7. [Bridge](#bridge)
+8. [Built on the ASI Wallet SDK](#built-on-the-asi-wallet-sdk)
+9. [Known Limitations](#known-limitations)
+10. [Quick Start](#quick-start)
+11. [Architecture Overview](#architecture-overview)
+12. [Security Model](#security-model)
+13. [Project Structure](#project-structure)
+14. [Commands](#commands)
+15. [E2E Testing](#e2e-testing)
+16. [Documentation](#documentation)
+17. [Contributing](#contributing)
+18. [Quick Troubleshooting](#quick-troubleshooting)
+19. [License](#license)
 
 ---
 
@@ -47,6 +48,16 @@ ASI Chain Wallet is a web wallet for ASI Chain, built with React and TypeScript.
 Every wallet operation - key generation, storage, unlocking, balances, transfers, Rholang deploys and transaction history - is served by the [ASI Wallet SDK](#built-on-the-asi-wallet-sdk) (`@asichain/asi-wallet-sdk`). The application layer owns the UI, the Redux state and the cross-chain bridge flow.
 
 Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a simple editor in Lite mode and a Monaco-based IDE in Pro mode) and lock tokens for transfer to other chains through the Bridge page.
+
+## Branches and Testnet Image
+
+`main` is the default branch on GitHub. Start development branches from `dev`
+and target `dev` when opening a pull request.
+
+Testnet wallet images are published to `public.ecr.aws/l2u2v4a8/asi-chain/wallet`.
+Use the image digest and endpoint settings for the specific release you want to run.
+The testnet container listens on port 8080 and reads public endpoint URLs at startup.
+The repository [Dockerfile](Dockerfile) exposes port 80.
 
 ## Key Features
 
@@ -193,7 +204,7 @@ The ASI Wallet SDK is installed from the npm registry together with the other de
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/asi-alliance/asi-chain-wallet.git
+git clone --branch dev https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 
 # 2. Install dependencies
@@ -215,7 +226,10 @@ The wallet will be available at [http://localhost:3000](http://localhost:3000).
 
 ### Using Docker
 
-`docker-compose.yml` runs the published image `public.ecr.aws/f6y9h6x4/asi-chain/wallet:latest`; it does not build the working tree.
+The checked-in [docker-compose.yml](docker-compose.yml) pulls
+`public.ecr.aws/f6y9h6x4/asi-chain/wallet:latest` and maps host port 3000 to
+container port 80. For the published testnet container, see
+[Branches and Testnet Image](#branches-and-testnet-image).
 
 ```bash
 docker-compose up -d     # wallet at http://localhost:3000
@@ -378,11 +392,11 @@ Test results: [https://automation.lambdatest.com](https://automation.lambdatest.
 Known issues and bugs are tracked in the [Issues](https://github.com/asi-alliance/asi-chain-wallet/issues) section.
 If you encounter a problem that is not listed, please open a new issue and provide as much detail as possible.
 
-1. Fork the repository
+1. Fork the repository and start from its current `dev`
 2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
 3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
 4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+5. Open a Pull Request targeting `dev`
 
 ## Quick Troubleshooting
 
