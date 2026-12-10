@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, CSSProperties } from "react";
 import styled, { css } from "styled-components";
 import { truncateText } from "utils/textUtils";
 import { AccountBalanceValue } from "components/AccountBalanceValue";
-import { useCopyToClipboard } from "hooks";
+import CopyButton from "components/CopyButton";
 
 export interface AccountView {
     id: string;
@@ -178,7 +178,17 @@ const ChevronIcon = styled.span<{ $isOpen: boolean }>`
     transform: rotate(${({ $isOpen }) => ($isOpen ? "180deg" : "0deg")});
 `;
 
-const CopyButton = styled.button`
+const COPY_BUTTON_STYLE: CSSProperties = {
+    position: "static",
+    transform: "none",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "100%",
+    height: "100%",
+};
+
+const CopyControl = styled.span`
     display: flex;
     align-items: center;
     justify-content: center;
@@ -189,18 +199,9 @@ const CopyButton = styled.button`
     border: 1px solid ${({ theme }) => theme.border};
     border-radius: 6px;
     background: ${({ theme }) => theme.surface};
-    color: ${({ theme }) => theme.text.primary};
-    font-size: 14px;
-    cursor: pointer;
-    transition: opacity 0.2s ease;
 
-    &:hover:not(:disabled) {
-        opacity: 0.8;
-    }
-
-    &:disabled {
-        cursor: default;
-        opacity: 0.6;
+    @media (max-width: 400px) {
+        display: none;
     }
 `;
 
@@ -320,10 +321,6 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
         (account) => account.id === selectedId,
     );
 
-    const clipboard = useCopyToClipboard();
-    const isCopied =
-        clipboard.result?.status === "copied" &&
-        clipboard.result.value === selectedAccount?.address;
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -426,15 +423,14 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                 {!disabled && <ChevronIcon $isOpen={isOpen}>▼</ChevronIcon>}
             </SwitcherButton>
             {copyable && selectedAccount && (
-                <CopyButton
-                    type="button"
-                    onClick={() => clipboard.copy(selectedAccount.address)}
-                    disabled={clipboard.isCopying}
-                    aria-label={isCopied ? "Address copied" : "Copy address"}
-                    title={isCopied ? "Address copied" : "Copy address"}
-                >
-                    {isCopied ? "✓" : "⧉"}
-                </CopyButton>
+                <CopyControl>
+                    <CopyButton
+                        dataToCopy={selectedAccount.address}
+                        title="Copy address"
+                        size={16}
+                        buttonStyle={COPY_BUTTON_STYLE}
+                    />
+                </CopyControl>
             )}
 
             <Dropdown $isOpen={isOpen} $listDirection={listDirection}>
