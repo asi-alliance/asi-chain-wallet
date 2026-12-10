@@ -33,13 +33,22 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Fetch event - serve from cache, fallback to network
 self.addEventListener('fetch', event => {
   // Skip cross-origin requests
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
       (event.request.mode !== 'navigate' && !precacheUrls.has(url.href) &&
        !url.pathname.startsWith(new URL('assets/', self.registration.scope).pathname))) {
+    return;
+  }
+
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' }).catch(async () => {
+        const fallback = await caches.match(self.registration.scope, { cacheName: CACHE_NAME });
+        return fallback || Response.error();
+      })
+    );
     return;
   }
 
@@ -70,12 +79,6 @@ self.addEventListener('fetch', event => {
 
           return response;
         });
-      })
-      .catch(() => {
-        // Offline fallback for navigation requests
-        if (event.request.mode === 'navigate') {
-          return caches.match(self.registration.scope);
-        }
       })
   );
 });
