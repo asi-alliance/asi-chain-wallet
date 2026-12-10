@@ -3,7 +3,7 @@
 # ASI Chain Wallet
 
 [![Status](https://img.shields.io/badge/Status-BETA-FFA500?style=for-the-badge)](https://github.com/asi-alliance/asi-chain-wallet)
-[![Version](https://img.shields.io/badge/Version-0.2.0-A8E6A3?style=for-the-badge)](https://github.com/asi-alliance/asi-chain-wallet/releases)
+[![Version](https://img.shields.io/badge/Version-0.3.0-A8E6A3?style=for-the-badge)](https://github.com/asi-alliance/asi-chain-wallet/releases)
 [![License](https://img.shields.io/badge/License-Apache%202.0-1A1A1A?style=for-the-badge)](LICENSE)
 [![Docs](https://img.shields.io/badge/Docs-Available-C4F0C1?style=for-the-badge)](https://docs.asichain.io)
 
@@ -102,7 +102,7 @@ In practice signed operations go through without a prompt for 15 minutes after t
 
 ## Fees, Deploy Pricing and Node Refusals
 
-Validators can require a minimum phlo price above 1 and cap the phlo limit; the Rust TestNet does both. The wallet reads these **validator phlo terms** through the SDK and uses them for transfers and contract deploys. It does not query the validator status itself.
+Validators can require a minimum phlo price above 1 and cap the phlo limit; the Rust Testnet does both. The wallet reads these **validator phlo terms** through the SDK and uses them for transfers and contract deploys. It does not query the validator status itself.
 
 - **Terms.** `SdkWalletService.getPhloTerms` returns the minimum phlo price, the maximum phlo limit (when the node sets one) and the transfer gas reserve. The SDK caches the terms for the network session. The wallet reloads them when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1. The terms follow the network `nodeApiProfile`, see [CONFIGURATION.md](CONFIGURATION.md#entry-format).
 - **Send.** The amount check, **Max** and the confirmation fee use the SDK transfer gas reserve. The Rust profile uses the maximum phlo charge as its reserve. The Scala profile uses the SDK's fixed reserve. Send and Max stay unavailable until the terms are loaded, and a load failure is shown on the page. The confirmation keeps the reserve it was opened with.
@@ -132,7 +132,7 @@ All bridge parameters (route ids, bridge addresses, token addresses, RPC and RES
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.2.0` in `package.json`; 2.2.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.3.0` in `package.json`; 2.3.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, the validator phlo terms and their checks, node refusal reasons, explore, deploy status watching, transaction history, the network registry with node API profiles, custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -173,7 +173,7 @@ Transaction history is currently limited to a single window of 50 records, is no
 
 **Affected code:** `src/store/WalletsStore/api.ts` (the `getTransactionHistory` endpoint and `HISTORY_LIMIT`), `src/pages/History/History.tsx` (the history table and the disabled CSV and JSON export), `src/utils/historyFilters.ts` and `src/hooks/useHistoryFilters.ts` (the client side column filters), `src/pages/Dashboard/Dashboard.tsx` (it polls the same capped window to keep the cache warm).
 
-**Blocked by:** DevNet migration to the Rust indexer, a single indexer root field returning the combined ordered timeline under one offset and limit, and an updated `getTransactionsHistory` in the SDK built on that root field.
+**Blocked by:** Devnet migration to the Rust indexer, a single indexer root field returning the combined ordered timeline under one offset and limit, and an updated `getTransactionsHistory` in the SDK built on that root field.
 
 **Once unblocked:** restore pagination or a load more control in the history page, move the column filters to the server side query so they cover the full timeline, re-enable CSV and JSON export, and update this section.
 
@@ -210,7 +210,7 @@ npm start
 
 > **Important**: use `npm install --legacy-peer-deps`; the dependency tree does not resolve with strict peer dependencies.
 
-> **Important**: the application does not start with an empty `.env`. A missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs, and a missing bridge variable throws while the bridge module is loaded. See [CONFIGURATION.md](CONFIGURATION.md).
+> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
 
 The wallet will be available at [http://localhost:3000](http://localhost:3000).
 

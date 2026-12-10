@@ -113,6 +113,10 @@ export function getApiRoute(route: BridgeRoute, config: BridgeApiConfig) {
 }
 
 export async function validateBridgeQuote(route: BridgeRoute, amount: bigint): Promise<void> {
+    const asiChain = route.source.kind === "asi" ? route.source : route.destination;
+    if (asiChain.kind !== "asi" || !asiChain.shardId) {
+        throw new Error("Configure the ASI shard for this bridge deployment before sending.");
+    }
     const endpoints = getApiRoute(route, await loadBridgeConfig(route.apiBase));
     const expected = exactBridgeAmounts(amount, route.source.decimals, route.destination.decimals);
     const query = new URLSearchParams({
@@ -194,14 +198,18 @@ async function findBridgeMessage(
 export async function getBridgeDelivery(
     route: BridgeRoute, txId: string, guid?: string, scan: BridgeDeliveryScan = {},
 ): Promise<BridgeDelivery | undefined> {
+    // Public ingress exposes individual messages by GUID. History lists are operator endpoints.
+    const publicRoute = route.environment === "public-testnet";
+    if (publicRoute && !guid) return;
     let direct: BridgeDelivery | undefined;
     let directUnavailable = false;
     if (guid) {
         try {
             const message = object(await getData(route.apiBase, `messages/${encodeURIComponent(guid)}`, undefined, true));
             direct = matchBridgeMessage(message, route, txId, message?.relayed === true, guid);
-            if (direct?.status === "delivered" && direct.destinationTx) return direct;
+            if (publicRoute || (direct?.status === "delivered" && direct.destinationTx)) return direct;
         } catch {
+            if (publicRoute) throw new Error("Bridge delivery status is temporarily unavailable.");
             directUnavailable = true;
         }
     }
