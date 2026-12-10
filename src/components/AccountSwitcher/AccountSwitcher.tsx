@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, CSSProperties } from "react";
 import styled, { css } from "styled-components";
 import { truncateText } from "utils/textUtils";
 import { AccountBalanceValue } from "components/AccountBalanceValue";
+import { useCopyToClipboard } from "hooks";
 
 export interface AccountView {
     id: string;
@@ -9,9 +10,13 @@ export interface AccountView {
     address: string;
 }
 
-const SwitcherContainer = styled.div<{ $fullWidth?: boolean }>`
+const SwitcherContainer = styled.div<{
+    $fullWidth?: boolean;
+    $copyable?: boolean;
+}>`
     position: relative;
-    display: inline-block;
+    display: ${({ $copyable }) => ($copyable ? "inline-flex" : "inline-block")};
+    align-items: center;
 
     ${({ $fullWidth }) =>
         $fullWidth &&
@@ -173,6 +178,32 @@ const ChevronIcon = styled.span<{ $isOpen: boolean }>`
     transform: rotate(${({ $isOpen }) => ($isOpen ? "180deg" : "0deg")});
 `;
 
+const CopyButton = styled.button`
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    margin-left: 6px;
+    border: 1px solid ${({ theme }) => theme.border};
+    border-radius: 6px;
+    background: ${({ theme }) => theme.surface};
+    color: ${({ theme }) => theme.text.primary};
+    font-size: 14px;
+    cursor: pointer;
+    transition: opacity 0.2s ease;
+
+    &:hover:not(:disabled) {
+        opacity: 0.8;
+    }
+
+    &:disabled {
+        cursor: default;
+        opacity: 0.6;
+    }
+`;
+
 const Dropdown = styled.div<{
     $listDirection?: "top" | "bottom";
 }>`
@@ -263,6 +294,7 @@ interface IAccountSwitcherProps {
     fullWidth?: boolean;
     listDirection?: "top" | "bottom";
     wrapperStyle?: CSSProperties;
+    copyable?: boolean;
 }
 
 export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
@@ -275,6 +307,7 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
     fullWidth = false,
     listDirection = "bottom",
     wrapperStyle,
+    copyable = false,
 }: IAccountSwitcherProps) => {
     const [isOpen, setIsOpen] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -282,6 +315,11 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
     const selectedAccount = accounts.find(
         (account) => account.id === selectedId,
     );
+
+    const clipboard = useCopyToClipboard();
+    const isCopied =
+        clipboard.result?.status === "copied" &&
+        clipboard.result.value === selectedAccount?.address;
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -334,6 +372,7 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
         <SwitcherContainer
             style={wrapperStyle}
             $fullWidth={fullWidth}
+            $copyable={copyable}
             ref={containerRef}
         >
             <SwitcherButton
@@ -377,6 +416,17 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                 </AccountInfo>
                 {!disabled && <ChevronIcon $isOpen={isOpen}>▼</ChevronIcon>}
             </SwitcherButton>
+            {copyable && selectedAccount && (
+                <CopyButton
+                    type="button"
+                    onClick={() => clipboard.copy(selectedAccount.address)}
+                    disabled={clipboard.isCopying}
+                    aria-label={isCopied ? "Address copied" : "Copy address"}
+                    title={isCopied ? "Address copied" : "Copy address"}
+                >
+                    {isCopied ? "✓" : "⧉"}
+                </CopyButton>
+            )}
 
             {isOpen && (
                 <Dropdown $listDirection={listDirection}>
