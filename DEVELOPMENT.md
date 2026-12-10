@@ -51,8 +51,11 @@ cp .env.example .env
 
 This step is **not optional**. With an empty `.env` the application does not start:
 
-- a missing or invalid `NETWORKS` renders a configuration error instead of the UI;
-- a missing bridge variable throws while the bridge module is loaded, before React mounts.
+- a missing or invalid `NETWORKS` renders a configuration error instead of the UI.
+
+Bridge is optional and does not affect startup. Without a complete Bridge
+deployment the Wallet starts as a wallet-only application: the Bridge
+navigation item is hidden and `/bridge` redirects to the wallet.
 
 See [CONFIGURATION.md](CONFIGURATION.md) for every variable and for what each one does.
 
@@ -216,7 +219,9 @@ Same steps against the CodeBuild project `asi-chain-wallet-prod-frontend`. The p
 
 ### AWS CodeBuild
 
-The actual build and the S3 and CloudFront deployment happen in CodeBuild. `buildspec.example.yml` is an example only and is behind the current tree: it pins Node 16, runs `npm install` without `--legacy-peer-deps`, and writes a `.env` that contains `NETWORKS` alone (no bridge variables, no `nodeApiProfile`). Use it as a shape, not as a working spec.
+The actual build and the S3 and CloudFront deployment happen in CodeBuild. `buildspec.example.yml` is an example only and is behind the current tree: it pins Node 16 and runs `npm install` without `--legacy-peer-deps`. Its `.env` with `NETWORKS` alone is a supported wallet-only configuration; use [CONFIGURATION.md](CONFIGURATION.md) for the values a deployment needs.
+
+Bridge settings live in the CodeBuild project environment, not in this repository. A Bridge deployment must set `BridgeBackendURL` in its `NETWORKS` entry, the ASI values and at least one EVM destination from the [Bridge tables](CONFIGURATION.md#bridge-configuration) in `asi-chain-wallet-frontend` (dev) and `asi-chain-wallet-prod-frontend` (production), plus `REACT_APP_BRIDGE_ENABLED=true` to allow transfers. Without a complete deployment the build hides Bridge and serves wallet-only routes.
 
 ## Building For Production
 
@@ -245,9 +250,14 @@ If the tree is already broken, remove `node_modules` and `package-lock.json` and
 
 Raised by `@harmoniclabs/uplc`, a transitive dependency of the Cardano libraries, during `npm run build`. The package does not get that dependency installed in a `--legacy-peer-deps` tree, and the copy that npm does install ends up nested under `@harmoniclabs/plutus-data`, where `uplc` cannot resolve it. Adding `@harmoniclabs/crypto` explicitly, or aliasing it in `config-overrides.js`, resolves it; both change the dependency set, so agree on the approach before applying it.
 
-### Blank page and `Env variable with key REACT_APP_... not found` in the console
+### The Bridge navigation item is missing
 
-A bridge variable is missing from `.env`. The bridge constants are evaluated at module load, so the throw happens before React mounts and no error screen is rendered. Fill the variable in and restart.
+Bridge is optional and is shown only for a complete deployment. Check that the
+selected `NETWORKS` entry has `BridgeBackendURL`, that `REACT_APP_ASI_CHAIN_ID`
+and `REACT_APP_ASI_BRIDGE_URI` are valid, and that at least one EVM destination
+(`REACT_APP_<CHAIN>_BRIDGE_ADDRESS` and its token address) is set. Incomplete
+values are ignored and do not stop the Wallet. See
+[CONFIGURATION.md](CONFIGURATION.md#bridge-configuration).
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 

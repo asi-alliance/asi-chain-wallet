@@ -54,7 +54,7 @@ Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a si
 - **Keyfile export and import** - export the open wallet as an encrypted keyfile, import a keyfile as a new wallet or import selected accounts from it into an existing one
 - **Private key wallets** - generate a new private key or import an existing one; either way the result is a single-account wallet that cannot derive further accounts
 - **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve
-- **Bridge** - outbound locks from ASI Chain to Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod (the lock action is disabled in this release, see [Bridge](#bridge))
+- **Optional Bridge** - outbound locks from ASI Chain to Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod when the deployment is configured for Bridge (see [Bridge](#bridge))
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
 - **Node refusals with a reason** - when the node refuses a transaction, the wallet shows the reason or a standard error message
@@ -115,6 +115,15 @@ Validators can require a minimum phlo price above 1 and cap the phlo limit; the 
 ## Bridge
 
 The Bridge page locks ASI tokens on ASI Chain for transfer to another chain.
+
+Bridge is optional. A wallet-only build needs only `NETWORKS`: the Wallet starts
+normally, the Bridge navigation item is hidden and `/bridge` redirects to the
+wallet. Bridge appears once a deployment has `BridgeBackendURL`, the ASI route
+id and bridge URI, and at least one EVM destination in the
+[Bridge variables](CONFIGURATION.md#bridge-configuration). Incomplete Bridge
+values are ignored and never stop startup. The page loads on demand, so
+wallet-only builds do not load the EVM, Cosmos or Cardano bridge code. Set
+`REACT_APP_BRIDGE_ENABLED=true` to allow transfers.
 
 - **Source** is fixed to ASI Chain and rendered as a static field. The source account is the currently selected wallet account.
 - **Destinations** are Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod, listed in `DESTINATION_CHAIN_KEYS` in [src/constants/bridgeChains.ts](src/constants/bridgeChains.ts) minus the source chain.
@@ -201,7 +210,7 @@ npm install --legacy-peer-deps
 
 # 3. Configure the environment
 cp .env.example .env
-# fill in NETWORKS and the bridge variables before starting
+# fill in NETWORKS; add the Bridge values only to enable Bridge
 
 # 4. Start the development server
 npm start
@@ -386,7 +395,7 @@ If you encounter a problem that is not listed, please open a new issue and provi
 
 ## Quick Troubleshooting
 
-- **Blank page, console says `Env variable with key REACT_APP_... not found`**: a bridge variable is missing from `.env`; the bridge module throws while loading and the app never mounts.
+- **No Bridge item in the navigation**: Bridge is optional and appears only when a deployment is complete. Check `BridgeBackendURL`, `REACT_APP_ASI_CHAIN_ID`, `REACT_APP_ASI_BRIDGE_URI` and at least one EVM destination. See [CONFIGURATION.md](CONFIGURATION.md#bridge-configuration).
 - **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
 - **`Module not found: Can't resolve '@harmoniclabs/crypto'` during a build**: a transitive Cardano dependency is not installed by `--legacy-peer-deps`. See [DEVELOPMENT.md](DEVELOPMENT.md).

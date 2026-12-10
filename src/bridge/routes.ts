@@ -154,6 +154,16 @@ export const configuredBridgeNetworkIds = Object.values(bridgeDeployments)
     .filter(({ apiBase }) => !!apiBase)
     .map(({ environment }) => asiDeployments[environment].networkId);
 
+const deploymentIsConfigured = ({ apiBase, routes }: Pick<BridgeDeployment, "apiBase" | "routes">): boolean =>
+    !!apiBase && routes.length > 0;
+
+/**
+ * Bridge is optional. The feature exists only when at least one deployment has
+ * both an API base and usable routes; otherwise the Wallet hides its navigation
+ * item and redirects `/bridge` so a wallet-only build starts unchanged.
+ */
+export const bridgeConfigured = Object.values(bridgeDeployments).some(deploymentIsConfigured);
+
 export function bridgeDeploymentForNetwork(network: Network): BridgeDeployment | undefined {
     if (!network.isDefault) return;
     if (network.id === asiDeployments["public-testnet"].networkId) return bridgeDeployments["public-testnet"];
