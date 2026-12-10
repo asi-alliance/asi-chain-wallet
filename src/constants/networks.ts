@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import {
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     TNetworksConfig,
@@ -24,7 +25,7 @@ export const UNCONFIGURED_NETWORK: Network = {
     isDefault: true,
 };
 
-const { networks, issues } = parseNetworksEnv(process.env.NETWORKS);
+const { networks, issues } = parseNetworksEnv(walletEnv.NETWORKS);
 
 export const NETWORKS: Network[] = networks;
 

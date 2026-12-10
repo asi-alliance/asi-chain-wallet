@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import { isAddress, zeroAddress } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
 import { readHttpUrl } from "config/bridgeUrls";
@@ -53,7 +54,7 @@ interface BridgeDeployment {
     routes: BridgeRoute[];
 }
 
-export const bridgeWritesEnabled = process.env.REACT_APP_BRIDGE_ENABLED === "true";
+export const bridgeWritesEnabled = walletEnv.REACT_APP_BRIDGE_ENABLED === "true";
 
 function readRouteId(value: string | undefined): number | undefined {
     if (!value || !/^(0|[1-9]\d*)$/.test(value.trim())) return undefined;
@@ -128,25 +129,25 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
 export const bridgeDeployments = {
     "public-testnet": createBridgeDeployment("public-testnet", {
         apiBase: testnet?.bridgeBackendUrl,
-        asiRouteId: process.env.REACT_APP_ASI_CHAIN_ID,
-        asiBridgeUri: process.env.REACT_APP_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID?.trim() || testnet?.shardId,
-        asiExplorerUrl: process.env.REACT_APP_BRIDGE_ASI_EXPLORER_URL,
-        sepoliaBridge: process.env.REACT_APP_SEPOLIA_BRIDGE_ADDRESS,
-        sepoliaToken: process.env.REACT_APP_SEPOLIA_TOKEN_ADDRESS,
-        baseSepoliaBridge: process.env.REACT_APP_BASE_SEPOLIA_BRIDGE_ADDRESS,
-        baseSepoliaToken: process.env.REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS,
+        asiRouteId: walletEnv.REACT_APP_ASI_CHAIN_ID,
+        asiBridgeUri: walletEnv.REACT_APP_ASI_BRIDGE_URI,
+        asiShardId: walletEnv.REACT_APP_BRIDGE_ASI_SHARD_ID?.trim() || testnet?.shardId,
+        asiExplorerUrl: walletEnv.REACT_APP_BRIDGE_ASI_EXPLORER_URL,
+        sepoliaBridge: walletEnv.REACT_APP_SEPOLIA_BRIDGE_ADDRESS,
+        sepoliaToken: walletEnv.REACT_APP_SEPOLIA_TOKEN_ADDRESS,
+        baseSepoliaBridge: walletEnv.REACT_APP_BASE_SEPOLIA_BRIDGE_ADDRESS,
+        baseSepoliaToken: walletEnv.REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
     "internal-dev": createBridgeDeployment("internal-dev", {
         apiBase: internalDev?.bridgeBackendUrl,
-        asiRouteId: process.env.REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID,
-        asiBridgeUri: process.env.REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID?.trim() || internalDev?.shardId,
-        asiExplorerUrl: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_EXPLORER_URL,
-        sepoliaBridge: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_BRIDGE_ADDRESS,
-        sepoliaToken: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_TOKEN_ADDRESS,
-        baseSepoliaBridge: process.env.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_BRIDGE_ADDRESS,
-        baseSepoliaToken: process.env.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS,
+        asiRouteId: walletEnv.REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID,
+        asiBridgeUri: walletEnv.REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI,
+        asiShardId: walletEnv.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID?.trim() || internalDev?.shardId,
+        asiExplorerUrl: walletEnv.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_EXPLORER_URL,
+        sepoliaBridge: walletEnv.REACT_APP_INTERNAL_DEV_SEPOLIA_BRIDGE_ADDRESS,
+        sepoliaToken: walletEnv.REACT_APP_INTERNAL_DEV_SEPOLIA_TOKEN_ADDRESS,
+        baseSepoliaBridge: walletEnv.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_BRIDGE_ADDRESS,
+        baseSepoliaToken: walletEnv.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
 };
 

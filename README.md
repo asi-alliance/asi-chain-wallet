@@ -183,7 +183,7 @@ Transaction history is currently limited to a single window of 50 records, is no
 - **The bridge is outbound only, and the lock action is disabled in this release** (see [Bridge](#bridge)).
 - **The bridge lock requests a phlo price of 1.** A higher validator minimum can prevent signing (see [Bridge](#bridge)).
 - **A cached validator minimum can become stale.** If the validator raises its minimum and rejects a transaction, reload the page or switch networks to read the latest terms.
-- **Configuration is baked in at build time.** All variables are read through `process.env` at build time; the runtime injection left in `docker-entrypoint.sh` is no longer read by the application. See [CONFIGURATION.md](CONFIGURATION.md).
+- **Configuration is baked in at build time.** Vite embeds the deployment settings when it builds the wallet. See [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Quick Start
 
@@ -197,7 +197,7 @@ git clone https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 
 # 2. Install dependencies
-npm install --legacy-peer-deps
+npm ci
 
 # 3. Configure the environment
 cp .env.example .env
@@ -207,9 +207,8 @@ cp .env.example .env
 npm start
 ```
 
-> **Important**: use `npm install --legacy-peer-deps`; the dependency tree does not resolve with strict peer dependencies.
 
-> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
+> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before compilation. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
 
 The wallet will be available at [http://localhost:3000](http://localhost:3000).
 
@@ -312,7 +311,7 @@ asi-chain-wallet/
 ├── tests-automation/ # WebdriverIO configuration and page objects
 ├── CONFIGURATION.md  # Environment variables, NETWORKS, storage
 ├── DEVELOPMENT.md    # Setup, scripts, Docker, CI/CD, troubleshooting
-├── config-overrides.js   # CRA overrides: env loading, polyfills, chunks
+├── vite.config.mts       # Vite configuration: env loading, polyfills, chunks
 └── buildspec.example.yml # AWS CodeBuild example
 ```
 
@@ -387,11 +386,9 @@ If you encounter a problem that is not listed, please open a new issue and provi
 ## Quick Troubleshooting
 
 - **Blank page, console says `Env variable with key REACT_APP_... not found`**: a bridge variable is missing from `.env`; the bridge module throws while loading and the app never mounts.
-- **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+- **`npm start` or `npm run build` stops with `[vite.config] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
-- **`Module not found: Can't resolve '@harmoniclabs/crypto'` during a build**: a transitive Cardano dependency is not installed by `--legacy-peer-deps`. See [DEVELOPMENT.md](DEVELOPMENT.md).
-- **Dependencies will not install**: delete `node_modules` and `package-lock.json`, then retry with `npm install --legacy-peer-deps`.
-- **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm install --legacy-peer-deps` again.
+- **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm ci` again.
 - **Send, Max or Deploy is unavailable while loading fees**: wait for the wallet to load the validator phlo terms. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).
 - **`Not accepted by the node: ...`**: the wallet shows the node's reason for some errors and a standard message for others. See [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals).
 - **Memory error during a build**: `export NODE_OPTIONS=--max_old_space_size=4096`.

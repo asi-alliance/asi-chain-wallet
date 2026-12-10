@@ -5,23 +5,23 @@
   "private": true,
   "homepage": ".",
   "scripts": {
-    "start": "react-app-rewired start",
-    "build": "react-app-rewired build",
-    "eject": "react-scripts eject",
+    "start": "vite",
+    "build": "npm run lint && npm run type-check && vite build",
     "lint": "eslint src --ext .ts,.tsx",
-    "type-check": "tsc --noEmit",
-    "serve": "npx serve -s build",
+    "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "serve": "vite preview",
     "deploy:gh": "gh-pages -d build",
     "deploy:ipfs": "node scripts/deploy-ipfs.js",
-    "analyze": "source-map-explorer 'build/static/js/*.js'",
+    "analyze": "vite build --sourcemap && source-map-explorer \"build/assets/*.js\" --no-border-checks",
     "TA": "node index.js",
-    "test": "react-scripts test",
+    "test": "jest",
     "wdio": "wdio run ./wdio.conf.js",
     "TA-lambda": "wdio wdio.lambdatest.conf.js",
     "test:lt:android": "npx wdio wdio.android.conf.js",
     "test:lt:ios": "npx wdio wdio.ios.conf.js",
     "test:lt:web": "npx wdio wdio.web.conf.js",
-    "test:lt:web:homePage": "npx wdio wdio.web.conf.js --suite homePageTests"
+    "test:lt:web:homePage": "npx wdio wdio.web.conf.js --suite homePageTests",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@asichain/asi-wallet-sdk": "^2.3.0",
@@ -36,7 +36,7 @@
     "@tanstack/react-query": "^5.101.2",
     "@types/blake2b": "^2.1.3",
     "@types/crypto-js": "^4.2.2",
-    "@types/node": "^18.16.0",
+    "@types/node": "^22.0.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "@types/react-redux": "^7.1.25",
@@ -62,9 +62,7 @@
     "react-dom": "^18.2.0",
     "react-redux": "^8.1.1",
     "react-router-dom": "^6.14.1",
-    "react-scripts": "5.0.1",
     "styled-components": "^6.0.7",
-    "ts-node": "^10.9.2",
     "viem": "^2.55.0",
     "waf-captcha-frontend": "^0.0.7",
     "wagmi": "^2.19.5",
@@ -92,20 +90,66 @@
     "gh-pages": "^5.0.0",
     "glob": "^11.0.3",
     "ipfs-http-client": "^60.0.0",
-    "jest-environment-jsdom": "^30.0.4",
+    "jest-environment-jsdom": "27.5.1",
     "process": "^0.11.10",
-    "react-app-rewired": "^2.2.1",
     "selenium-webdriver": "^4.34.0",
-    "serve": "^14.2.0",
     "source-map-explorer": "^2.5.3",
     "stream-browserify": "^3.0.0",
     "typescript": "^5.9.3",
     "wdio-lambdatest-service": "^4.0.0",
-    "webdriverio": "^9.18.4"
+    "webdriverio": "^9.18.4",
+    "vite": "^8.3.5",
+    "vite-plugin-wasm": "^3.6.0",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "eslint": "^8.57.1",
+    "eslint-config-react-app": "^7.0.1",
+    "jest": "27.5.1",
+    "babel-jest": "27.5.1",
+    "@babel/preset-env": "^7.28.0",
+    "@babel/preset-react": "^7.28.0",
+    "@babel/preset-typescript": "^7.28.0",
+    "@babel/core": "^7.28.0"
   },
   "jest": {
     "moduleNameMapper": {
-      "^@asichain/asi-wallet-sdk$": "<rootDir>/node_modules/@asichain/asi-wallet-sdk/dist/index.cjs"
+      "^@asichain/asi-wallet-sdk$": "<rootDir>/node_modules/@asichain/asi-wallet-sdk/dist/index.cjs",
+      "\\.(css|png|jpe?g|svg)$": "<rootDir>/test/staticAsset.cjs",
+      "^config/walletEnv$": "<rootDir>/test/walletEnv.cjs"
+    },
+    "roots": [
+      "<rootDir>/src"
+    ],
+    "modulePaths": [
+      "<rootDir>/src"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/src/setupTests.ts"
+    ],
+    "testEnvironment": "jsdom",
+    "transform": {
+      "^.+\\.[jt]sx?$": [
+        "babel-jest",
+        {
+          "presets": [
+            [
+              "@babel/preset-env",
+              {
+                "targets": {
+                  "node": "current"
+                }
+              }
+            ],
+            [
+              "@babel/preset-react",
+              {
+                "runtime": "automatic"
+              }
+            ],
+            "@babel/preset-typescript"
+          ]
+        }
+      ]
     }
   },
   "browserslist": {
@@ -119,5 +163,8 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

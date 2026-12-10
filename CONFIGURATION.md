@@ -17,17 +17,9 @@ This guide lists every environment variable the application reads, explains how 
 
 ## How Configuration Is Loaded
 
-All configuration is **build time**. The application reads `process.env` only, and Create React App inlines those values into the bundle when it is built.
+Vite loads `.env`, `.env.local` and the mode-specific files. Environment variables supplied by the build process take precedence. Keep using the existing `NETWORKS` JSON and `REACT_APP_*` names. These values are public and embedded at build time.
 
-1. Create React App loads `.env.development.local`, `.env.local`, `.env.development` and `.env` in its usual order and exposes every `REACT_APP_*` variable.
-2. [config-overrides.js](config-overrides.js) additionally parses `.env.local` if it exists, otherwise `.env`, with its own parser that unescapes the quoted `NETWORKS` JSON, and writes the result into `process.env`.
-3. `DefinePlugin` then inlines `process.env.NETWORKS` and `process.env.NODE_ENV` explicitly. `NETWORKS` needs this because it is not prefixed with `REACT_APP_` and CRA would otherwise drop it.
-
-Startup logs from that step are prefixed with `[config-overrides]` and report whether `NETWORKS` was found, its length and the network ids it contains.
-
-`config-overrides.js` also validates `NETWORKS` with the same rules the application applies at startup (see [Validation Rules](#validation-rules)). Warnings are logged, and any error aborts both `npm start` and `npm run build` before webpack compiles anything, so a bundle with an invalid or duplicated network configuration is never produced or deployed.
-
-> **There is no runtime configuration.** `docker-entrypoint.sh` still writes a `window._env_` object into `index.html`, but nothing in the application reads it. Changing environment variables requires a rebuild.
+[vite.config.mts](vite.config.mts) validates the network configuration using the same parser as the application. Invalid configurations stop both the development server and production build. Rebuild the bundle to change deployment settings.
 
 `.env.example` lists exactly the variables described below and is the template to copy. Its values are empty; the comment above `NETWORKS` shows the entry format with placeholder endpoints.
 
@@ -39,7 +31,7 @@ Startup logs from that step are prefixed with `[config-overrides]` and report wh
 | --- | --- | --- | --- |
 | `NETWORKS` | Yes | [src/constants/networks.ts](src/constants/networks.ts) | JSON object mapping a network id to its endpoints. See [Network Management](#network-management) |
 
-Missing or invalid: `npm start` and `npm run build` stop in `config-overrides.js` before webpack runs. A bundle built without that check does not create the SDK client and renders the validation message instead of the UI.
+Missing or invalid: `npm start` and `npm run build` stop in `vite.config.mts` before compilation. A bundle built without that check does not create the SDK client and renders the validation message instead of the UI.
 
 ### Credentials
 
@@ -98,9 +90,9 @@ Route ids for these two chains are not configurable: they come from `sepolia.id`
 
 ## Network Management
 
-Parsing and validation live in [src/config/networksEnv.ts](src/config/networksEnv.ts). The module takes the raw string and has no browser dependencies, so the same code runs in the browser and in `config-overrides.js`, which loads it through `ts-node`. See [DEVELOPMENT.md](DEVELOPMENT.md#build-time-modules-in-srcconfig) for the rules every module in `src/config/` follows.
+Parsing and validation live in [src/config/networksEnv.ts](src/config/networksEnv.ts). The module takes the raw string and has no browser dependencies, so the same code runs in the browser and in `vite.config.mts`. See [DEVELOPMENT.md](DEVELOPMENT.md#build-time-modules-in-srcconfig) for the rules every module in `src/config/` follows.
 
-In the application, `process.env.NETWORKS` is read in exactly one place, [src/constants/networks.ts](src/constants/networks.ts). It passes the variable to `parseNetworksEnv` once at startup and exports everything the app needs:
+In the application, `walletEnv.NETWORKS` is read in exactly one place, [src/constants/networks.ts](src/constants/networks.ts). It passes the variable to `parseNetworksEnv` once at startup and exports everything the app needs:
 
 | Export | Used by |
 | --- | --- |
@@ -148,7 +140,7 @@ Use lowercase IDs for new entries and set the display label in `name`. IDs are c
 
 ### Validation Rules
 
-Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`, and if a bundle was built without that check, the SDK client is not created and the application shows the reason instead of failing deep inside the SDK.
+Errors are fatal: `npm start` and `npm run build` stop in `vite.config.mts`, and if a bundle was built without that check, the SDK client is not created and the application shows the reason instead of failing deep inside the SDK.
 
 - `NETWORKS` is missing or empty
 - `NETWORKS` is not valid JSON (the parser message is included)
@@ -235,29 +227,13 @@ Polling intervals are constants, not environment variables. The earlier `REACT_A
 
 ### docker-compose.yml
 
-`docker-compose.yml` runs the **published image** and passes a single variable:
-
-```yaml
-services:
-  asi-chain-wallet:
-    image: public.ecr.aws/f6y9h6x4/asi-chain/wallet:latest
-    container_name: asi-chain-wallet
-    ports:
-      - "3000:80"
-    environment:
-      - NETWORKS=${NETWORKS:-<default devnet/testnet/mainnet JSON>}
-    restart: unless-stopped
-```
-
-Because configuration is baked in at build time, setting `NETWORKS` on the container only affects an image that is built with it. To run your own configuration, build an image from a tree whose `.env` contains the values you need.
+Compose serves the published image on port 3000. To change its configuration, build an image with your deployment’s .env.
 
 ### Dockerfile
 
 The multi-stage `Dockerfile` installs dependencies, copies `.env.example` to `.env` when no `.env` is present, builds the application and serves `build/` with nginx. See [DEVELOPMENT.md](DEVELOPMENT.md#building-an-image-from-this-repository).
 
-### docker-entrypoint.sh
 
-The entrypoint writes `/usr/share/nginx/html/env-config.js` with `window._env_` (`REACT_APP_WALLETCONNECT_PROJECT_ID` and three `REACT_APP_RCHAIN_*` variables), injects the script tag into `index.html` and runs `envsubst` over the nginx template. None of this reaches the application: the `REACT_APP_RCHAIN_*` variables are not read by any current code path, the nginx template contains no placeholders to substitute, and no application code reads `window._env_`.
 
 ### nginx
 

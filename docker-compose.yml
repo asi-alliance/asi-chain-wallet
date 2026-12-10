@@ -4,11 +4,6 @@ services:
     container_name: asi-chain-wallet
     ports:
       - "3000:80"
-    environment:
-      # Network Configuration
-      # Configure available networks via JSON string
-      - NETWORKS=${NETWORKS:-"{\"mainnet\":{\"name\":\"Mainnet\",\"ValidatorURL\":\"\",\"ReadOnlyURL\":\"\",\"IndexerURL\":\"\"},\"testnet\":{\"name\":\"Testnet\",\"ValidatorURL\":\"\",\"ReadOnlyURL\":\"\",\"IndexerURL\":\"\"},\"devnet\":{\"name\":\"Devnet\",\"ValidatorURL\":\"http://localhost:40403\",\"ReadOnlyURL\":\"http://localhost:40453\",\"IndexerURL\":\"http://localhost:8080/v1/graphql\"}}"}
-    
     #healthcheck:
     #  test: ["CMD", "wget", "-q", "--spider", "http://localhost/health"]
     #  interval: 30s

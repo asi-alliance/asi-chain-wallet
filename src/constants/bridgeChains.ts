@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import { sepolia, baseSepolia } from "viem/chains";
 import { CARDANO_TOKEN_DECIMALS } from "utils/tokenFormat";
 import { ASI_DECIMALS } from "@asichain/asi-wallet-sdk";
@@ -34,14 +35,14 @@ export interface BridgeChainConfig {
 }
 
 export const envStr = (key: string): string => {
-    if (!process.env[key]) {
+    if (!walletEnv[key]) {
         throw new Error(`Env variable with key ${key} not found`);
     }
 
-    return process.env[key];
+    return walletEnv[key];
 };
 export const envNum = (key: string): number => {
-    const raw: string | undefined = process.env[key];
+    const raw: string | undefined = walletEnv[key];
 
     if (raw === undefined || raw.trim() === "") {
         throw new Error(`Env variable with key ${key} not found`);
