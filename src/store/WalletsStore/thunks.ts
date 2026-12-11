@@ -3,6 +3,7 @@ import {
     deployWatchFailed,
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
+    networkSettingsWarningChanged,
     networksStateChanged,
     selectIsNetworkSettingsLocked,
     selectSelectedNetwork,
@@ -47,12 +48,12 @@ import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectIsSdkClientReady } from "store/SdkClient";
 import { walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
     getUnlockedWalletAndAccountFromWalletsMeta,
-    hasSameNetworkConnection,
 } from "./helpers";
 
 const NETWORK_SETTINGS_LOCKED_ERROR: string =
@@ -340,9 +341,17 @@ export const syncNetworksState =
 
         const selectedNetwork: Network = selectSelectedNetwork(getState());
 
+        if (selectedNetwork.id !== previousSelectedNetwork.id) {
+            // Keep the stored selection available until startup restoration finishes.
+            if (selectIsSdkClientReady(getState())) {
+                WalletPreferencesStorage.setSelectedNetworkId(selectedNetwork.id);
+            }
+            return;
+        }
+
         if (
-            selectedNetwork.id !== previousSelectedNetwork.id ||
-            hasSameNetworkConnection(selectedNetwork, previousSelectedNetwork)
+            getNetworkRevision(selectedNetwork) ===
+            getNetworkRevision(previousSelectedNetwork)
         ) {
             return;
         }
@@ -417,8 +426,6 @@ export const selectNetwork = createAppAsyncThunk<
                 getErrorMessage(error, `Failed to switch to "${network.name}"`),
             );
         }
-
-        WalletPreferencesStorage.setSelectedNetworkId(network.id);
     },
 );
 
@@ -456,24 +463,37 @@ export const updateCustomNetwork = createAppAsyncThunk<
             return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
         }
 
+        const previousNetwork = getState().walletsStore.networks.find(
+            (network) => network.id === id,
+        );
+
         try {
             await walletService.updateCustomNetwork(id, update);
+        } catch (error) {
+            const message = getErrorMessage(
+                error,
+                "Failed to update custom network",
+            );
+            const savedNetwork = getState().walletsStore.networks.find(
+                (network) => network.id === id,
+            );
 
+            // The SDK publishes committed changes before cleaning up reservations.
             if (
-                update.config &&
-                getState().walletsStore.selectedNetwork.id === id
+                previousNetwork &&
+                savedNetwork &&
+                getNetworkRevision(previousNetwork) !==
+                    getNetworkRevision(savedNetwork)
             ) {
                 dispatch(
-                    walletsApi.util.invalidateTags([
-                        WalletsApiTags.BALANCE,
-                        WalletsApiTags.HISTORY,
-                    ]),
+                    networkSettingsWarningChanged(
+                        `Changes to "${savedNetwork.name}" were saved, but transaction reservations could not be cleared. ${message}`,
+                    ),
                 );
+                return;
             }
-        } catch (error) {
-            return rejectWithValue(
-                getErrorMessage(error, "Failed to update custom network"),
-            );
+
+            return rejectWithValue(message);
         }
     },
 );
@@ -486,22 +506,36 @@ export const removeCustomNetwork = createAppAsyncThunk<
     "walletsStore/removeCustomNetwork",
     async (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { getState, rejectWithValue, extra: { walletService } },
+        { dispatch, getState, rejectWithValue, extra: { walletService } },
     ) => {
         if (selectIsNetworkSettingsLocked(getState(), id)) {
             return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
         }
 
+        const network = getState().walletsStore.networks.find(
+            (network) => network.id === id,
+        );
+
         try {
             await walletService.removeCustomNetwork(id);
-
-            WalletPreferencesStorage.setSelectedNetworkId(
-                walletService.getActiveNetworkId(),
-            );
         } catch (error) {
-            return rejectWithValue(
-                getErrorMessage(error, "Failed to remove custom network"),
+            const message = getErrorMessage(
+                error,
+                "Failed to remove custom network",
             );
+            if (
+                network &&
+                !getState().walletsStore.networks.some((item) => item.id === id)
+            ) {
+                dispatch(
+                    networkSettingsWarningChanged(
+                        `"${network.name}" was removed, but transaction reservations could not be cleared. ${message}`,
+                    ),
+                );
+                return;
+            }
+
+            return rejectWithValue(message);
         }
     },
 );

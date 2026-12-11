@@ -46,6 +46,7 @@ const initialState: WalletStoreState = {
     selectedAccountId: null,
     networks: [...NETWORKS],
     selectedNetwork: getInitialNetwork(),
+    networkSettingsWarning: null,
     deployWatches: {},
     isLoading: false,
     isInitialLoadComplete: false,
@@ -117,6 +118,12 @@ const walletsStoreSlice = createSlice({
             action: PayloadAction<INetworksStateMeta>,
         ) => {
             applyNetworksState(state, action.payload);
+        },
+        networkSettingsWarningChanged: (
+            state,
+            action: PayloadAction<string | null>,
+        ) => {
+            state.networkSettingsWarning = action.payload;
         },
     },
     extraReducers: (builder) => {
@@ -280,6 +287,8 @@ export const selectSelectedAccount = (state: RootState) => {
 };
 
 export const selectNetworks = (state: RootState) => state.walletsStore.networks;
+export const selectNetworkSettingsWarning = (state: RootState) =>
+    state.walletsStore.networkSettingsWarning;
 export const selectSelectedNetwork = (state: RootState) =>
     state.walletsStore.selectedNetwork;
 export const selectSelectedNetworkId = (state: RootState) =>
@@ -345,6 +354,7 @@ export const {
     deployWatchFailed,
     deployWatchCleared,
     networksStateChanged,
+    networkSettingsWarningChanged,
 } = walletsStoreSlice.actions;
 
 export default walletsStoreSlice.reducer;

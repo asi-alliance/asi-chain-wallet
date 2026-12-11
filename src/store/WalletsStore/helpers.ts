@@ -171,20 +171,10 @@ const restoreSelectedAccountId = (
     return selectedAccountId;
 };
 
-export const hasSameNetworkConnection = (
-    network: Network,
-    otherNetwork: Network,
-): boolean =>
-    network.validatorUrl === otherNetwork.validatorUrl &&
-    network.observerUrl === otherNetwork.observerUrl &&
-    network.indexerUrl === otherNetwork.indexerUrl &&
-    network.nodeApiProfile === otherNetwork.nodeApiProfile;
-
 const isSameNetwork = (network: Network, otherNetwork: Network): boolean =>
-    network.id === otherNetwork.id &&
     network.name === otherNetwork.name &&
     network.isDefault === otherNetwork.isDefault &&
-    hasSameNetworkConnection(network, otherNetwork);
+    getNetworkRevision(network) === getNetworkRevision(otherNetwork);
 
 const withConfiguredNetworkName = (network: Network): Network => {
     if (!network.isDefault) {

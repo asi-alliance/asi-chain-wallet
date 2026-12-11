@@ -52,10 +52,14 @@ const getWalletService = (extra: unknown) =>
 const isSelectedNetworkRevision = (
     getState: () => unknown,
     networkRevision: string,
+    walletService: IThunkExtraArgument["walletService"],
 ): boolean => {
     const { selectedNetwork } = (getState() as RootState).walletsStore;
 
-    return getNetworkRevision(selectedNetwork) === networkRevision;
+    return (
+        getNetworkRevision(selectedNetwork) === networkRevision &&
+        getNetworkRevision(walletService.getActiveNetwork()) === networkRevision
+    );
 };
 
 export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
@@ -97,12 +101,19 @@ export const walletsApi = createApi({
                 const { wallet } = walletAndAccount;
 
                 try {
-                    const balance = await getWalletService(extra).getAvailableBalance(
+                    const walletService = getWalletService(extra);
+                    if (
+                        !isSelectedNetworkRevision(getState, networkRevision, walletService)
+                    ) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    }
+
+                    const balance = await walletService.getAvailableBalance(
                         wallet.id,
                         accountId,
                     );
 
-                    return isSelectedNetworkRevision(getState, networkRevision)
+                    return isSelectedNetworkRevision(getState, networkRevision, walletService)
                         ? { data: balance }
                         : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 } catch (error: unknown) {
@@ -137,6 +148,13 @@ export const walletsApi = createApi({
                 const { wallet } = walletAndAccount;
 
                 try {
+                    const walletService = getWalletService(extra);
+                    if (
+                        !isSelectedNetworkRevision(getState, networkRevision, walletService)
+                    ) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    }
+
                     const historyOptions: ITransactionsHistoryOptions = {
                         pagination: { limit: HISTORY_LIMIT },
                     };
@@ -145,14 +163,15 @@ export const walletsApi = createApi({
                         historyOptions.sources = HISTORY_SOURCES[source];
                     }
 
-                    const walletService = getWalletService(extra);
                     const history = await walletService.getTransactionsHistory(
                         wallet.id,
                         accountId,
                         historyOptions,
                     );
 
-                    if (!isSelectedNetworkRevision(getState, networkRevision)) {
+                    if (
+                        !isSelectedNetworkRevision(getState, networkRevision, walletService)
+                    ) {
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
 
