@@ -3,6 +3,7 @@ import styled, { css } from "styled-components";
 import { truncateText } from "utils/textUtils";
 import { AccountBalanceValue } from "components/AccountBalanceValue";
 import CopyButton from "components/CopyButton";
+import { useCopyToClipboard } from "hooks";
 
 export interface AccountView {
     id: string;
@@ -29,6 +30,7 @@ const SwitcherButton = styled.button<{
     $layout?: "horizontal" | "vertical";
     $fullWidth: boolean;
     $disabled?: boolean;
+    $compact?: boolean;
 }>`
     display: flex;
     align-items: center;
@@ -63,6 +65,17 @@ const SwitcherButton = styled.button<{
                 max-width: 220px;
             `};
     }
+
+    ${({ $compact }) =>
+        $compact &&
+        css`
+            @media (max-width: 400px) {
+                --account-name-max: 56px;
+                min-width: 96px;
+                padding: 0 8px;
+                gap: 4px;
+            }
+        `};
 
     &:hover {
         background: ${({ theme }) => theme.primary + "10"};
@@ -119,7 +132,7 @@ const AccountName = styled.span`
     max-width: 120px;
 
     @media (max-width: 768px) {
-        max-width: 80px;
+        max-width: var(--account-name-max, 80px);
     }
 `;
 
@@ -178,30 +191,57 @@ const ChevronIcon = styled.span<{ $isOpen: boolean }>`
     transform: rotate(${({ $isOpen }) => ($isOpen ? "180deg" : "0deg")});
 `;
 
-const COPY_BUTTON_STYLE: CSSProperties = {
-    position: "static",
-    transform: "none",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "100%",
-    height: "100%",
-};
-
 const CopyControl = styled.span`
+    position: relative;
     display: flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
-    width: 30px;
-    height: 30px;
     margin-left: 6px;
-    border: 1px solid ${({ theme }) => theme.border};
-    border-radius: 6px;
-    background: ${({ theme }) => theme.surface};
 
-    @media (max-width: 400px) {
-        display: none;
+    && .copy-container {
+        display: flex;
+    }
+
+    && .copy-button,
+    && .copy-button:hover {
+        position: static;
+        transform: none;
+    }
+
+    && .copy-button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid ${({ theme }) => theme.border};
+        border-radius: 6px;
+        background: ${({ theme }) => theme.surface};
+        cursor: pointer;
+    }
+`;
+
+const CopyStatus = styled.span<{ $isError: boolean }>`
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 1001;
+    margin-top: 4px;
+    padding: 2px 8px;
+    border: 1px solid ${({ theme }) => theme.border};
+    border-radius: 4px;
+    background: ${({ theme }) => theme.card};
+    color: ${({ theme }) => theme.text.primary};
+    font-size: 12px;
+    font-weight: ${({ $isError }) => ($isError ? 700 : 400)};
+    white-space: nowrap;
+    pointer-events: none;
+
+    &:empty {
+        display: block;
+        padding: 0;
+        border: 0;
+        background: none;
     }
 `;
 
@@ -321,6 +361,13 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
         (account) => account.id === selectedId,
     );
 
+    const switcherButtonRef = useRef<HTMLButtonElement>(null);
+    const clipboard = useCopyToClipboard(undefined, "copy-button");
+    const copyFeedback =
+        selectedAccount && clipboard.result?.value === selectedAccount.address
+            ? clipboard.result.status
+            : null;
+
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -370,6 +417,13 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
         }
     };
 
+    const handleContainerKeyDown = (event: React.KeyboardEvent) => {
+        if (event.key === "Escape" && isOpen) {
+            setIsOpen(false);
+            switcherButtonRef.current?.focus();
+        }
+    };
+
     if (accounts.length === 0) {
         return null;
     }
@@ -380,8 +434,11 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
             $fullWidth={fullWidth}
             $copyable={copyable}
             ref={containerRef}
+            onKeyDown={handleContainerKeyDown}
         >
             <SwitcherButton
+                ref={switcherButtonRef}
+                $compact={copyable}
                 $fullWidth={fullWidth}
                 $disabled={disabled}
                 onClick={handleToggle}
@@ -422,16 +479,6 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                 </AccountInfo>
                 {!disabled && <ChevronIcon $isOpen={isOpen}>▼</ChevronIcon>}
             </SwitcherButton>
-            {copyable && selectedAccount && (
-                <CopyControl>
-                    <CopyButton
-                        dataToCopy={selectedAccount.address}
-                        title="Copy address"
-                        size={16}
-                        buttonStyle={COPY_BUTTON_STYLE}
-                    />
-                </CopyControl>
-            )}
 
             <Dropdown $isOpen={isOpen} $listDirection={listDirection}>
                 {accounts.length > 0 ? (
@@ -473,6 +520,23 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                     <EmptyState>No accounts available</EmptyState>
                 )}
             </Dropdown>
+            {copyable && selectedAccount && (
+                <CopyControl>
+                    <CopyButton
+                        dataToCopy={selectedAccount.address}
+                        title="Copy address"
+                        size={16}
+                    />
+                    <CopyStatus
+                        role="status"
+                        aria-live="polite"
+                        $isError={copyFeedback === "failed"}
+                    >
+                        {copyFeedback === "copied" && "Address copied"}
+                        {copyFeedback === "failed" && "Copy failed"}
+                    </CopyStatus>
+                </CopyControl>
+            )}
         </SwitcherContainer>
     );
 };
