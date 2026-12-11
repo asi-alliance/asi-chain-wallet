@@ -182,8 +182,8 @@ const SourceSection = styled.section`
 `;
 
 const BalanceArea = styled.div`
-    display: flex;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
 `;
 
 const FieldRow = styled.div`
@@ -935,6 +935,7 @@ export const Send: React.FC = () => {
                                     refreshButtonId={`refresh-balance-account-${selectedAccount.id}`}
                                     refreshAriaLabel={`Refresh balance, ${selectedAccount.name}`}
                                     compactLabel
+                                    showFullPrecision
                                     style={{ marginBottom: 0 }}
                                 />
                             </BalanceArea>

@@ -164,6 +164,27 @@ const formatKnownBalance = (
 export const formatBalanceExact = (balance: string | number): string =>
     `${parseBalance(balance) ?? BALANCE_PLACEHOLDER} ${getTokenDisplayName()}`;
 
+/**
+ * Formats the amount with exactly `decimals` fraction digits, keeping the
+ * trailing zeros. Used by the full-precision balance toggle.
+ */
+export const formatBalanceFullAmount = (
+    balance: string | number,
+    decimals: number,
+): string => {
+    const amount: string | null = parseBalance(balance);
+
+    if (amount === null) {
+        return BALANCE_PLACEHOLDER;
+    }
+
+    if (!Number.isSafeInteger(decimals) || decimals < 0) {
+        return amount;
+    }
+
+    return formatDecimalAmount(amount, decimals, decimals) ?? BALANCE_PLACEHOLDER;
+};
+
 const getBalanceFractionDigits = (value: string): number => {
     if (!isBalanceBelow(value, "1")) {
         return 2;

@@ -42,6 +42,7 @@ const AccountCardWrapper = styled(Card)<{ $isSelected: boolean }>`
     padding: ${({ theme }) => theme.spacing["3xl"]}
         ${({ theme }) => theme.spacing.xl};
     width: 100%;
+    min-width: 0;
     max-width: ${ACCOUNT_CARD_WIDTH_PX}px;
     overflow: visible;
     box-shadow: ${({ theme }) => theme.shadowDrop};
@@ -55,8 +56,8 @@ const AccountCardWrapper = styled(Card)<{ $isSelected: boolean }>`
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         max-width: none;
 
-        .amount-balance-info-wrapper > span:first-child {
-            font-size: ${({ theme }) => theme.typography.size.display};
+        .amount-balance-info-wrapper:not([data-expanded="true"]) .account-balance-amount {
+            --account-balance-compact-max-size: ${({ theme }) => theme.typography.size.display};
         }
     }
 `;

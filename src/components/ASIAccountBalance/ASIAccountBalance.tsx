@@ -39,6 +39,7 @@ export const ASIAccountBalance = ({
             onRefresh={handleRefresh}
             isSelected={isSelected}
             neutralAmount={neutralAmount}
+            showFullPrecision
             style={style}
             refreshButtonId={`refresh-balance-account-${account.id}`}
             refreshAriaLabel={`Refresh balance, ${account.name}`}
