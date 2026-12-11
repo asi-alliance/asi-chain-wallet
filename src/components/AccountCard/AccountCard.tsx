@@ -56,8 +56,8 @@ const AccountCardWrapper = styled(Card)<{ $isSelected: boolean }>`
     @media (max-width: ${({ theme }) => theme.breakpoints.mobile}) {
         max-width: none;
 
-        .amount-balance-info-wrapper .account-balance-amount:not([aria-pressed="true"]) {
-            font-size: ${({ theme }) => theme.typography.size.display};
+        .amount-balance-info-wrapper:not([data-expanded="true"]) .account-balance-amount {
+            --account-balance-compact-max-size: ${({ theme }) => theme.typography.size.display};
         }
     }
 `;

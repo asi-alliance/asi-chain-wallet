@@ -1,4 +1,4 @@
-import { CSSProperties, ReactElement, useState } from "react";
+import { CSSProperties, ReactElement, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import styled, { css } from "styled-components";
 import { Button } from "components/Button";
@@ -26,8 +26,16 @@ interface IAccountBalanceProps {
     showFullPrecision?: boolean;
 }
 
-const AmountBalanceCard = styled.div`
+const AmountBalanceCard = styled.div<{ $showFullPrecision: boolean }>`
     margin-bottom: 24px;
+
+    ${({ $showFullPrecision }) =>
+        $showFullPrecision &&
+        css`
+            width: 100%;
+            min-width: 0;
+            container-type: inline-size;
+        `}
 `;
 
 const AmountBalanceWrapper = styled.div`
@@ -36,25 +44,22 @@ const AmountBalanceWrapper = styled.div`
     min-height: ${({ theme }) => theme.sizes.iconButton.large};
 `;
 
-// Keep the card height stable: the full amount stays on one line and the
-// info row scrolls if the 18-decimal value is wider than the card.
-const AmountBalanceInfo = styled.div<{ $isExpanded: boolean }>`
+// Keep the row height stable and allow either precision to scroll when needed.
+const AmountBalanceInfo = styled.div<{ $scrollable: boolean }>`
     display: flex;
     flex: 1;
     align-items: center;
     min-width: 0;
     min-height: ${({ theme }) => theme.sizes.iconButton.large};
 
-    ${({ $isExpanded }) =>
-        $isExpanded &&
+    ${({ $scrollable }) =>
+        $scrollable &&
         css`
+            height: ${({ theme }) => theme.sizes.iconButton.large};
+            line-height: ${({ theme }) => theme.typography.lineHeight.lg};
             overflow-x: auto;
             overflow-y: hidden;
-            scrollbar-width: none;
-
-            &::-webkit-scrollbar {
-                display: none;
-            }
+            scrollbar-width: thin;
         `}
 `;
 
@@ -88,8 +93,7 @@ const amountTextStyles = css<{
     font-size: ${({ $isExpanded, theme }) =>
         $isExpanded
             ? `clamp(11px, 3.4vw, ${theme.typography.size.lg})`
-            : theme.typography.size.displayLarge};
-    white-space: ${({ $isExpanded }) => ($isExpanded ? "nowrap" : "normal")};
+            : `var(--account-balance-compact-max-size, ${theme.typography.size.displayLarge})`};
     font-weight: 700;
     line-height: inherit;
     letter-spacing: inherit;
@@ -103,6 +107,7 @@ const AccountBalanceAmount = styled.span<{
     $isExpanded: boolean;
 }>`
     ${amountTextStyles}
+    overflow-wrap: anywhere;
 `;
 
 const AccountBalanceToggle = styled.button<{
@@ -116,6 +121,23 @@ const AccountBalanceToggle = styled.button<{
     background: none;
     font-family: inherit;
     cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: ${({ $isExpanded, theme }) =>
+        $isExpanded
+            ? theme.typography.lineHeight.lg
+            : `clamp(${theme.typography.lineHeight.lg}, 0.9em, ${theme.typography.lineHeight.xl})`};
+
+    ${({ $isExpanded }) =>
+        !$isExpanded &&
+        css`
+            /* Leave room for Refresh and ASI before sizing the compact amount. */
+            font-size: ${({ theme }) => `clamp(
+                ${theme.typography.size.xs},
+                calc((100cqi - ${theme.sizes.iconButton.large} - 3rem) / 6.25),
+                var(--account-balance-compact-max-size, ${theme.typography.size.displayLarge})
+            )`};
+        `}
 
     &:hover {
         text-decoration: underline;
@@ -125,7 +147,7 @@ const AccountBalanceToggle = styled.button<{
 
     &:focus-visible {
         outline: 2px solid ${({ theme }) => theme.focusRing};
-        outline-offset: 2px;
+        outline-offset: -2px;
         border-radius: ${({ theme }) => theme.radii.xs};
     }
 `;
@@ -174,6 +196,7 @@ export const AccountBalance = ({
         selectSelectedNetworkNativeTokenDecimals,
     );
     const [isFullBalanceShown, setIsFullBalanceShown] = useState(false);
+    const balanceInfoRef = useRef<HTMLDivElement>(null);
     const isBalanceLoaded = balance !== undefined;
     const isPrecisionToggleAvailable = showFullPrecision && isBalanceLoaded;
     const { amount, currency } = formatBalanceCard(balance ?? "0");
@@ -187,11 +210,17 @@ export const AccountBalance = ({
     const amountContent = isBalanceLoaded ? displayedAmount : BALANCE_PLACEHOLDER;
 
     return (
-        <AmountBalanceCard className="account-balance-card" style={style}>
+        <AmountBalanceCard
+            className="account-balance-card"
+            style={style}
+            $showFullPrecision={showFullPrecision}
+        >
             <AmountBalanceWrapper className="amount-balance-wrapper">
                 <AmountBalanceInfo
+                    ref={balanceInfoRef}
                     className="amount-balance-info-wrapper"
-                    $isExpanded={isFullBalanceShown}
+                    $scrollable={isPrecisionToggleAvailable}
+                    data-expanded={isFullBalanceShown}
                 >
                     {isPrecisionToggleAvailable ? (
                         <AccountBalanceToggle
@@ -200,11 +229,15 @@ export const AccountBalance = ({
                             $neutralAmount={neutralAmount}
                             $isExpanded={isFullBalanceShown}
                             className="account-balance-amount"
-                            title={toggleLabel}
+                            title={
+                                isFullBalanceShown ? `${fullAmount} ${currency}` : toggleLabel
+                            }
                             aria-label={`${displayedAmount} ${currency}. ${toggleLabel}`}
-                            aria-pressed={isFullBalanceShown}
                             onClick={(event) => {
                                 event.stopPropagation();
+                                if (balanceInfoRef.current) {
+                                    balanceInfoRef.current.scrollLeft = 0;
+                                }
                                 setIsFullBalanceShown((isShown) => !isShown);
                             }}
                         >
