@@ -94,8 +94,13 @@ interface DeploymentSettings {
     baseSepoliaToken?: string;
 }
 
-const testnet = NETWORKS.find(({ id }) => id === asiDeployments["public-testnet"].networkId);
-const internalDev = NETWORKS.find(({ id }) => id === asiDeployments["internal-dev"].networkId);
+function findBridgeNetwork(environment: BridgeEnvironment): Network | undefined {
+    const { networkId } = asiDeployments[environment];
+    return NETWORKS.find((network) => asiNetworkMatches({ networkId, decimals: DECIMALS }, network));
+}
+
+const testnet = findBridgeNetwork("public-testnet");
+const internalDev = findBridgeNetwork("internal-dev");
 
 function createBridgeDeployment(environment: BridgeEnvironment, settings: DeploymentSettings): BridgeDeployment {
     const { apiBase } = settings;
@@ -174,7 +179,7 @@ export const bridgeRouteById = (environment: BridgeEnvironment, id: string) =>
     bridgeDeployments[environment].routes.find((route) => route.id === id);
 export const routePair = (route: BridgeRoute) => `${route.source.routeId}:${route.destination.routeId}`;
 
-export function asiNetworkMatches(chain: AsiBridgeChain, network: Network): boolean {
+export function asiNetworkMatches(chain: Pick<AsiBridgeChain, "networkId" | "decimals">, network: Network): boolean {
     return bridgeNetworkIds.includes(chain.networkId) && network.id === chain.networkId && network.isDefault &&
         network.nativeTokenDecimals === chain.decimals && network.nodeApiProfile === "rust" &&
         !!network.validatorUrl && !!network.observerUrl;
