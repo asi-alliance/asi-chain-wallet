@@ -24,6 +24,7 @@ import { AccountCardBackground, FileCopyIcon } from "components/Icons";
 interface IAccountCardProps {
     account: IUnlockedAccountMeta;
     fullMode?: boolean;
+    pollingInterval?: number;
     className?: string;
     onRequestDelete?: (request: TRemoveAccountRequest) => void;
 }
@@ -197,6 +198,7 @@ const stopCardActivation = (event: MouseEvent): void => {
 export const AccountCard = ({
     account,
     fullMode = true,
+    pollingInterval,
     className = "",
     onRequestDelete,
 }: IAccountCardProps): ReactElement => {
@@ -211,7 +213,7 @@ export const AccountCard = ({
     );
 
     const handleSelectAccount = (accountId: string) => {
-        dispatch(selectAccount(accountId));
+        if (accountId !== selectedAccountId) dispatch(selectAccount(accountId));
     };
 
     const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -291,7 +293,12 @@ export const AccountCard = ({
                 </DerivationIndex>
             )}
 
-            <ASIAccountBalance account={account} neutralAmount />
+            <ASIAccountBalance
+                account={account}
+                cacheOnly={!isSelected || !isUnlocked}
+                pollingInterval={pollingInterval}
+                neutralAmount
+            />
 
             <AccountCardFooter>
                 <AccountAddress $compact={!fullMode}>

@@ -1,6 +1,7 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { SdkWalletService } from "sdk";
 import walletReducer from "./WalletsStore";
+import { walletReadLifecycle } from "store/WalletsStore/readLifecycle";
 import { walletsApi } from "./WalletsStore/api";
 import themeReducer from "./themeSlice";
 import authReducer from "./Auth/";
@@ -26,7 +27,7 @@ export const store = configureStore({
             thunk: {
                 extraArgument: thunkExtraArgument,
             },
-        }).concat(walletsApi.middleware),
+        }).concat(walletReadLifecycle, walletsApi.middleware),
 });
 
 export type RootState = ReturnType<typeof store.getState>;

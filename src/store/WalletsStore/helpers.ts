@@ -6,7 +6,6 @@ import {
     IUnlockedAccountMeta,
     IUnlockedWalletMeta,
     IWalletMeta,
-    Network,
     WalletStoreState,
 } from "types/wallet";
 import { Transaction } from "types/transactions";
@@ -42,24 +41,7 @@ export const updateTransactionStatus = (
     }
 };
 
-export const getNetworkRevision = ({
-    id,
-    validatorUrl,
-    observerUrl,
-    indexerUrl,
-    nodeApiProfile,
-    shardId,
-    nativeTokenDecimals,
-}: Network): string =>
-    JSON.stringify([
-        id,
-        validatorUrl,
-        observerUrl,
-        indexerUrl,
-        nodeApiProfile,
-        shardId,
-        nativeTokenDecimals,
-    ]);
+export { getNetworkRevision } from "utils/networkRevision";
 
 export const getNetworkExternalLinks = (
     explorerUrl?: string,
@@ -159,6 +141,11 @@ export const applyActiveWalletSession = (
     state: WalletStoreState,
     { wallet, selectedAccountId }: IActiveWalletSession,
 ): void => {
+    const active = state.wallets.find((item) => item.isUnlocked);
+    if (active && (active.id !== wallet.id || active.signerId !== wallet.signerId)) {
+        state.sessionRevision += 1;
+        state.balanceRefreshRequests = {};
+    }
     addWalletToWalletsStore(state.wallets, wallet);
     lockOtherWallets(state.wallets, wallet.signerId);
     state.selectedAccountId = selectedAccountId;

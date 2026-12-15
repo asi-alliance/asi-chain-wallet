@@ -52,7 +52,8 @@ import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
-import { walletsApi, WalletsApiTags } from "./api";
+import { retainBalance } from "./balanceReads";
+import { getAccountKey, IAccountQueryArgs, walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
@@ -833,3 +834,17 @@ export const checkWalletUnlocked =
     (walletId: string): TAppThunk<boolean> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.isWalletUnlocked(walletId);
+
+export const refreshBalanceOnce = (args: IAccountQueryArgs): TAppThunk<Promise<void>> =>
+    async (dispatch, getState) => {
+        const release = retainBalance(getState, getAccountKey(args));
+        try {
+            // Create missing entries, then detach so invalidation only
+            // refetches for mounted views.
+            const request = dispatch(walletsApi.endpoints.getBalance.initiate(args, { forceRefetch: true }));
+            request.unsubscribe();
+            await request;
+        } finally {
+            release();
+        }
+    };
