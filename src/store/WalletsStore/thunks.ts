@@ -54,7 +54,7 @@ import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import { MAX_BALANCE_READS, retainBalance } from "./balanceReads";
-import { getAccountKey, IAccountQueryArgs, walletsApi, WalletsApiTags } from "./api";
+import { getAccountKey, IAccountQueryArgs, invalidateAccountReads, walletsApi } from "./api";
 import {
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
@@ -457,31 +457,15 @@ export const updateCustomNetwork = createAppAsyncThunk<
     "walletsStore/updateCustomNetwork",
     async (
         { id, update }: IUpdateNetworkPayload,
-        { dispatch, getState, rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
         if (selectIsNetworkSettingsLocked(getState(), id)) {
             return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
         }
 
         try {
-            const updatedNetwork = await walletService.updateCustomNetwork(
-                id,
-                update,
-            );
-
-            if (
-                update.config &&
-                getState().walletsStore.selectedNetwork.id === id
-            ) {
-                dispatch(
-                    walletsApi.util.invalidateTags([
-                        WalletsApiTags.BALANCE,
-                        WalletsApiTags.HISTORY,
-                    ]),
-                );
-            }
-
-            return updatedNetwork;
+            // The fulfilled reducer switches cache keys when the revision changes.
+            return await walletService.updateCustomNetwork(id, update);
         } catch (error) {
             return rejectWithValue(
                 getErrorMessage(error, "Failed to update custom network"),
@@ -576,13 +560,8 @@ export const sendTransaction = createAppAsyncThunk<
             balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
         );
 
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
-            );
+        const invalidateAccountData = () => {
+            dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision));
         };
 
         subscribe(
@@ -639,6 +618,7 @@ export const deployContract = createAppAsyncThunk<
             );
         }
 
+        const networkRevision = selectSelectedNetworkRevision(getState());
         let submission: IReservedOperationResult;
 
         try {
@@ -652,13 +632,8 @@ export const deployContract = createAppAsyncThunk<
 
         const { deployId, subscribe } = submission;
 
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
-            );
+        const invalidateAccountData = () => {
+            dispatch(invalidateAccountReads(accountId, networkRevision));
         };
 
         subscribe(
@@ -736,14 +711,12 @@ export const bridgeLock = ({
         signed.data.shardId !== updatedTerms.shardId) {
         throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
     }
-    const invalidate = () => dispatch(walletsApi.util.invalidateTags([
-        { type: WalletsApiTags.BALANCE, id: accountId },
-        { type: WalletsApiTags.HISTORY, id: accountId },
-    ]));
+    const invalidate = () => dispatch(invalidateAccountReads(accountId, networkRevision));
     const pendingAmount = atomicAmount + terms.fee;
     const transfer = {
         ...newBridgeTransfer(withAsiShard(route, updatedTerms.shardId), account.address, atomicAmount, account.address, recipient, deployId),
         status: "prepared" as const,
+        networkRevision,
         observerUrl: network.observerUrl,
         validatorUrl: network.validatorUrl,
         reservedAmount: pendingAmount.toString(),
@@ -770,27 +743,24 @@ export const bridgeLock = ({
         assertCurrent();
     } catch (error) {
         await updateBridgeTransfer(current, { status: "source-failed", detail: "ASI lock was not submitted." })
-            .finally(() => dispatch(releaseAsiBridgeReservation(walletId, accountId, reservationId)));
+            .finally(() => dispatch(releaseAsiBridgeReservation(walletId, accountId, reservationId, networkRevision)));
         throw error;
     }
 
     const outcome = await submitAsiBridgeLock(network.validatorUrl, signed, deployId);
     await updateBridgeTransfer(current, outcome);
-    if (outcome.status === "source-failed" && current.reservationId) {
-        await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId));
+    if (outcome.status === "source-failed") {
+        await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId, networkRevision));
+        throw new Error(outcome.detail);
     }
     invalidate();
-    if (outcome.status === "source-failed") throw new Error(outcome.detail);
 };
 
-export const releaseAsiBridgeReservation = (walletId: string, accountId: string, reservationId?: string):
+export const releaseAsiBridgeReservation = (walletId: string, accountId: string, reservationId?: string, networkRevision?: string):
     TAppThunk<Promise<void>> => async (dispatch, _getState, { walletService }) => {
     // The SDK may have already settled this reservation.
     if (reservationId) await walletService.removeTransactionReservation(walletId, reservationId).catch(() => undefined);
-    dispatch(walletsApi.util.invalidateTags([
-        { type: WalletsApiTags.BALANCE, id: accountId },
-        { type: WalletsApiTags.HISTORY, id: accountId },
-    ]));
+    dispatch(invalidateAccountReads(accountId, networkRevision));
 };
 
 export interface IExportWalletKeyfilePayload {
