@@ -4,6 +4,7 @@ import {
     deployWatchFailed,
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
+    selectAccounts,
     selectActiveWallet,
     selectIsNetworkSettingsLocked,
     selectSelectedAccount,
@@ -52,7 +53,7 @@ import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
-import { retainBalance } from "./balanceReads";
+import { MAX_BALANCE_READS, retainBalance } from "./balanceReads";
 import { getAccountKey, IAccountQueryArgs, walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
@@ -846,5 +847,53 @@ export const refreshBalanceOnce = (args: IAccountQueryArgs): TAppThunk<Promise<v
             await request;
         } finally {
             release();
+        }
+    };
+
+export const refreshAccountBalances = (): TAppThunk<Promise<void>> =>
+    async (dispatch, getState) => {
+        const state = getState();
+        const networkRevision = selectSelectedNetworkRevision(state);
+        const wallet = selectActiveWallet(state);
+        if (!wallet) return;
+        const accounts = wallet.accounts;
+        let next = 0;
+        const worker = async () => {
+            while (next < accounts.length) {
+                const current = getState();
+                if (
+                    document.hidden ||
+                    current.walletsStore.sessionRevision !== state.walletsStore.sessionRevision ||
+                    selectActiveWallet(current)?.id !== wallet.id ||
+                    selectSelectedNetworkRevision(current) !== networkRevision
+                ) {
+                    return;
+                }
+
+                const accountId = accounts[next++].id;
+                if (!selectAccounts(current).some((account) => account.id === accountId)) continue;
+                const args = { accountId, networkRevision };
+                const selectRead = walletsApi.endpoints.getBalance.select(args);
+                const read = selectRead(current);
+                // Compare request IDs instead of timestamps: a selection and a
+                // batch can refresh the same account within one millisecond.
+                const initial = selectRead(state);
+                if (read.isLoading) {
+                    await dispatch(walletsApi.util.getRunningQueryThunk("getBalance", args));
+                    continue;
+                }
+                if (read.requestId && (initial.isLoading || read.requestId !== initial.requestId)) continue;
+                await dispatch(refreshBalanceOnce(args));
+            }
+        };
+        // A selection can start a row's read before a worker reaches it.
+        // Keep that read alive for the batch even if the view then unmounts.
+        const releases = accounts.map(({ id }) =>
+            retainBalance(getState, getAccountKey({ accountId: id, networkRevision })),
+        );
+        try {
+            await Promise.all(Array.from({ length: MAX_BALANCE_READS }, worker));
+        } finally {
+            releases.forEach((release) => release());
         }
     };

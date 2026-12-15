@@ -7,11 +7,11 @@ import {
     selectActiveWallet,
     selectIsAnyAccountBalanceFetching,
 } from "store/WalletsStore";
-import { walletsApi, WalletsApiTags } from "store/WalletsStore/api";
+import { refreshAccountBalances } from "store/WalletsStore/thunks";
 import { Card, CardHeader, CardTitle, CardContent, Button } from "components";
 import { ReloadIcon } from "components/Icons";
 import { AccountCard, ACCOUNT_CARD_WIDTH_PX } from "components/AccountCard";
-import { IUnlockedAccountMeta, IUnlockedWalletMeta } from "types/wallet";
+import { IUnlockedWalletMeta } from "types/wallet";
 import { useSearchParams } from "react-router-dom";
 import { DeriveAccountModal } from "components/DeriveAccountModal";
 import { ExportWalletKeyfileModal } from "components/ExportWalletKeyfileModal";
@@ -162,14 +162,7 @@ export const Accounts: React.FC = () => {
     }, [canDeriveAccount, showCreateModal]);
 
     const handleRefreshBalances = () => {
-        dispatch(
-            walletsApi.util.invalidateTags(
-                accounts.map((account: IUnlockedAccountMeta) => ({
-                    type: WalletsApiTags.BALANCE,
-                    id: account.id,
-                })),
-            ),
-        );
+        void dispatch(refreshAccountBalances());
     };
 
     const handleRequestDelete = (request: TRemoveAccountRequest): void => {
