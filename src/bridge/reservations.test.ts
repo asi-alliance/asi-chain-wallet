@@ -95,3 +95,16 @@ test("keeps the full ASI bridge hold after SDK expiry and avoids counting a live
     await updateBridgeTransfer(transfer, { status: "source-failed" });
     await expect(wallet.getAvailableBalance("wallet", "account")).resolves.toBe("100");
 });
+
+test("a network change during the Bridge journal read cannot redirect a balance request", async () => {
+    const original = sdk.getCurrentNetwork();
+    const pending = wallet.getAvailableBalance("wallet", "account");
+    const changed = { ...original, config: { ...original.config, ReadOnlyURL: "https://other.invalid" } };
+    const network = jest.spyOn(sdk, "getCurrentNetwork").mockReturnValue(changed);
+    try {
+        await expect(pending).rejects.toThrow(/network configuration changed/);
+        expect(sdk.getAvailableBalance).not.toHaveBeenCalled();
+    } finally {
+        network.mockRestore();
+    }
+});
