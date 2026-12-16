@@ -58,6 +58,7 @@ import {
     isPositiveTokenAmount,
 } from "utils/balanceUtils";
 import addressValidation from "utils/AddressValidation";
+import { isAsiName, resolveAsiName } from "utils/asiNames";
 
 const BALANCE_UNAVAILABLE_ERROR =
     "Failed to load balance for the selected network. Sending is unavailable.";
@@ -75,6 +76,8 @@ const validateRecipientAddress = (
     const normalized = value.trim();
 
     if (!normalized) return "Recipient address is required";
+    // A .asi name is resolved to an ASI Chain address when the user presses Send.
+    if (isAsiName(normalized)) return "";
     if (normalized.toLowerCase().startsWith("0x")) {
         return "This address belongs to another network. Enter an ASI Chain address.";
     }
@@ -152,6 +155,7 @@ interface ITransferDetails {
     nativeTokenDecimals: number;
     gasReserve: bigint;
     to: Address;
+    recipientName?: string;
     amount: string;
 }
 
@@ -374,6 +378,7 @@ export const Send: React.FC = () => {
     const [cameraError, setCameraError] = useState("");
     const [showQRScanner, setShowQRScanner] = useState(false);
     const [showConfirmation, setShowConfirmation] = useState(false);
+    const [isResolvingName, setIsResolvingName] = useState(false);
     const [pendingTransfer, setPendingTransfer] =
         useState<ITransferDetails | null>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -382,6 +387,7 @@ export const Send: React.FC = () => {
     const pasteGenerationRef = useRef(0);
     const amountPasteGenerationRef = useRef(0);
     const scannerGenerationRef = useRef(0);
+    const nameResolutionGenerationRef = useRef(0);
 
     const deployWatch = useSelector((state: RootState) =>
         txHash ? selectDeployWatch(state, txHash) : null,
@@ -604,6 +610,8 @@ export const Send: React.FC = () => {
 
     const handleRecipientChange = (value: string): void => {
         pasteGenerationRef.current += 1;
+        nameResolutionGenerationRef.current += 1;
+        setIsResolvingName(false);
         setRecipient(value);
         setValidationError("");
         setScanError("");
@@ -650,9 +658,10 @@ export const Send: React.FC = () => {
         return true;
     };
 
-    const handleSend = (): void => {
+    const handleSend = async (): Promise<void> => {
         if (
             isSending ||
+            isResolvingName ||
             confirmationInFlightRef.current ||
             !validateForm() ||
             transferGasReserve === undefined
@@ -663,6 +672,40 @@ export const Send: React.FC = () => {
             setValidationError("Session expired. Please log in again.");
             navigate("/login");
             return;
+        }
+
+        let to = recipient.trim() as Address;
+        let recipientName: string | undefined;
+        if (isAsiName(recipient)) {
+            const generation = ++nameResolutionGenerationRef.current;
+            setIsResolvingName(true);
+            try {
+                const resolved = await resolveAsiName(recipient);
+                if (generation !== nameResolutionGenerationRef.current) return;
+                to = resolved.asiAddress;
+                recipientName = resolved.name;
+            } catch (error) {
+                if (generation !== nameResolutionGenerationRef.current) return;
+                setAddressError(
+                    error instanceof Error
+                        ? error.message
+                        : "Could not resolve the .asi name.",
+                );
+                return;
+            } finally {
+                if (generation === nameResolutionGenerationRef.current) {
+                    setIsResolvingName(false);
+                }
+            }
+
+            const resolvedError = validateRecipientAddress(
+                to,
+                selectedAccount.address,
+            );
+            if (resolvedError) {
+                setAddressError(`${recipientName}: ${resolvedError}`);
+                return;
+            }
         }
 
         pasteGenerationRef.current += 1;
@@ -677,7 +720,8 @@ export const Send: React.FC = () => {
             networkRevision,
             nativeTokenDecimals,
             gasReserve: transferGasReserve,
-            to: recipient.trim() as Address,
+            to,
+            recipientName,
             amount: amount.trim(),
         });
         setValidationError("");
@@ -730,6 +774,8 @@ export const Send: React.FC = () => {
     const handleClear = (): void => {
         if (isSending) return;
         pasteGenerationRef.current += 1;
+        nameResolutionGenerationRef.current += 1;
+        setIsResolvingName(false);
         amountPasteGenerationRef.current += 1;
         setRecipient("");
         setAmount("");
@@ -892,7 +938,7 @@ export const Send: React.FC = () => {
                         noValidate
                         onSubmit={(event) => {
                             event.preventDefault();
-                            handleSend();
+                            void handleSend();
                         }}
                     >
                         {validationError && (
@@ -952,9 +998,13 @@ export const Send: React.FC = () => {
                                     )
                                 }
                                 onPaste={(event) => void handlePaste(event)}
-                  placeholder="Enter ASI address or paste QR code image"
+                                placeholder="Enter ASI address, .asi name or paste QR code image"
                                 error={addressError}
-                                helperText="Tip: Copy a QR code image and paste it directly in the field or click the Paste button."
+                                helperText={
+                                    isAsiName(recipient)
+                                        ? "The .asi name is resolved on Ethereum mainnet when you press Send. Check the resulting address before confirming."
+                                        : "Tip: Copy a QR code image and paste it directly in the field or click the Paste button."
+                                }
                                 endAdornment={
                                     <PasteFieldAction
                                         type="button"
@@ -1046,9 +1096,10 @@ export const Send: React.FC = () => {
                             <Button
                                 id="send-transaction-button"
                                 type="submit"
-                                loading={isSending}
+                                loading={isSending || isResolvingName}
                                 disabled={
                                     isFormFrozen ||
+                                    isResolvingName ||
                                     !recipient.trim() ||
                                     !amount.trim() ||
                                     !!addressError ||
@@ -1112,6 +1163,7 @@ export const Send: React.FC = () => {
                 onConfirm={handleConfirmSend}
                 amount={pendingTransfer?.amount ?? ""}
                 recipient={pendingTransfer?.to ?? ""}
+                recipientName={pendingTransfer?.recipientName}
                 senderAddress={pendingTransfer?.accountAddress ?? ""}
                 senderName={pendingTransfer?.accountName ?? ""}
                 maxFee={confirmationGasReserve}

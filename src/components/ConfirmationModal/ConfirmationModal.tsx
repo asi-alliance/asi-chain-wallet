@@ -104,6 +104,7 @@ interface TransactionConfirmationProps {
     onConfirm: (password?: string) => void;
     amount: string;
     recipient: string;
+    recipientName?: string;
     senderAddress: string;
     senderName: string;
     maxFee: bigint;
@@ -123,6 +124,7 @@ export const TransactionConfirmationModal: React.FC<
     onConfirm,
     amount,
     recipient,
+    recipientName,
     senderAddress,
     senderName,
     maxFee,
@@ -185,6 +187,13 @@ export const TransactionConfirmationModal: React.FC<
                     <DetailLabel>From Address:</DetailLabel>
                     <AddressValue>{senderAddress}</AddressValue>
                 </DetailRow>
+
+                {recipientName && (
+                    <DetailRow>
+                        <DetailLabel>To Name:</DetailLabel>
+                        <DetailValue>{recipientName}</DetailValue>
+                    </DetailRow>
+                )}
 
                 <DetailRow>
                     <DetailLabel>To Address:</DetailLabel>
