@@ -26,6 +26,7 @@ function nodeUrl(base: string, path: string) {
 }
 
 export interface AsiDeployTerms {
+    shardId: string;
     price: bigint;
     limit: number;
     fee: bigint;
@@ -37,31 +38,38 @@ async function getAsiNodeStatus(base: string, chain: AsiBridgeChain, role: "vali
     if (!response.ok) throw new Error(`ASI ${role} status is unavailable.`);
     const status = object(response.json());
     const validator = role === "validator";
-    if (status?.networkId !== "ASItestnet" || status.shardId !== chain.shardId ||
+    if (status?.networkId !== "ASItestnet" || typeof status.shardId !== "string" || !status.shardId.trim() ||
+        (chain.shardId !== undefined && status.shardId !== chain.shardId) ||
         status.nativeTokenDecimals !== chain.decimals ||
         status.isValidator !== validator || status.isReadOnly !== !validator ||
         readBridgeAmount(status.minPhloPrice) !== chain.minPhloPrice) {
         throw new Error(`ASI ${role} does not match the ${chain.label} bridge deployment.`);
     }
-    return status;
+    return { shardId: status.shardId, minPhloPrice: status.minPhloPrice,
+        maxPhloLimit: status.maxPhloLimit, deployLifespan: status.deployLifespan };
 }
 
 export async function getAsiDeployTerms(
-    network: Pick<Network, "validatorUrl" | "observerUrl">,
+    network: Pick<Network, "validatorUrl" | "observerUrl" | "shardId">,
     chain: AsiBridgeChain,
 ): Promise<AsiDeployTerms> {
-    const [validator] = await Promise.all([
-        getAsiNodeStatus(network.validatorUrl, chain, "validator"),
-        getAsiNodeStatus(network.observerUrl, chain, "observer"),
+    if (network.shardId !== undefined && chain.shardId !== undefined && network.shardId !== chain.shardId) {
+        throw new Error("The ASI network and bridge are configured for different shards.");
+    }
+    const deployment = chain.shardId === undefined ? { ...chain, shardId: network.shardId } : chain;
+    const [validator, observer] = await Promise.all([
+        getAsiNodeStatus(network.validatorUrl, deployment, "validator"),
+        getAsiNodeStatus(network.observerUrl, deployment, "observer"),
     ]);
+    if (validator.shardId !== observer.shardId) throw new Error("ASI validator and observer report different shards.");
     const price = readBridgeAmount(validator.minPhloPrice);
     const cap = readBridgeAmount(validator.maxPhloLimit ?? DEFAULT_PHLO_LIMIT);
-    if (!cap || cap > BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (!cap) {
         throw new Error("ASI validator reported invalid phlo settings.");
     }
-    const limit = Math.min(REQUESTED_PHLO_LIMIT, Number(cap));
+    const limit = cap < BigInt(REQUESTED_PHLO_LIMIT) ? Number(cap) : REQUESTED_PHLO_LIMIT;
     const deployLifespan = validator.deployLifespan;
-    const terms: AsiDeployTerms = { price, limit, fee: readBridgeAmount(price * BigInt(limit)) };
+    const terms: AsiDeployTerms = { shardId: validator.shardId, price, limit, fee: readBridgeAmount(price * BigInt(limit)) };
     if (typeof deployLifespan === "number" && Number.isSafeInteger(deployLifespan) && deployLifespan > 0) {
         terms.deployLifespan = deployLifespan;
     }
@@ -78,11 +86,11 @@ export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipi
     VaultAddress(\`rho:vault:address\`), SystemVaultCh, bridgeCh, fromAddrCh, fromAuthKeyCh, ret in {
     rl!(\`rho:vault:system\`, *SystemVaultCh) |
     rl!(\`${chain.bridgeUri}\`, *bridgeCh) |
-    for (@(_, SystemVault) <- SystemVaultCh; bridge <- bridgeCh) {
+    for (@(_, SystemVault) <- SystemVaultCh; @(_, Bridge) <- bridgeCh) {
         VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
         @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
         for (@fromAddr <- fromAddrCh; fromAuthKey <- fromAuthKeyCh) {
-            bridge!("lockWithMinimum", (fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
+            @Bridge!("lockWithMinimum", (fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
                 (*deployId).toString().hexToBytes(), ${amount}n), *fromAuthKey, *ret) |
             for (@result <- ret) { deployId!(result) }
         }

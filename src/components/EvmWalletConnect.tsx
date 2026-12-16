@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import styled from "styled-components";
 import { BaseError, UserRejectedRequestError } from "viem";
-import { useConfig, useConnect } from "wagmi";
+import { useConfig, useConnectors } from "wagmi";
 import type { Connector } from "wagmi";
+import { connectEvmWallet, evmWalletConnectKey } from "bridge/evmWalletConnection";
 import { Button } from "components/Button";
 import { ModalWindow } from "components/ModalWindow";
 
@@ -38,36 +40,33 @@ const ConnectionError = styled(Message)`
     color: ${({ theme }) => theme.dangerText};
 `;
 
-export function EvmWalletConnect({ reconnecting }: { reconnecting: boolean }) {
+export function EvmWalletConnect({ disabled = false }: { disabled?: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
-    const { chains } = useConfig();
-    const { connectAsync, connectors } = useConnect();
-    const [pendingWallet, setPendingWallet] = useState<Connector>();
+    const config = useConfig();
+    const connectors = useConnectors();
+    const queryClient = useQueryClient();
+    const connecting = useIsMutating({ mutationKey: evmWalletConnectKey }) > 0;
     const [error, setError] = useState("");
 
     const wallets = connectors.filter((connector) =>
         connector.id !== "injected" || ("ethereum" in window && !!window.ethereum),
     );
 
-    const connect = async (connector: Connector) => {
-        setError("");
-        setPendingWallet(connector);
-        try {
-            // Match the previous dialog's supported-chain selection.
-            const currentChainId = await connector.getChainId();
-            const chainId = chains.find((chain) => chain.id === currentChainId)?.id ?? chains[0].id;
-            await connectAsync({ connector, chainId });
-            setIsOpen(false);
-        } catch (cause) {
+    const connection = useMutation({
+        mutationKey: evmWalletConnectKey,
+        networkMode: "always",
+        retry: false,
+        mutationFn: (connector: Connector) => connectEvmWallet(config, connector),
+        onSuccess: () => setIsOpen(false),
+        onError: (cause) => {
             setError(cause instanceof UserRejectedRequestError
                 ? "Connection was declined. Select a wallet to try again."
                 : cause instanceof BaseError
                     ? cause.shortMessage
                     : "Could not connect to the wallet. Try again.");
-        } finally {
-            setPendingWallet(undefined);
-        }
-    };
+        },
+    });
+    const pendingWallet = connection.isPending ? connection.variables : undefined;
 
     const walletName = (connector: Connector) =>
         connector.id === "injected"
@@ -76,7 +75,7 @@ export function EvmWalletConnect({ reconnecting }: { reconnecting: boolean }) {
 
     return (
         <>
-            <Button type="button" disabled={reconnecting} onClick={() => {
+            <Button type="button" disabled={disabled || connecting} onClick={() => {
                 if (!pendingWallet) setError("");
                 setIsOpen(true);
             }}>
@@ -87,8 +86,12 @@ export function EvmWalletConnect({ reconnecting }: { reconnecting: boolean }) {
                     {wallets.length ? (
                         wallets.map((connector) => (
                             <WalletButton key={connector.uid} type="button" size="medium" variant="secondary"
-                                disabled={!!pendingWallet} loading={pendingWallet === connector}
-                                onClick={() => void connect(connector)}>
+                                disabled={disabled || connecting || !!pendingWallet} loading={pendingWallet === connector}
+                                onClick={() => {
+                                    if (queryClient.isMutating({ mutationKey: evmWalletConnectKey })) return;
+                                    setError("");
+                                    connection.mutate(connector);
+                                }}>
                                 {connector.icon?.startsWith("data:image/") &&
                                     <WalletIcon src={connector.icon} alt="" />}
                                 <span>{walletName(connector)}</span>

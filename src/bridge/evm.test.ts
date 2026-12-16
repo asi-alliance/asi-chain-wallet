@@ -1,15 +1,23 @@
-import { getAccount, getConnectorClient, getPublicClient } from "wagmi/actions";
-import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, TransactionReceiptNotFoundError, UserRejectedRequestError } from "viem";
+import { getConnectorClient, getPublicClient } from "wagmi/actions";
+import {
+    decodeFunctionData, encodeAbiParameters, encodeEventTopics, TransactionNotFoundError, TransactionReceiptNotFoundError,
+    UserRejectedRequestError, WaitForTransactionReceiptTimeoutError,
+} from "viem";
 import { estimateL1Fee } from "viem/op-stack";
 import { BridgeABI, TokenABI } from "contracts/bridgeContracts";
 import type { BridgeTransfer } from "./activity";
-import { cancelEvmBridgeLock, estimateEvmBridgeFee, getEvmLockStatus, submitEvmBridge, verifyEvmRecoveryHash } from "./evm";
+import {
+    ApprovalBlockNotReachedError, cancelEvmBridgeLock, estimateEvmBridgeFee, getEvmBridgeState, getEvmLockStatus, submitEvmBridge,
+    verifyEvmRecoveryHash, waitForEvmApproval,
+} from "./evm";
+import { getBridgeEvmConnection } from "./evmWalletConnection";
 import type { EvmBridgeChain } from "./routes";
 
 jest.mock("wagmi/actions", () => ({
-    getAccount: jest.fn(), getConnectorClient: jest.fn(), getPublicClient: jest.fn(),
+    getConnectorClient: jest.fn(), getPublicClient: jest.fn(),
 }));
 jest.mock("wagmiConfig", () => ({ wagmiConfig: {} }));
+jest.mock("./evmWalletConnection", () => ({ getBridgeEvmConnection: jest.fn() }));
 jest.mock("viem/op-stack", () => ({ estimateL1Fee: jest.fn() }));
 
 const token = "0x1111111111111111111111111111111111111111";
@@ -27,7 +35,7 @@ const chain: EvmBridgeChain = {
 };
 const lock = { chain, amount, sender, recipient, destination: 0 };
 const get = getPublicClient as jest.Mock;
-const wallet = getAccount as jest.Mock;
+const wallet = getBridgeEvmConnection as jest.Mock;
 const connect = getConnectorClient as jest.Mock;
 const send = jest.fn();
 const readWalletChain = jest.fn();
@@ -59,7 +67,7 @@ beforeEach(() => {
         request: async ({ method, params }: { method: string; params: unknown[] }) =>
             method === "eth_chainId" ? readWalletChain(chainId) : send(method, params[0]),
     }));
-    wallet.mockReturnValue({ status: "connected", address: sender, chainId: chain.chainId, connector });
+    wallet.mockReturnValue({ accounts: [sender], chainId: chain.chainId, connector });
     client.getBalance.mockResolvedValue(10_000n);
     client.estimateGas.mockResolvedValue(100n);
     client.getGasPrice.mockResolvedValue(2n);
@@ -74,6 +82,7 @@ test("approves the v2 vault on the source instead of the bridge contract", async
     mockContractState(0n);
     await expect(submitEvmBridge(lock, connector.uid, true, jest.fn())).resolves.toBe(hash);
     const call = send.mock.calls[0][1];
+    expect(call.nonce).toBeUndefined();
     expect(connect).toHaveBeenCalledWith(expect.anything(), { account: sender, chainId: chain.chainId, connector });
     expect(call).toMatchObject({ to: token, from: sender });
     expect(readWalletChain).toHaveBeenCalledWith(chain.chainId);
@@ -85,9 +94,45 @@ test("approves the v2 vault on the source instead of the bridge contract", async
     }));
 });
 
+test.each(["success", "reverted"] as const)("keeps tracking the approval hash through missing receipts until %s", async (status) => {
+    client.waitForTransactionReceipt
+        .mockRejectedValueOnce(new TransactionReceiptNotFoundError({ hash }))
+        .mockRejectedValueOnce(new TransactionNotFoundError({ hash }))
+        .mockRejectedValueOnce(new WaitForTransactionReceiptTimeoutError({ hash }))
+        .mockResolvedValueOnce({ status, blockNumber: 101n });
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await expect(waitForEvmApproval(chain, hash)).resolves.toBeNull();
+    }
+    await expect(waitForEvmApproval(chain, hash)).resolves.toEqual(
+        status === "success" ? { status: "confirmed", blockNumber: 101n } : { status: "reverted" },
+    );
+    expect(client.waitForTransactionReceipt.mock.calls.map(([request]) => request.hash)).toEqual(Array(4).fill(hash));
+});
+
+test.each(["repriced", "cancelled"] as const)("handles an approval %s in the wallet", async (reason) => {
+    client.waitForTransactionReceipt.mockImplementationOnce(async ({ onReplaced }) => {
+        onReplaced({ reason });
+        return { status: "success", blockNumber: 101n };
+    });
+    await expect(waitForEvmApproval(chain, hash)).resolves.toEqual(
+        reason === "repriced" ? { status: "confirmed", blockNumber: 101n } : { status: "replaced" },
+    );
+});
+
+test("refreshes allowance at a block that includes the approval", async () => {
+    client.getBlockNumber.mockResolvedValueOnce(100n).mockResolvedValueOnce(102n);
+    await expect(getEvmBridgeState(chain, sender, 101n)).rejects.toBeInstanceOf(ApprovalBlockNotReachedError);
+    expect(client.readContract).not.toHaveBeenCalledWith(expect.objectContaining({ functionName: "allowance" }));
+    await expect(getEvmBridgeState(chain, sender, 101n)).resolves.toMatchObject({ allowance: amount });
+    expect(client.readContract).toHaveBeenLastCalledWith(expect.objectContaining({
+        functionName: "allowance", args: [sender, vault], blockNumber: 102n,
+    }));
+});
+
 test("binds the exact minimum and account to the Base Sepolia source", async () => {
     const base: EvmBridgeChain = { ...chain, key: "baseSepolia", chainId: 84532, routeId: 84532 };
-    wallet.mockReturnValue({ status: "connected", address: sender, chainId: base.chainId, connector });
+    wallet.mockReturnValue({ accounts: [sender], chainId: base.chainId, connector });
     await submitEvmBridge({ ...lock, chain: base }, connector.uid, false, jest.fn());
     expect(get).toHaveBeenCalledWith(expect.anything(), { chainId: 84532 });
     const call = send.mock.calls[0][1];
@@ -128,8 +173,19 @@ test("persists the lock nonce before asking the wallet and distinguishes rejecti
     expect(journal.abort).toHaveBeenCalledTimes(1);
 
     send.mockRejectedValueOnce(new UserRejectedRequestError(new Error("User declined")));
-    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow();
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow(/declined in your wallet/);
     expect(journal.abort).toHaveBeenCalledTimes(2);
+});
+
+test("releases a Lock only when the wallet returns a definitive rejection code", async () => {
+    const journal = { prepare: jest.fn(), markSubmitting: jest.fn(), abort: jest.fn() };
+    send.mockRejectedValueOnce({ code: -32002, message: "Request already pending" });
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow();
+    expect(journal.abort).not.toHaveBeenCalled();
+
+    send.mockRejectedValueOnce({ code: 4001, message: "User rejected the request" });
+    await expect(submitEvmBridge(lock, connector.uid, false, jest.fn(), journal)).rejects.toThrow(/declined in your wallet/);
+    expect(journal.abort).toHaveBeenCalledTimes(1);
 });
 
 test("accepts a recovery hash only from the recorded sender and nonce on the source chain", async () => {
@@ -175,7 +231,7 @@ test("finds a mined cancellation by sender and nonce after the original hash dis
 });
 
 test("does not submit after the connector or selection changes", async () => {
-    wallet.mockReturnValueOnce({ status: "connected", address: sender, chainId: chain.chainId, connector: { uid: "different" } });
+    wallet.mockReturnValueOnce({ accounts: [sender], chainId: chain.chainId, connector: { uid: "different" } });
     await expect(submitEvmBridge(lock, connector.uid, false, jest.fn())).rejects.toThrow(/changed/);
     await expect(submitEvmBridge(lock, connector.uid, false, () => {
         throw new Error("Changed selection");

@@ -4,6 +4,7 @@ import { asiLockResult, buildAsiBridgeLock, getAsiDeployTerms, getAsiLockStatus,
 import { asiNetworkMatches } from "./routes";
 import type { AsiBridgeChain, BridgeRoute, EvmBridgeChain } from "./routes";
 import type { SignedResult } from "@asichain/asi-wallet-sdk";
+import { parseNetworksEnv } from "config/networksEnv";
 
 const asi: AsiBridgeChain = {
     kind: "asi", key: "asi", label: "ASI Testnet", decimals: 18, routeId: 0,
@@ -16,6 +17,7 @@ const evm: EvmBridgeChain = {
 };
 const toEvm: BridgeRoute = { id: "asi:sepolia", environment: "public-testnet", apiBase: "/bridge-api", source: asi, destination: evm };
 const toAsi: BridgeRoute = { id: "sepolia:asi", environment: "public-testnet", apiBase: "/bridge-api", source: evm, destination: asi };
+const internalToAsi: BridgeRoute = { ...toAsi, environment: "internal-dev", apiBase: "/internal-bridge-api" };
 const evmHash = `0x${"12".repeat(32)}`;
 const asiDeployId = "ab".repeat(64);
 const guid = `0x${"34".repeat(32)}`;
@@ -80,6 +82,16 @@ test("validates the exact full-minimum v2 quote and fails closed on incompatible
     await expect(validateBridgeQuote(toEvm, BigInt(amount))).rejects.toThrow(/temporarily unavailable/);
 });
 
+test.each(["outbound", "inbound"])("requires an explicit ASI shard for %s bridge quotes", async (direction) => {
+    const unpinnedAsi = { ...asi, shardId: undefined };
+    const route = direction === "outbound"
+        ? { ...toEvm, source: unpinnedAsi }
+        : { ...toAsi, destination: unpinnedAsi };
+
+    await expect(validateBridgeQuote(route, 1n)).rejects.toThrow(/Configure the ASI shard/);
+    expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test("tracks older records by their actual transaction identifier and route", async () => {
     const valid = {
         source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,
@@ -93,33 +105,29 @@ test("tracks older records by their actual transaction identifier and route", as
     fetchMock.mockImplementation(async (path: string) => response({
         success: true, data: path.includes("/relayed?") ? [valid] : [],
     }));
-    await expect(getBridgeDelivery(toAsi, evmHash)).resolves.toEqual({
+    await expect(getBridgeDelivery(internalToAsi, evmHash)).resolves.toEqual({
         status: "delivered", destinationTx: asiDeployId,
     });
     expect(fetchMock.mock.calls[0][0]).toContain(`source_chain=${evm.routeId}`);
 });
 
-test("looks up the ACMP GUID and validates the message even when the explorer ID is absent", async () => {
-    const delivered = {
+test("uses only the public GUID route and waits for the source receipt before polling", async () => {
+    await expect(getBridgeDelivery(toAsi, evmHash)).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const message = {
         source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,
-        relay_tx_hash: asiDeployId, relayed: true,
     };
-    fetchMock.mockResolvedValueOnce(response({ success: true, data: delivered }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({
-        status: "delivered", destinationTx: asiDeployId,
-    });
-    expect(fetchMock.mock.calls[0][0]).toMatch(`/messages/${guid}`);
-    fetchMock.mockResolvedValueOnce(response({ success: true, data: { ...delivered, source_tx_hash: evmHash } }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
     fetchMock.mockResolvedValueOnce(response({ success: false }, 404))
-        .mockResolvedValueOnce(response({ success: true, data: [{
-            source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid,
-            source_chain_tx_id: evmHash, relay_tx_hash: asiDeployId,
-        }] }))
-        .mockResolvedValueOnce(response({ success: true, data: [] }));
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, source_tx_hash: evmHash } }))
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, status: "pending" } }))
+        .mockResolvedValueOnce(response({ success: false }, 502))
+        .mockResolvedValueOnce(response({ success: true, data: { ...message, relayed: true, relay_tx_hash: asiDeployId } }));
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toBeUndefined();
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "processing" });
+    await expect(getBridgeDelivery(toAsi, evmHash, guid)).rejects.toThrow(/unavailable/);
     await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(5).fill(`${toAsi.apiBase}/api/v2/messages/${guid}`));
 });
 
 test("finds a relay beyond 500 messages across bounded polls and checks recent relays each time", async () => {
@@ -137,18 +145,18 @@ test("finds a relay beyond 500 messages across bounded polls and checks recent r
     const scan = {};
     for (let poll = 0; poll < 4; poll++) {
         fetchMock.mockClear();
-        await expect(getBridgeDelivery(toAsi, evmHash, undefined, scan)).resolves.toBeUndefined();
+        await expect(getBridgeDelivery(internalToAsi, evmHash, undefined, scan)).resolves.toBeUndefined();
         expect(fetchMock).toHaveBeenCalledTimes(3);
         expect(fetchMock.mock.calls[0][0]).toContain("offset=0");
     }
-    await expect(getBridgeDelivery(toAsi, evmHash, undefined, scan)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    await expect(getBridgeDelivery(internalToAsi, evmHash, undefined, scan)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
 });
 
 test("fills a delivered GUID record's missing destination hash from the relay list", async () => {
     const message = { source_chain: evm.routeId, destination_chain: asi.routeId, source_tx_hash: guid, relayed: true };
     fetchMock.mockResolvedValueOnce(response({ success: true, data: message }))
         .mockResolvedValueOnce(response({ success: true, data: [{ ...message, relay_tx_hash: asiDeployId }] }));
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
+    await expect(getBridgeDelivery(internalToAsi, evmHash, guid)).resolves.toEqual({ status: "delivered", destinationTx: asiDeployId });
 });
 
 test.each([200, 502])("uses the relay list when the GUID endpoint is stale or unavailable (%s)", async (status) => {
@@ -162,7 +170,7 @@ test.each([200, 502])("uses the relay list when the GUID endpoint is stale or un
         }
         return response({ success: true, data: [] });
     });
-    await expect(getBridgeDelivery(toAsi, evmHash, guid)).resolves.toEqual({
+    await expect(getBridgeDelivery(internalToAsi, evmHash, guid)).resolves.toEqual({
         status: "delivered", destinationTx: asiDeployId,
     });
 });
@@ -181,12 +189,13 @@ test("only the built-in Native18 Rust testnet passes the bridge network guard", 
 
 const asiNodes = { validatorUrl: "https://validator.example", observerUrl: "https://observer.example" };
 
-function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice) {
+function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice,
+    validatorShard = "root", observerShard = validatorShard, maxPhloLimit: number | string = 20_000_000) {
     fetchMock.mockImplementation(async (path: string) => {
         const validator = path.startsWith(asiNodes.validatorUrl);
         return response({
-            networkId: "ASItestnet", shardId: "root", nativeTokenDecimals: 18,
-            minPhloPrice: validator ? validatorPrice : observerPrice, maxPhloLimit: 20_000_000,
+            networkId: "ASItestnet", shardId: validator ? validatorShard : observerShard, nativeTokenDecimals: 18,
+            minPhloPrice: validator ? validatorPrice : observerPrice, maxPhloLimit,
             isValidator: validator, isReadOnly: !validator,
         });
     });
@@ -195,16 +204,40 @@ function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice) {
 test("takes the fee from the correct network and builds a Native18 lock with a numeric minimum", async () => {
     serveAsiNodes("100000000000");
     await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toEqual({
-        price: 100_000_000_000n, limit: 20_000_000, fee: 2_000_000_000_000_000_000n,
+        shardId: "root", price: 100_000_000_000n, limit: 20_000_000, fee: 2_000_000_000_000_000_000n,
     });
     serveAsiNodes("1");
     await expect(getAsiDeployTerms(asiNodes, {
         ...asi, label: "ASI Internal Dev", networkId: "internal-dev", minPhloPrice: 1n,
-    })).resolves.toEqual({ price: 1n, limit: 20_000_000, fee: 20_000_000n });
-    expect(buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId)).toContain(
-        '(*deployId).toString().hexToBytes(), 1n',
-    );
+    })).resolves.toEqual({ shardId: "root", price: 1n, limit: 20_000_000, fee: 20_000_000n });
+    const term = buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId);
+    expect(term).toContain('@(_, Bridge) <- bridgeCh');
+    expect(term).toContain('@Bridge!("lockWithMinimum"');
+    expect(term).toContain('(*deployId).toString().hexToBytes(), 1n');
     expect(() => buildAsiBridgeLock(asi, 1n, "invalid", evm.routeId)).toThrow();
+});
+
+test("discovers a named shard from both nodes and enforces an optional route pin", async () => {
+    const route = { ...asi, shardId: undefined };
+    serveAsiNodes("100000000000", "100000000000", "named");
+    await expect(getAsiDeployTerms(asiNodes, route)).resolves.toMatchObject({ shardId: "named" });
+    await expect(getAsiDeployTerms(asiNodes, asi)).rejects.toThrow(/bridge deployment/);
+    serveAsiNodes("100000000000", "100000000000", "named", "other");
+    await expect(getAsiDeployTerms(asiNodes, route)).rejects.toThrow(/different shards/);
+});
+
+test("checks the wallet's configured shard alongside the bridge shard", async () => {
+    const network = { ...asiNodes, shardId: "named" };
+    await expect(getAsiDeployTerms(network, asi)).rejects.toThrow(/configured for different shards/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const route = { ...asi, shardId: undefined };
+    serveAsiNodes("100000000000");
+    await expect(getAsiDeployTerms(network, route)).rejects.toThrow(/bridge deployment/);
+});
+
+test("bounds a large validator limit before converting it to a number", async () => {
+    serveAsiNodes("100000000000", undefined, "root", "root", "9007199254740993");
+    await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toMatchObject({ limit: 5_000_000_000 });
 });
 
 test("rejects a validator or observer from the other deployment despite identical network IDs", async () => {
@@ -272,24 +305,51 @@ test("reports an unverified ASI outcome only after the observer finalized beyond
 
 test("selects independent bridge deployments based on the wallet network", () => {
     const previous = process.env;
+    const publicNetworkConfig = {
+        ValidatorURL: asiNodes.validatorUrl,
+        ReadOnlyURL: asiNodes.observerUrl,
+        IndexerURL: "https://indexer.example",
+        nodeApiProfile: "rust",
+        nativeTokenDecimals: 18,
+        shardId: "wallet-shard",
+        BridgeBackendURL: "https://public.example/bridge-api",
+    };
+    const networks = {
+        testnet: publicNetworkConfig,
+        "internal-dev": {
+            ...publicNetworkConfig,
+            ValidatorURL: "https://internal-validator.example",
+            BridgeBackendURL: "/internal-bridge-api",
+        },
+    };
+
     process.env = {
         ...previous,
-        REACT_APP_BRIDGE_API_BASE: "https://public.example/bridge-api",
+        NETWORKS: JSON.stringify(networks),
+        REACT_APP_BRIDGE_API_BASE: "https://legacy-public.example/bridge-api",
         REACT_APP_ASI_CHAIN_ID: "0",
+        REACT_APP_BRIDGE_ASI_SHARD_ID: " ",
         REACT_APP_ASI_BRIDGE_URI: asi.bridgeUri,
         REACT_APP_SEPOLIA_BRIDGE_ADDRESS: evm.bridge,
         REACT_APP_SEPOLIA_TOKEN_ADDRESS: evm.token,
         REACT_APP_BASE_SEPOLIA_BRIDGE_ADDRESS: evm.bridge,
         REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS: evm.token,
-        REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE: "/internal-bridge-api",
+        REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE: "https://legacy-internal.example/bridge-api",
         REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID: "0",
+        REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID: "internal-shard",
         REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI: "rho:id:internalfixture",
         REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_BRIDGE_ADDRESS: evm.token,
         REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS: evm.bridge,
     };
     try {
         jest.isolateModules(() => {
-            const { bridgeDeploymentForNetwork, bridgeRouteById, asiNetworkMatches: matches } = require("./routes");
+            const {
+                bridgeDeploymentForNetwork,
+                bridgeRouteById,
+                configuredBridgeNetworkIds,
+                asiNetworkMatches: matches,
+            } = require("./routes");
+            const { NETWORKS_CONFIG } = require("constants/networks");
             const network = {
                 id: "testnet", isDefault: true, nativeTokenDecimals: 18, nodeApiProfile: "rust",
                 ...asiNodes,
@@ -300,28 +360,71 @@ test("selects independent bridge deployments based on the wallet network", () =>
             ]);
             const internalNetwork = { ...network, id: "internal-dev" };
             const internal = bridgeDeploymentForNetwork(internalNetwork);
+
+            expect(configuredBridgeNetworkIds).toEqual(["testnet", "internal-dev"]);
             expect(internal.routes.map((route: BridgeRoute) => route.id)).toEqual([
                 "asi:baseSepolia", "baseSepolia:asi",
             ]);
             const route = bridgeRouteById("internal-dev", "asi:baseSepolia");
-            expect(route.apiBase).toBe("/internal-bridge-api");
+            expect(route.apiBase).toBe(networks["internal-dev"].BridgeBackendURL);
+            expect(NETWORKS_CONFIG["internal-dev"].BridgeBackendURL).toBeUndefined();
             expect(route.destination.bridge).toBe(evm.token);
-            expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n });
+            expect(route.source).toMatchObject({ bridgeUri: "rho:id:internalfixture", minPhloPrice: 1n, shardId: "internal-shard" });
             expect(matches(route.source, internalNetwork)).toBe(true);
             expect(matches(route.source, network)).toBe(false);
             expect(bridgeDeploymentForNetwork({ ...network, isDefault: false })).toBeUndefined();
             expect(bridgeDeploymentForNetwork({ ...network, id: "DevNet" })).toBeUndefined();
-            expect(bridgeRouteById("public-testnet", "asi:baseSepolia").apiBase).toBe("https://public.example/bridge-api");
+            expect(
+                bridgeRouteById("public-testnet", "asi:baseSepolia").apiBase,
+            ).toBe(publicNetworkConfig.BridgeBackendURL);
+            expect(bridgeRouteById("public-testnet", "asi:baseSepolia").source.shardId).toBe("wallet-shard");
         });
-        process.env.REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE = "";
+
+        process.env.NETWORKS = JSON.stringify({
+            ...networks,
+            "internal-dev": {
+                ...networks["internal-dev"],
+                BridgeBackendURL: undefined,
+            },
+        });
+
         jest.isolateModules(() => {
-            const { bridgeDeployments } = require("./routes");
+            const { bridgeDeployments, configuredBridgeNetworkIds } = require("./routes");
+
+            expect(configuredBridgeNetworkIds).toEqual(["testnet"]);
             expect(bridgeDeployments["internal-dev"].routes).toEqual([]);
             expect(bridgeDeployments["public-testnet"].routes).toHaveLength(4);
         });
     } finally {
         process.env = previous;
     }
+});
+
+test.each([
+    "https://bridge.example/api?mode=test",
+    "https://bridge.example/api?",
+    "https://bridge.example/api#section",
+    "https://bridge.example/api#",
+    "https://user:password@bridge.example/api",
+    "//bridge.example/api",
+])("reports an invalid bridge base in NETWORKS", (BridgeBackendURL) => {
+    const { networks, issues } = parseNetworksEnv(JSON.stringify({
+        testnet: {
+            ValidatorURL: asiNodes.validatorUrl,
+            ReadOnlyURL: asiNodes.observerUrl,
+            IndexerURL: "https://indexer.example",
+            nodeApiProfile: "rust",
+            nativeTokenDecimals: 18,
+            BridgeBackendURL,
+        },
+    }));
+
+    expect(networks[0].bridgeBackendUrl).toBeUndefined();
+    expect(issues).toEqual([{
+        level: "warning",
+        networkId: "testnet",
+        message: expect.stringContaining("BridgeBackendURL was ignored"),
+    }]);
 });
 
 test("does not reuse a public API configuration or delivery lookup for Internal Dev", async () => {

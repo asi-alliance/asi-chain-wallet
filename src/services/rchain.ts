@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from "axios";
-import { SignedResult } from "@asichain/asi-wallet-sdk";
+import type { SignedResult } from "@asichain/asi-wallet-sdk";
 
 
 export class RChainService {

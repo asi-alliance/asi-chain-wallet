@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { CustomNetworkCard } from "components/CustomNetworkCard";
 import { AppDispatch } from "store";
+import { SdkWalletService } from "sdk";
 import { selectCustomNetworks, selectNetworks } from "store/WalletsStore";
 import { addCustomNetwork } from "store/WalletsStore/thunks";
 import { Network } from "types/wallet";
@@ -144,7 +145,7 @@ export const Settings = (): ReactElement => {
             await dispatch(
                 addCustomNetwork({
                     name,
-                    config,
+                    config: SdkWalletService.toNetworkConfig(config),
                 }),
             ).unwrap();
 

@@ -1,5 +1,7 @@
 import { isAddress, zeroAddress } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
+import { readHttpUrl } from "config/bridgeUrls";
+import { NETWORKS } from "constants/networks";
 import type { Network } from "types/wallet";
 
 const DECIMALS = 18;
@@ -25,7 +27,7 @@ export interface AsiBridgeChain extends BaseBridgeChain {
     kind: "asi";
     networkId: string;
     bridgeUri: string;
-    shardId: string;
+    shardId?: string;
     minPhloPrice: bigint;
 }
 
@@ -63,26 +65,6 @@ export function isBridgeEvmAddress(value: string): value is `0x${string}` {
     return isAddress(value) && value.toLowerCase() !== zeroAddress;
 }
 
-function readHttpUrl(value?: string): string | undefined {
-    const input = value?.trim();
-    if (!input) return;
-    try {
-        const url = new URL(input);
-        if ((url.protocol === "https:" || url.protocol === "http:") &&
-            !url.username && !url.password && !url.search && !url.hash) {
-            return url.href.replace(/\/$/, "");
-        }
-    } catch {
-        return;
-    }
-}
-
-function readApiBase(value?: string): string | undefined {
-    const input = value?.trim();
-    if (input && /^\/(?!\/)[a-zA-Z0-9_/-]+$/.test(input)) return input.replace(/\/$/, "");
-    return readHttpUrl(input);
-}
-
 function evmChain(
     key: string,
     chain: typeof sepolia | typeof baseSepolia,
@@ -112,8 +94,11 @@ interface DeploymentSettings {
     baseSepoliaToken?: string;
 }
 
+const testnet = NETWORKS.find(({ id }) => id === asiDeployments["public-testnet"].networkId);
+const internalDev = NETWORKS.find(({ id }) => id === asiDeployments["internal-dev"].networkId);
+
 function createBridgeDeployment(environment: BridgeEnvironment, settings: DeploymentSettings): BridgeDeployment {
-    const apiBase = readApiBase(settings.apiBase);
+    const { apiBase } = settings;
     const asiRouteId = readRouteId(settings.asiRouteId);
     const bridgeUri = settings.asiBridgeUri?.trim();
     if (!apiBase || asiRouteId === undefined || !bridgeUri || !/^rho:id:[a-z0-9]+$/i.test(bridgeUri)) {
@@ -124,7 +109,7 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
     const asi: AsiBridgeChain = {
         kind: "asi", key: "asi", ...asiDeployments[environment], routeId: asiRouteId,
         decimals: DECIMALS, bridgeUri,
-        shardId: settings.asiShardId?.trim() || "root",
+        shardId: settings.asiShardId?.trim() || undefined,
         txUrl: explorer ? (id) => `${explorer}/transaction/${encodeURIComponent(id)}` : undefined,
     };
     const evmChains = [
@@ -142,10 +127,10 @@ function createBridgeDeployment(environment: BridgeEnvironment, settings: Deploy
 
 export const bridgeDeployments = {
     "public-testnet": createBridgeDeployment("public-testnet", {
-        apiBase: process.env.REACT_APP_BRIDGE_API_BASE,
+        apiBase: testnet?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID,
+        asiShardId: process.env.REACT_APP_BRIDGE_ASI_SHARD_ID?.trim() || testnet?.shardId,
         asiExplorerUrl: process.env.REACT_APP_BRIDGE_ASI_EXPLORER_URL,
         sepoliaBridge: process.env.REACT_APP_SEPOLIA_BRIDGE_ADDRESS,
         sepoliaToken: process.env.REACT_APP_SEPOLIA_TOKEN_ADDRESS,
@@ -153,10 +138,10 @@ export const bridgeDeployments = {
         baseSepoliaToken: process.env.REACT_APP_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
     "internal-dev": createBridgeDeployment("internal-dev", {
-        apiBase: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_API_BASE,
+        apiBase: internalDev?.bridgeBackendUrl,
         asiRouteId: process.env.REACT_APP_INTERNAL_DEV_ASI_CHAIN_ID,
         asiBridgeUri: process.env.REACT_APP_INTERNAL_DEV_ASI_BRIDGE_URI,
-        asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID,
+        asiShardId: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID?.trim() || internalDev?.shardId,
         asiExplorerUrl: process.env.REACT_APP_INTERNAL_DEV_BRIDGE_ASI_EXPLORER_URL,
         sepoliaBridge: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_BRIDGE_ADDRESS,
         sepoliaToken: process.env.REACT_APP_INTERNAL_DEV_SEPOLIA_TOKEN_ADDRESS,
@@ -164,6 +149,10 @@ export const bridgeDeployments = {
         baseSepoliaToken: process.env.REACT_APP_INTERNAL_DEV_BASE_SEPOLIA_TOKEN_ADDRESS,
     }),
 };
+
+export const configuredBridgeNetworkIds = Object.values(bridgeDeployments)
+    .filter(({ apiBase }) => !!apiBase)
+    .map(({ environment }) => asiDeployments[environment].networkId);
 
 export function bridgeDeploymentForNetwork(network: Network): BridgeDeployment | undefined {
     if (!network.isDefault) return;
@@ -183,7 +172,15 @@ export function asiNetworkMatches(chain: AsiBridgeChain, network: Network): bool
 
 export function routeBinding(route: BridgeRoute): string {
     return [route.source, route.destination].map((chain) => chain.kind === "asi"
-        ? `${chain.routeId}:${chain.decimals}:${chain.networkId}:${chain.shardId}:${chain.bridgeUri}`
+        ? `${chain.routeId}:${chain.decimals}:${chain.networkId}:${chain.shardId ?? ""}:${chain.bridgeUri}`
         : `${chain.routeId}:${chain.decimals}:${chain.chainId}:${chain.bridge.toLowerCase()}:${chain.token.toLowerCase()}`
     ).join("→");
+}
+
+export function withAsiShard(route: BridgeRoute, shardId: string): BridgeRoute {
+    return {
+        ...route,
+        source: route.source.kind === "asi" ? { ...route.source, shardId } : route.source,
+        destination: route.destination.kind === "asi" ? { ...route.destination, shardId } : route.destination,
+    };
 }
