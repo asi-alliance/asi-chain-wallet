@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useStore } from "react-redux";
 import { useAppDispatch } from "store/hooks";
 import { usePageVisible } from "hooks/usePageVisible";
 import { type PollableRead, useReadDeadline } from "hooks/useReadDeadline";
@@ -174,7 +173,7 @@ export const walletsApi = createApi({
                 const { wallet } = walletAndAccount;
                 const service = getWalletService(extra);
                 const key = getAccountKey({ accountId, networkRevision });
-                const owned = hasBalanceOwner(getState, key);
+                const owned = hasBalanceOwner(key);
                 const isCurrent = (): boolean => {
                     const state = (getState() as RootState).walletsStore;
                     return state.sessionRevision === sessionRevision &&
@@ -183,7 +182,7 @@ export const walletsApi = createApi({
                 const assertReadable = (sdkRevision = networkRevision): void => {
                     if (
                         signal.aborted ||
-                        (owned && !hasBalanceOwner(getState, key)) ||
+                        (owned && !hasBalanceOwner(key)) ||
                         (typeof document !== "undefined" && document.hidden) ||
                         !isCurrent() ||
                         sdkRevision !== networkRevision
@@ -364,7 +363,6 @@ export const useGetBalanceQuery = (
     args: IAccountQueryArgs | typeof skipToken,
     options?: IQueryOptions,
 ) => {
-    const store = useStore();
     const endpoint = walletsApi.endpoints.getBalance;
     const visible = usePageVisible();
     const read = endpoint.useQueryState(args, { skip: !visible && !options?.cacheOnly });
@@ -372,8 +370,8 @@ export const useGetBalanceQuery = (
     const subscription = useAccountSubscription(key, read, options?.pollingInterval);
     const activeKey = subscription.options.skip ? undefined : key;
     useEffect(() => {
-        if (activeKey) return retainBalance(store.getState, activeKey);
-    }, [store, activeKey]);
+        if (activeKey) return retainBalance(activeKey);
+    }, [activeKey]);
     const { refetch } = endpoint.useQuerySubscription(args, subscription.options);
     return useAccountQueryResult(read, subscription, refetch);
 };

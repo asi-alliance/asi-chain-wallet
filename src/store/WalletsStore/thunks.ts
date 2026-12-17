@@ -815,8 +815,8 @@ export const checkWalletUnlocked =
         walletService.isWalletUnlocked(walletId);
 
 export const refreshBalanceOnce = (args: IAccountQueryArgs): TAppThunk<Promise<void>> =>
-    async (dispatch, getState) => {
-        const release = retainBalance(getState, getAccountKey(args));
+    async (dispatch) => {
+        const release = retainBalance(getAccountKey(args));
         try {
             // Create missing entries, then detach so invalidation only
             // refetches for mounted views.
@@ -867,7 +867,7 @@ export const refreshAccountBalances = (): TAppThunk<Promise<void>> =>
         // A selection can start a row's read before a worker reaches it.
         // Keep that read alive for the batch even if the view then unmounts.
         const releases = accounts.map(({ id }) =>
-            retainBalance(getState, getAccountKey({ accountId: id, networkRevision })),
+            retainBalance(getAccountKey({ accountId: id, networkRevision })),
         );
         try {
             await Promise.all(Array.from({ length: MAX_BALANCE_READS }, worker));

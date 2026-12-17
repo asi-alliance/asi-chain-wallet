@@ -63,7 +63,7 @@ export const useBalancePreview = (
         const cached = endpoint.select(args)(state);
         if (cached.data !== undefined || (cached.isError && !retryInterruptedRead({ endpointState: cached }))) return;
 
-        const release = retainBalance(store.getState, key);
+        const release = retainBalance(key);
         const request = dispatch(endpoint.initiate(args));
         return () => {
             request.unsubscribe();

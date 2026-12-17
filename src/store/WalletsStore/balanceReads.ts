@@ -6,19 +6,16 @@ export const withBalanceSlot = createConcurrencyLimiter(MAX_BALANCE_READS);
 
 // RTK unsubscribes on navigation without cancelling an in-flight query.
 // A view or an explicit refresh can own a read while it waits for a slot
-// or the Bridge journal. Scope ownership to the store and the cache key.
-const owners = new WeakMap<object, Map<string, number>>();
+// or the Bridge journal. Count owners per account and network revision.
+const owners = new Map<string, number>();
 
-export const retainBalance = (store: object, key: string) => {
-    const counts = owners.get(store) ?? new Map<string, number>();
-    owners.set(store, counts);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+export const retainBalance = (key: string) => {
+    owners.set(key, (owners.get(key) ?? 0) + 1);
     return () => {
-        const count = counts.get(key) ?? 0;
-        if (count <= 1) counts.delete(key);
-        else counts.set(key, count - 1);
+        const count = owners.get(key) ?? 0;
+        if (count <= 1) owners.delete(key);
+        else owners.set(key, count - 1);
     };
 };
 
-export const hasBalanceOwner = (store: object, key: string) =>
-    owners.get(store)?.has(key) ?? false;
+export const hasBalanceOwner = (key: string) => owners.has(key);
