@@ -54,7 +54,7 @@ import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import { MAX_BALANCE_READS, retainBalance } from "./balanceReads";
-import { getAccountKey, IAccountQueryArgs, invalidateAccountReads, walletsApi } from "./api";
+import { getAccountKey, IAccountQueryArgs, invalidateAccountReads, walletsApi, WalletsApiTags } from "./api";
 import {
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
@@ -706,9 +706,13 @@ export const bridgeLock = ({
     }
 
     const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId);
+    const revision = getState().walletsStore.networkGeneration;
     const signed = await walletService.signBridgeDeploy(network.id, {
         walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
-    }, password);
+    }, password).finally(() => {
+        // Signing can replace the SDK session even on the same network or on failure.
+        dispatch(walletsApi.util.invalidateTags([{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }]));
+    });
     assertCurrent();
     const deployId = normalizeTxId("asi", signed.signature);
     if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||

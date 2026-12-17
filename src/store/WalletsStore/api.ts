@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
-import { useAppSelector } from "store/hooks";
+import { useAppDispatch } from "store/hooks";
 import { usePageVisible } from "hooks/usePageVisible";
 import { type PollableRead, useReadDeadline } from "hooks/useReadDeadline";
 import { createApi, fakeBaseQuery, skipToken } from "@reduxjs/toolkit/query/react";
@@ -32,6 +32,7 @@ export enum WalletsApiTags {
     BALANCE = "Balance",
     HISTORY = "History",
     READ = "Read",
+    PHLO_TERMS = "PhloTerms",
 }
 
 export type THistorySourceFilter = "all" | THistorySource;
@@ -111,6 +112,7 @@ export const walletsApi = createApi({
             }),
         }),
         getPhloTerms: build.query<IPhloTerms, number>({
+            providesTags: (_result, _error, revision) => [{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }],
             queryFn: async (phloTermsRevision, { getState, extra }) => {
                 try {
                     const { walletsStore } = getState() as {
@@ -300,14 +302,17 @@ export const useGetObserverStatusQuery = (args: { observerUrl: string; networkRe
 
 export const useGetPhloTermsQuery = (revision: number | typeof skipToken) => {
     const visible = usePageVisible();
-    const session = useAppSelector((state) => state.walletsStore.sessionRevision);
-    const key = revision === skipToken ? undefined : `${session}:${revision}`;
-    const [activeKey, setActiveKey] = useState<string>();
-    // Keep this non-polling subscription across tab switches, including errors.
-    // A new screen may see a different SDK session even on the same network.
-    const skip = !visible && key !== activeKey;
-    useEffect(() => setActiveKey(skip ? undefined : key), [key, skip]);
-    return walletsApi.useGetPhloTermsQuery(revision, { skip, refetchOnMountOrArgChange: true });
+    const endpoint = walletsApi.endpoints.getPhloTerms;
+    const dispatch = useAppDispatch();
+    const read = endpoint.useQueryState(revision, { skip: !visible });
+    // RTK retries failed queries on resubscription. Leave retries to the button.
+    endpoint.useQuerySubscription(revision, { skip: !visible || read.isError });
+    const refetch = () => {
+        if (visible && revision !== skipToken) {
+            return dispatch(endpoint.initiate(revision, { forceRefetch: true, subscribe: false }));
+        }
+    };
+    return { ...read, refetch };
 };
 
 // A failed read may have no successful timestamp, or a stale one. RTK

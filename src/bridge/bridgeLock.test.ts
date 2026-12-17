@@ -1,7 +1,7 @@
 import { configureStore, Middleware } from "@reduxjs/toolkit";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
 import walletsStore, { selectSelectedNetworkRevision } from "store/WalletsStore";
-import { invalidateAccountReads, walletsApi } from "store/WalletsStore/api";
+import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
 import { bridgeLock } from "store/WalletsStore/thunks";
 
 jest.mock("./routes", () => ({
@@ -25,8 +25,10 @@ jest.mock("./activity", () => ({
     updateBridgeTransfer: async () => true,
 }));
 
-test("a refused ASI lock invalidates once on preparation and once on release", async () => {
+test("ASI signing expires cached fees and a refused lock refreshes balances on preparation and release", async () => {
     const walletService = {
+        getActiveNetwork: () => initial.selectedNetwork,
+        getPhloTerms: async () => ({ minPhloPrice: "1", maxPhloLimit: null, transferGasReserve: "1" }),
         getAvailableBalance: async () => "100",
         signBridgeDeploy: async () => ({ signature: "mock", data: { shardId: "root", phloLimit: 1, phloPrice: "1" } }),
         addTransactionReservation: async () => ({ id: "reservation" }),
@@ -39,7 +41,7 @@ test("a refused ASI lock invalidates once on preparation and once on release", a
         return next(action);
     };
     const store = configureStore({
-        reducer: { walletsStore, auth: () => ({ activeSignerId: "signer" }) },
+        reducer: { walletsStore, walletsApi: walletsApi.reducer, auth: () => ({ activeSignerId: "signer" }) },
         preloadedState: {
             walletsStore: {
                 ...initial, selectedAccountId: "account",
@@ -49,8 +51,13 @@ test("a refused ASI lock invalidates once on preparation and once on release", a
                 }],
             },
         },
-        middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService } } }).concat(recordReads),
+        middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService } } }).concat(recordReads, walletsApi.middleware),
     });
+    const terms = walletsApi.endpoints.getPhloTerms;
+    const request = store.dispatch(terms.initiate(0));
+    await request.unwrap();
+    request.unsubscribe();
+    expect(terms.select(0)(store.getState()).isSuccess).toBe(true);
     const networkRevision = selectSelectedNetworkRevision(store.getState());
     const lock = bridgeLock({
         walletId: "wallet", accountId: "account", networkRevision,
@@ -58,7 +65,11 @@ test("a refused ASI lock invalidates once on preparation and once on release", a
         terms: { shardId: "root", limit: 1, price: 1n, fee: 1n }, assertSelection: () => undefined,
     });
     await expect(store.dispatch(lock)).rejects.toThrow("refused");
+    expect(terms.select(0)(store.getState()).isUninitialized).toBe(true);
     expect(walletService.removeTransactionReservation).toHaveBeenCalledWith("wallet", "reservation");
     const refresh = invalidateAccountReads("account", networkRevision);
-    expect(invalidations).toEqual([refresh, refresh]);
+    expect(invalidations).toEqual([
+        walletsApi.util.invalidateTags([{ type: WalletsApiTags.PHLO_TERMS, id: String(initial.networkGeneration) }]),
+        refresh, refresh,
+    ]);
 });

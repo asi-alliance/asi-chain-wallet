@@ -16,7 +16,7 @@ import theme from "store/themeSlice";
 import walletsStore from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
-import { invalidateAccountReads, walletsApi } from "store/WalletsStore/api";
+import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
 import { selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Deploy } from "pages/Deploy";
 import { Send } from "pages/Send";
@@ -629,33 +629,47 @@ test("returning to the original network does not restart a stopped bulk refresh"
     expect(attempts(balance)).toBe(4);
 });
 
-test("Send and Deploy check terms on entry, but tab switches do not retry failed terms", async () => {
+test("Send and Deploy reuse terms for the same revision, but tab switches do not retry failed terms", async () => {
     const url = "https://validator.invalid/api/status";
-    const { store, network, navigate } = await mount(1, <Send />);
+    const { store, network, navigate, settle } = await mount(1, <Send />);
     await navigate(<Dashboard />);
     await navigate(<Deploy />);
     await navigate(<Send />);
-    expect(attempts(url)).toBe(3);
+    expect(attempts(url)).toBe(1);
     await visibility(true);
     await act(async () => {
         store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, validatorUrl: "https://next.invalid" } });
     });
-    expect(attempts(url)).toBe(3);
+    expect(attempts(url)).toBe(1);
     transport.mockImplementation(async path => {
         if (path === url) throw new Error("429");
         return { ok: true };
     });
     await visibility(false);
-    expect(attempts(url)).toBe(4);
+    expect(attempts(url)).toBe(2);
     for (let i = 0; i < 3; i++) {
         await visibility(true);
         await visibility(false);
     }
-    expect(attempts(url)).toBe(4);
+    expect(attempts(url)).toBe(2);
     transport.mockResolvedValue({ ok: true });
-    await navigate(<Dashboard />);
-    await navigate(<Send />);
-    expect(attempts(url)).toBe(5);
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading transfer fee" }));
+    await settle();
+    expect(attempts(url)).toBe(3);
+    await navigate(<Deploy />);
+    expect(attempts(url)).toBe(3);
+});
+
+test("hidden Send defers invalidated terms until the tab is visible", async () => {
+    const url = "https://validator.invalid/api/status";
+    const { store } = await mount(1, <Send />);
+    await visibility(true);
+    await act(async () => {
+        store.dispatch(walletsApi.util.invalidateTags([WalletsApiTags.PHLO_TERMS]));
+    });
+    expect(attempts(url)).toBe(1);
+    await visibility(false);
+    expect(attempts(url)).toBe(2);
 });
 
 const card = (id: number) => screen.getByTestId("account-card-" + id);
