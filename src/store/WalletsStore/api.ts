@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
-import { usePageVisible, useVisibleSubscription } from "hooks/usePageVisible";
+import { useAppSelector } from "store/hooks";
+import { usePageVisible } from "hooks/usePageVisible";
+import { type PollableRead, useReadDeadline } from "hooks/useReadDeadline";
 import { createApi, fakeBaseQuery, skipToken } from "@reduxjs/toolkit/query/react";
 import {
     ITransactionsHistoryOptions,
@@ -8,7 +10,7 @@ import {
 } from "@asichain/asi-wallet-sdk";
 import {
     ACCOUNT_REFETCH_SECONDS,
-    NETWORK_STATUS_INTERVAL_SECONDS,
+    NETWORK_STATUS_INTERVAL_MS,
     UNUSED_CACHE_SECONDS,
 } from "constants/polling";
 import { NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
@@ -67,7 +69,7 @@ export const getReadTag = (args: IAccountQueryArgs | IHistoryQueryArgs) => ({
 const READ_INTERRUPTED = "The wallet read was interrupted";
 
 // Only local context changes bypass the mount threshold, never transport errors.
-const retryInterruptedRead = ({ endpointState }: { endpointState?: { error?: unknown } }) =>
+export const retryInterruptedRead = ({ endpointState }: { endpointState?: { error?: unknown } }) =>
     endpointState?.error === NETWORK_CONFIGURATION_CHANGED_ERROR ||
     endpointState?.error === READ_INTERRUPTED;
 
@@ -103,19 +105,10 @@ export const walletsApi = createApi({
     keepUnusedDataFor: UNUSED_CACHE_SECONDS,
     endpoints: (build) => ({
         getObserverStatus: build.query<boolean, { observerUrl: string; networkRevision: string }>({
-            queryFn: async ({ observerUrl }) => {
-                if (!observerUrl) return { data: false };
-                try {
-                    const response = await fetch(observerUrl + "/api/status", {
-                        method: "GET",
-                        headers: { Accept: "application/json" },
-                        signal: AbortSignal.timeout(5000),
-                    });
-                    return { data: response.ok };
-                } catch {
-                    return { data: false };
-                }
-            },
+            keepUnusedDataFor: NETWORK_STATUS_INTERVAL_MS / 1000,
+            queryFn: async ({ observerUrl }, { extra }) => ({
+                data: await getWalletService(extra).getObserverStatus(observerUrl),
+            }),
         }),
         getPhloTerms: build.query<IPhloTerms, number>({
             queryFn: async (phloTermsRevision, { getState, extra }) => {
@@ -126,7 +119,7 @@ export const walletsApi = createApi({
                     const walletService = getWalletService(extra);
 
                     if (
-                        walletsStore.phloTermsRevision !== phloTermsRevision ||
+                        walletsStore.networkGeneration !== phloTermsRevision ||
                         getNetworkRevision(walletsStore.selectedNetwork) !==
                             getNetworkRevision(walletService.getActiveNetwork())
                     ) {
@@ -140,8 +133,7 @@ export const walletsApi = createApi({
                         walletsStore: WalletStoreState;
                     };
 
-                    return currentState.walletsStore.phloTermsRevision ===
-                        phloTermsRevision
+                    return currentState.walletsStore.networkGeneration === phloTermsRevision
                         ? { data: phloTerms }
                         : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 } catch (error: unknown) {
@@ -299,49 +291,23 @@ export const walletsApi = createApi({
 
 export const { useLazyGetBalanceQuery } = walletsApi;
 
-interface PollableRead {
-    isUninitialized: boolean;
-    isFetching: boolean;
-    isError: boolean;
-    requestId?: string;
-    fulfilledTimeStamp?: number;
-    startedTimeStamp?: number;
-    refetch: () => unknown;
-}
-
-// RTK starts a full polling interval on resubscription. Preserve the
-// previous deadline on a short tab switch, even after repeated switches.
-const useReadDeadline = (read: PollableRead, intervalMs?: number) => {
-    const { isUninitialized, isFetching, requestId, refetch } = read;
-    const lastRead = read.isError ? read.startedTimeStamp : read.fulfilledTimeStamp;
-    useEffect(() => {
-        if (!intervalMs || isUninitialized || isFetching) return;
-        const delay = lastRead === undefined ? intervalMs : lastRead + intervalMs - Date.now();
-        const refresh = () => {
-            if (!document.hidden) refetch();
-        };
-        if (delay <= 0) {
-            refresh();
-            return;
-        }
-        const timer = window.setTimeout(refresh, delay);
-        return () => window.clearTimeout(timer);
-    }, [intervalMs, isUninitialized, isFetching, requestId, lastRead, refetch]);
-};
-
 export const useGetObserverStatusQuery = (args: { observerUrl: string; networkRevision: string }) => {
-    const { visible, skip } = useVisibleSubscription(args.networkRevision);
-    const status = walletsApi.useGetObserverStatusQuery(args, { skip });
-    useReadDeadline(status, visible ? NETWORK_STATUS_INTERVAL_SECONDS * 1000 : undefined);
+    const visible = usePageVisible();
+    const status = walletsApi.useGetObserverStatusQuery(args, { skip: !visible });
+    useReadDeadline(status, visible ? NETWORK_STATUS_INTERVAL_MS : undefined);
     return status;
 };
 
 export const useGetPhloTermsQuery = (revision: number | typeof skipToken) => {
-    const { skip } = useVisibleSubscription(revision);
-    return walletsApi.useGetPhloTermsQuery(revision, {
-        skip,
-        refetchOnMountOrArgChange: true,
-    });
+    const visible = usePageVisible();
+    const session = useAppSelector((state) => state.walletsStore.sessionRevision);
+    const key = revision === skipToken ? undefined : `${session}:${revision}`;
+    const [activeKey, setActiveKey] = useState<string>();
+    // Keep this non-polling subscription across tab switches, including errors.
+    // A new screen may see a different SDK session even on the same network.
+    const skip = !visible && key !== activeKey;
+    useEffect(() => setActiveKey(skip ? undefined : key), [key, skip]);
+    return walletsApi.useGetPhloTermsQuery(revision, { skip, refetchOnMountOrArgChange: true });
 };
 
 // A failed read may have no successful timestamp, or a stale one. RTK
@@ -370,9 +336,28 @@ const useAccountSubscription = (
     };
 };
 
+const useAccountQueryResult = <
+    T extends Omit<PollableRead, "refetch">,
+    TRefetch extends PollableRead["refetch"],
+>(
+    read: T,
+    subscription: ReturnType<typeof useAccountSubscription>,
+    refetch: TRefetch,
+) => {
+    const result = { ...read, refetch: subscription.resume ?? refetch };
+    useReadDeadline(result, subscription.poll);
+    return result;
+};
+
+export interface IQueryOptions {
+    pollingInterval?: number;
+    // Read cached data without subscribing, even when a polling interval is set.
+    cacheOnly?: boolean;
+}
+
 export const useGetBalanceQuery = (
     args: IAccountQueryArgs | typeof skipToken,
-    options?: { pollingInterval?: number; cacheOnly?: boolean },
+    options?: IQueryOptions,
 ) => {
     const store = useStore();
     const endpoint = walletsApi.endpoints.getBalance;
@@ -385,9 +370,7 @@ export const useGetBalanceQuery = (
         if (activeKey) return retainBalance(store.getState, activeKey);
     }, [store, activeKey]);
     const { refetch } = endpoint.useQuerySubscription(args, subscription.options);
-    const result = { ...read, refetch: subscription.resume ?? refetch };
-    useReadDeadline(result, subscription.poll);
-    return result;
+    return useAccountQueryResult(read, subscription, refetch);
 };
 
 export const useGetTransactionHistoryQuery = (
@@ -400,9 +383,7 @@ export const useGetTransactionHistoryQuery = (
     const key = !visible || args === skipToken ? undefined : getReadTag(args).id;
     const subscription = useAccountSubscription(key, read, options.pollingInterval);
     const { refetch } = endpoint.useQuerySubscription(args, subscription.options);
-    const result = { ...read, refetch: subscription.resume ?? refetch };
-    useReadDeadline(result, subscription.poll);
-    return result;
+    return useAccountQueryResult(read, subscription, refetch);
 };
 
 // Older Bridge journal entries only identify the account.

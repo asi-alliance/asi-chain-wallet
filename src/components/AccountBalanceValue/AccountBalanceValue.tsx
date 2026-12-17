@@ -7,7 +7,7 @@ import {
     formatBalanceExact,
 } from "utils/balanceUtils";
 import { selectSelectedNetworkRevision } from "store/WalletsStore";
-import { walletsApi } from "store/WalletsStore/api";
+import { useGetBalanceQuery } from "store/WalletsStore/api";
 
 const LoadingSpinner = styled.span`
     display: inline-block;
@@ -36,10 +36,7 @@ export const AccountBalanceValue = ({
 }: IAccountBalanceValueProps): ReactElement => {
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const { currentData: balance, isFetching, fulfilledTimeStamp } =
-        walletsApi.endpoints.getBalance.useQueryState({
-            accountId,
-            networkRevision,
-        });
+        useGetBalanceQuery({ accountId, networkRevision }, { cacheOnly: true });
 
     return (
         <>

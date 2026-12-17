@@ -41,6 +41,7 @@ import {
     Transaction,
     TUnsubscribe,
     TTransactionReservationRequest,
+    ValidatorClient,
     Wallet,
 } from "@asichain/asi-wallet-sdk";
 import { asiBridgeSourceKey, BridgeTransfer, readPendingBridgeSource, withBridgeSourceLock } from "bridge/activity";
@@ -478,6 +479,20 @@ export class SdkWalletService {
         return this.requireClient().setNetwork(networkId);
     }
 
+    public async getObserverStatus(observerUrl: string): Promise<boolean> {
+        if (!observerUrl) return false;
+        try {
+            const observer = new ValidatorClient({
+                baseUrl: observerUrl,
+                axiosConfig: { timeout: 5000 },
+            });
+            await observer.getApiStatus();
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     public async getBalance(address: string): Promise<string> {
         const client = this.requireClient();
         const { nativeTokenDecimals } = client.getCurrentNetwork().config;
@@ -495,6 +510,8 @@ export class SdkWalletService {
         const network = client.getCurrentNetwork();
         const revision = getNetworkRevision(SdkWalletService.mapNetwork(network));
         const sourceKey = this.getBridgeSourceKey(client, network, walletId, accountId);
+        // An unresolved ASI lock can outlive its SDK reservation. The journal
+        // keeps that amount unavailable until the source outcome is known.
         const pending = sourceKey ? await readPendingBridgeSource(sourceKey) : [];
 
         // The SDK resolves its network at call time, after the journal await.

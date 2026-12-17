@@ -835,7 +835,7 @@ export const refreshAccountBalances = (): TAppThunk<Promise<void>> =>
                     document.hidden ||
                     current.walletsStore.sessionRevision !== state.walletsStore.sessionRevision ||
                     selectActiveWallet(current)?.id !== wallet.id ||
-                    selectSelectedNetworkRevision(current) !== networkRevision
+                    current.walletsStore.networkGeneration !== state.walletsStore.networkGeneration
                 ) {
                     return;
                 }

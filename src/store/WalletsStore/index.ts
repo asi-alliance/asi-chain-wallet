@@ -54,7 +54,7 @@ const initialState: WalletStoreState = {
     networks: [...NETWORKS],
     selectedNetwork: getInitialNetwork(),
     sessionRevision: 0,
-    phloTermsRevision: 0,
+    networkGeneration: 0,
     deployWatches: {},
     balanceRefreshRequests: {},
     isLoading: false,
@@ -63,7 +63,7 @@ const initialState: WalletStoreState = {
 
 const setSelectedNetwork = (state: WalletStoreState, network: Network): void => {
     if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(network)) {
-        state.phloTermsRevision += 1;
+        state.networkGeneration += 1;
     }
     state.selectedNetwork = network;
 };
@@ -268,7 +268,7 @@ const walletsStoreSlice = createSlice({
 
                     if (state.selectedNetwork.id === updatedNetwork.id) {
                         state.selectedNetwork = updatedNetwork;
-                        state.phloTermsRevision += 1;
+                        state.networkGeneration += 1;
                     }
                 },
             )
@@ -408,7 +408,7 @@ export const selectSelectedNetworkRevision = createSelector(
     getNetworkRevision,
 );
 export const selectPhloTermsRevision = (state: RootState): number =>
-    state.walletsStore.phloTermsRevision;
+    state.walletsStore.networkGeneration;
 export const selectIsNetworkSettingsLocked = (
     state: RootState,
     networkId: NetworkId,

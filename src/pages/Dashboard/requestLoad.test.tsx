@@ -1,3 +1,5 @@
+import axios from "axios";
+import { SdkWalletService } from "sdk";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
@@ -15,15 +17,18 @@ import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi } from "store/WalletsStore/api";
 import { selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
+import { Deploy } from "pages/Deploy";
 import { Send } from "pages/Send";
 import { Layout } from "components/Layout";
 import { Accounts } from "pages/Accounts";
 import { History } from "pages/History";
 import { Dashboard } from "./Dashboard";
 
+jest.mock("components/DeployProModeWidget", () => ({ DeployProModeWidget: () => null }));
+
 const originalFetch = global.fetch;
 const originalMedia = window.matchMedia;
-const timeout = AbortSignal.timeout;
+const originalAdapter = axios.defaults.adapter;
 const observer = "https://observer.invalid";
 const balance = observer + "/api/explore-deploy";
 const status = observer + "/api/status";
@@ -36,7 +41,10 @@ beforeEach(() => {
     window.matchMedia = jest.fn().mockReturnValue({
         matches: false, addEventListener: jest.fn(), removeEventListener: jest.fn(),
     });
-    AbortSignal.timeout = () => new AbortController().signal;
+    axios.defaults.adapter = async (config) => {
+        await transport(axios.getUri(config), config);
+        return { config, data: false, status: 200, statusText: "OK", headers: {} };
+    };
     global.fetch = transport.mockResolvedValue({ ok: true });
 });
 
@@ -44,7 +52,7 @@ afterEach(() => {
     jest.useRealTimers();
     global.fetch = originalFetch;
     window.matchMedia = originalMedia;
-    AbortSignal.timeout = timeout;
+    axios.defaults.adapter = originalAdapter;
     jest.restoreAllMocks();
 });
 
@@ -61,10 +69,11 @@ const mount = async (count: number, page = <Dashboard />) => {
         address: "1111" + String(index).padStart(48, "2"), publicKey: "test",
     }));
     const walletService = {
+        getObserverStatus: SdkWalletService.prototype.getObserverStatus,
         getActiveNetwork: (): typeof network => store.getState().walletsStore.selectedNetwork,
         getPhloTerms: async () => {
             await fetch("https://validator.invalid/api/status");
-            return { transferGasReserve: "1" };
+            return { minPhloPrice: "1", maxPhloLimit: null, transferGasReserve: "1" };
         },
         closeSession: jest.fn(),
         transfer: async () => ({ deployId: "test", subscribe: jest.fn() }),
@@ -576,4 +585,71 @@ test("leaving Accounts keeps a queued selection needed by the manual batch", asy
     await resume();
     await navigation;
     expect(attempts(balance)).toBe(5);
+});
+
+test("observer status uses the supplied host, a five-second timeout and HTTP success", async () => {
+    const service = new SdkWalletService();
+    expect(await service.getObserverStatus("")).toBe(false);
+    expect(transport).not.toHaveBeenCalled();
+    expect(await service.getObserverStatus(observer)).toBe(true);
+    expect(transport).toHaveBeenCalledWith(status, expect.objectContaining({ method: "get", timeout: 5000 }));
+    for (const error of ["timeout", "offline"]) {
+        transport.mockRejectedValueOnce(new Error(error));
+        expect(await service.getObserverStatus(observer)).toBe(false);
+    }
+});
+
+test.each([150_000, 301_000])("observer keeps its original deadline across %i ms hidden", async (ms) => {
+    await mount(1, <Accounts />);
+    await visibility(true);
+    await advance(ms);
+    expect(attempts(status)).toBe(1);
+    await visibility(false);
+    expect(attempts(status)).toBe(ms < 300_000 ? 1 : 2);
+    await advance(Math.max(0, 300_000 - ms));
+    expect(attempts(status)).toBe(2);
+});
+
+test("returning to the original network does not restart a stopped bulk refresh", async () => {
+    const { store, network, settle } = await mount(10, <Accounts />);
+    const pending = Array.from({ length: 3 }, holdNextRead);
+    fireEvent.click(screen.getByTitle("Refresh Balances"));
+    expect(attempts(balance)).toBe(4);
+    for (const observerUrl of ["https://other.invalid", observer]) {
+        await act(async () => {
+            store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+        });
+    }
+    for (const finish of pending) await finish();
+    await settle();
+    expect(attempts(balance)).toBe(4);
+});
+
+test("Send and Deploy check terms on entry, but tab switches do not retry failed terms", async () => {
+    const url = "https://validator.invalid/api/status";
+    const { store, network, navigate } = await mount(1, <Send />);
+    await navigate(<Dashboard />);
+    await navigate(<Deploy />);
+    await navigate(<Send />);
+    expect(attempts(url)).toBe(3);
+    await visibility(true);
+    await act(async () => {
+        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, validatorUrl: "https://next.invalid" } });
+    });
+    expect(attempts(url)).toBe(3);
+    transport.mockImplementation(async path => {
+        if (path === url) throw new Error("429");
+        return { ok: true };
+    });
+    await visibility(false);
+    expect(attempts(url)).toBe(4);
+    for (let i = 0; i < 3; i++) {
+        await visibility(true);
+        await visibility(false);
+    }
+    expect(attempts(url)).toBe(4);
+    transport.mockResolvedValue({ ok: true });
+    await navigate(<Dashboard />);
+    await navigate(<Send />);
+    expect(attempts(url)).toBe(5);
 });

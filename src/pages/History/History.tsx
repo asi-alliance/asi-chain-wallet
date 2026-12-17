@@ -23,7 +23,7 @@ import {
 import { Transaction } from "types/transactions";
 import { DownloadIcon } from "components/Icons";
 import { AccountSelector } from "components/AccountSelector";
-import { HISTORY_INTERVAL_SECONDS } from "constants/polling";
+import { HISTORY_INTERVAL_MS } from "constants/polling";
 import { useHistoryFilters, useMediaQuery, useScreen } from "hooks";
 import { FilterLabel } from "styles/sharedStyledComponents";
 import { HistoryFilter } from "./components/HistoryFilter";
@@ -240,7 +240,7 @@ export const History: React.FC = () => {
         isError,
         fulfilledTimeStamp,
     } = useGetTransactionHistoryQuery(historyArgs, {
-        pollingInterval: HISTORY_INTERVAL_SECONDS * 1000,
+        pollingInterval: HISTORY_INTERVAL_MS,
     });
 
     const hasLoadedTransactions = transactions !== EMPTY_TRANSACTIONS;
@@ -287,7 +287,7 @@ export const History: React.FC = () => {
                     <RefreshText>
                         <RefreshTextLine>
                             Auto-refresh: every{" "}
-                            {HISTORY_INTERVAL_SECONDS}s
+                            {HISTORY_INTERVAL_MS / 1000}s
                         </RefreshTextLine>
                         <RefreshTextLine>
                             {isFetching && <RefreshSpinner aria-hidden="true" />}
