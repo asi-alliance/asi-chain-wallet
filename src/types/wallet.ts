@@ -75,7 +75,6 @@ export interface WalletStoreState {
     // Unlike the cache key, this changes even when switching A → B → A.
     networkGeneration: number;
     deployWatches: Record<string, IDeployWatchState>;
-    balanceInvalidations: Record<string, number>;
     balanceRefreshRequests: Record<string, string | null | undefined>;
     isLoading: boolean;
     isInitialLoadComplete: boolean;

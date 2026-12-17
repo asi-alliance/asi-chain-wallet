@@ -69,7 +69,7 @@ export const getReadTag = (args: IAccountQueryArgs | IHistoryQueryArgs) => ({
 const READ_INTERRUPTED = "The wallet read was interrupted";
 
 // Only local context changes bypass the mount threshold, never transport errors.
-export const retryInterruptedRead = ({ endpointState }: { endpointState?: { error?: unknown } }) =>
+const retryInterruptedRead = ({ endpointState }: { endpointState?: { error?: unknown } }) =>
     endpointState?.error === NETWORK_CONFIGURATION_CHANGED_ERROR ||
     endpointState?.error === READ_INTERRUPTED;
 
@@ -361,19 +361,29 @@ export interface IQueryOptions {
 
 export const useGetBalanceQuery = (
     args: IAccountQueryArgs | typeof skipToken,
-    options?: IQueryOptions,
+    options?: IQueryOptions & { previewVisible?: boolean },
 ) => {
     const endpoint = walletsApi.endpoints.getBalance;
     const visible = usePageVisible();
-    const read = endpoint.useQueryState(args, { skip: !visible && !options?.cacheOnly });
-    const key = !visible || args === skipToken || options?.cacheOnly ? undefined : getAccountKey(args);
-    const subscription = useAccountSubscription(key, read, options?.pollingInterval);
+    const preview = options?.previewVisible !== undefined;
+    const cacheOnly = options?.cacheOnly || options?.previewVisible === false;
+    const read = endpoint.useQueryState(args, { skip: !visible && !cacheOnly });
+    // Cards reuse cached attempts until eviction, invalidation or manual refresh.
+    const failedPreview = preview && read.isError && !retryInterruptedRead({ endpointState: read });
+    const key = !visible || args === skipToken || cacheOnly || failedPreview ? undefined : getAccountKey(args);
+    const subscription = useAccountSubscription(key, read, preview ? undefined : options?.pollingInterval);
     const activeKey = subscription.options.skip ? undefined : key;
     useEffect(() => {
         if (activeKey) return retainBalance(activeKey);
     }, [activeKey]);
-    const { refetch } = endpoint.useQuerySubscription(args, subscription.options);
-    return useAccountQueryResult(read, subscription, refetch);
+    const { refetch } = endpoint.useQuerySubscription(args, preview ? { skip: !activeKey } : subscription.options);
+    const result = useAccountQueryResult(read, subscription, refetch);
+    const refreshPreview = activeKey && preview ? () => {
+        // A manual refresh owns the read even if the card scrolls away.
+        const release = retainBalance(activeKey);
+        void refetch().finally(release);
+    } : undefined;
+    return { ...result, refreshPreview };
 };
 
 export const useGetTransactionHistoryQuery = (

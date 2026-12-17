@@ -741,11 +741,11 @@ test.each([1, 10, 100])("only missing balances in the first six cards load with 
     await advance(121_000);
     show(true, ...ids);
     await advance(300);
-    expect(attempts(balance)).toBe(1 + ids.length);
+    expect(attempts(balance)).toBe(1 + 2 * ids.length);
     for (const id of ids) expect(within(card(id)).getByTitle(new RegExp("^" + (100 + id) + " "))).toBeInTheDocument();
 });
 
-test("a zero and an older balance both count as cached, and manual updates survive eviction", async () => {
+test("a card reuses zero and older balances until eviction, then subscribes again", async () => {
     const { show } = observeCards();
     const { walletService, settle } = await mount(6, <Accounts />);
     const refresh = (id: number) => fireEvent.click(within(card(id)).getByTitle("Refresh balance, Account " + id));
@@ -766,8 +766,12 @@ test("a zero and an older balance both count as cached, and manual updates survi
     await settle();
     show(false, 1);
     await advance(121_000);
-    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
+    expect(within(card(1)).queryByTitle(/^101 /)).toBeNull();
     expect(readsFor(1)).toBe(2);
+    show(true, 1);
+    await advance(300);
+    expect(readsFor(1)).toBe(3);
+    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
 });
 
 test("scroll, tab switches and navigation cancel unfinished dwell periods", async () => {
@@ -824,14 +828,14 @@ test("a queued preview loses its slot off screen and can load on return", async 
     expect(readsFor(4)).toBe(1);
 });
 
-test.each(["offline", "429"])("a preview failure (%s) waits for manual retry even after eviction", async error => {
+test.each(["offline", "429"])("a preview failure (%s) waits for manual retry while cached", async error => {
     const { show } = observeCards();
     const { settle } = await mount(2, <Accounts />);
     transport.mockRejectedValueOnce(new Error(error));
     show(true, 1);
     await advance(300);
     show(false, 1);
-    await advance(121_000);
+    await advance(31_000);
     await visibility(true);
     await visibility(false);
     show(true, 1);
@@ -886,6 +890,23 @@ test.each(["row", "batch", "selection"])("a preview shares a pending %s read", a
     expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
 });
 
+test("a visible card stays subscribed and its manual refresh survives scrolling away", async () => {
+    const { show } = observeCards();
+    const { store, network, walletService } = await mount(2, <Accounts />);
+    show(true, 1);
+    await advance(300);
+    await advance(121_000);
+    const read = walletsApi.endpoints.getBalance.select({ accountId: "1", networkRevision: getNetworkRevision(network) });
+    expect(read(store.getState()).data).toBe("101");
+    const resume = deferBalanceTransport(walletService);
+    fireEvent.click(within(card(1)).getByTitle("Refresh balance, Account 1"));
+    show(false, 1);
+    await resume();
+    expect(readsFor(1)).toBe(2);
+    await advance(121_000);
+    expect(read(store.getState()).isUninitialized).toBe(true);
+});
+
 test("an offscreen preview drops ownership while the Bridge journal is pending", async () => {
     const { show } = observeCards();
     const { walletService } = await mount(2, <Accounts />);
@@ -913,7 +934,7 @@ test("confirmation during a visible preview replaces the pending result once", a
     expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
 });
 
-test("a network revision drops both saved previews and late results", async () => {
+test("a network revision drops both cached previews and late results", async () => {
     const { show } = observeCards();
     const { store, network } = await mount(3, <Accounts />);
     show(true, 1);
@@ -934,7 +955,7 @@ test("a network revision drops both saved previews and late results", async () =
     expect(attempts(observerUrl + "/api/explore-deploy")).toBe(3);
 });
 
-test("a wallet change clears snapshots and sign-out cancels preview timers", async () => {
+test("a wallet change clears cached balances and sign-out cancels preview timers", async () => {
     const { show, observed } = observeCards();
     const { store } = await mount(2, <Accounts />);
     const { open, other, wallet } = sessions(store);

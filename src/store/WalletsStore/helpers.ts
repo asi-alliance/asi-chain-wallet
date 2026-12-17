@@ -145,7 +145,6 @@ export const applyActiveWalletSession = (
     if (active && (active.id !== wallet.id || active.signerId !== wallet.signerId)) {
         state.sessionRevision += 1;
         state.balanceRefreshRequests = {};
-        state.balanceInvalidations = {};
     }
     addWalletToWalletsStore(state.wallets, wallet);
     lockOtherWallets(state.wallets, wallet.signerId);
