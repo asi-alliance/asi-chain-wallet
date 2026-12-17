@@ -1,5 +1,6 @@
 import axios from "axios";
 import { SdkWalletService } from "sdk";
+import { WalletPreferencesStorage } from "services/walletPreferences";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
@@ -16,9 +17,10 @@ import walletsStore from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi } from "store/WalletsStore/api";
-import { selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
+import { selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Deploy } from "pages/Deploy";
 import { Send } from "pages/Send";
+import { ASIAccountBalance } from "components/ASIAccountBalance";
 import { Layout } from "components/Layout";
 import { Accounts } from "pages/Accounts";
 import { History } from "pages/History";
@@ -27,6 +29,7 @@ import { Dashboard } from "./Dashboard";
 jest.mock("components/DeployProModeWidget", () => ({ DeployProModeWidget: () => null }));
 
 const originalFetch = global.fetch;
+const originalObserver = window.IntersectionObserver;
 const originalMedia = window.matchMedia;
 const originalAdapter = axios.defaults.adapter;
 const observer = "https://observer.invalid";
@@ -52,6 +55,7 @@ afterEach(() => {
     jest.useRealTimers();
     global.fetch = originalFetch;
     window.matchMedia = originalMedia;
+    window.IntersectionObserver = originalObserver;
     axios.defaults.adapter = originalAdapter;
     jest.restoreAllMocks();
 });
@@ -652,4 +656,313 @@ test("Send and Deploy check terms on entry, but tab switches do not retry failed
     await navigate(<Dashboard />);
     await navigate(<Send />);
     expect(attempts(url)).toBe(5);
+});
+
+const card = (id: number) => screen.getByTestId("account-card-" + id);
+const readsFor = (id: number) =>
+    transport.mock.calls.filter(([url, options]) => url === balance && options.body === String(id)).length;
+
+test("the active card keeps its controls but cannot reselect or persist the active ID", async () => {
+    const { store, settle } = await mount(2, <Accounts />);
+    const save = jest.spyOn(WalletPreferencesStorage, "setSelectedAccountId");
+    expect(card(0)).toHaveAttribute("aria-current", "true");
+    expect(card(0)).not.toHaveAttribute("tabindex");
+    fireEvent.click(card(0));
+    for (const key of [" ", "Enter"]) expect(fireEvent.keyDown(card(0), { key })).toBe(true);
+    await store.dispatch(selectAccount("0"));
+    expect(save).not.toHaveBeenCalled();
+    expect(attempts(balance)).toBe(1);
+    fireEvent.click(within(card(0)).getByTitle("Refresh balance, Account 0"));
+    await settle();
+    expect(readsFor(0)).toBe(2);
+    fireEvent.click(within(card(0)).getByTitle("Edit Account 0"));
+    fireEvent.keyDown(within(card(0)).getByRole("textbox"), { key: "Escape" });
+    expect(within(card(0)).getByTitle("Remove account, Account 0")).toBeEnabled();
+    expect(save).not.toHaveBeenCalled();
+    for (const [id, key] of [[1, "Enter"], [0, " "]] as const) {
+        expect(card(id)).toHaveAttribute("tabindex", "0");
+        fireEvent.keyDown(card(id), { key });
+        await settle();
+        expect(save).toHaveBeenLastCalledWith("signer", String(id));
+    }
+    expect(save).toHaveBeenCalledTimes(2);
+});
+
+const observeCards = () => {
+    const observed = new Map<Element, IntersectionObserverCallback>();
+    const create = jest.fn((callback: IntersectionObserverCallback) => ({
+        observe: (element: Element) => observed.set(element, callback),
+        unobserve: (element: Element) => observed.delete(element),
+        disconnect: () => observed.clear(),
+    }));
+    window.IntersectionObserver = create as unknown as typeof IntersectionObserver;
+    const show = (isIntersecting: boolean, ...ids: number[]) => act(() => {
+        for (const id of ids) {
+            const target = card(id);
+            const callback = observed.get(target);
+            if (!callback) throw new Error("Card is not observed: " + id);
+            callback([{ target, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+        }
+    });
+    return { show, observed, create };
+};
+
+test.each([1, 10, 100])("only missing balances in the first six cards load with %i accounts", async count => {
+    const { show, observed, create } = observeCards();
+    await mount(count, <Accounts />);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(observed.size).toBe(count - 1);
+    expect(observed.has(card(0))).toBe(false);
+    const ids = count === 1 ? [] : [1, 2, 3, 4, 5];
+    show(true, ...ids);
+    await advance(299);
+    expect(attempts(balance)).toBe(1);
+    await advance(1);
+    expect(attempts(balance)).toBe(1 + ids.length);
+    show(false, ...ids);
+    await advance(31_000);
+    show(true, ...ids);
+    await advance(300);
+    show(false, ...ids);
+    await advance(121_000);
+    show(true, ...ids);
+    await advance(300);
+    expect(attempts(balance)).toBe(1 + ids.length);
+    for (const id of ids) expect(within(card(id)).getByTitle(new RegExp("^" + (100 + id) + " "))).toBeInTheDocument();
+});
+
+test("a zero and an older balance both count as cached, and manual updates survive eviction", async () => {
+    const { show } = observeCards();
+    const { walletService, settle } = await mount(6, <Accounts />);
+    const refresh = (id: number) => fireEvent.click(within(card(id)).getByTitle("Refresh balance, Account " + id));
+    const read = walletService.getAvailableBalance;
+    jest.spyOn(walletService, "getAvailableBalance").mockImplementationOnce(async (...args) => {
+        await read(...args);
+        return "0";
+    });
+    refresh(1);
+    refresh(2);
+    await settle();
+    await advance(31_000);
+    show(true, 1, 2, 3, 4, 5);
+    await advance(300);
+    expect(attempts(balance)).toBe(6);
+    expect(within(card(1)).getByText("0")).toBeInTheDocument();
+    refresh(1);
+    await settle();
+    show(false, 1);
+    await advance(121_000);
+    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
+    expect(readsFor(1)).toBe(2);
+});
+
+test("scroll, tab switches and navigation cancel unfinished dwell periods", async () => {
+    const { show } = observeCards();
+    const { navigate } = await mount(4, <Accounts />);
+    show(true, 1, 2);
+    await advance(299);
+    show(false, 1);
+    await visibility(true);
+    await advance(500);
+    await visibility(false);
+    show(true, 2);
+    await advance(299);
+    expect(readsFor(2)).toBe(0);
+    await advance(1);
+    show(true, 3);
+    await navigate(<Dashboard />);
+    await advance(300);
+    expect([1, 2, 3].map(readsFor)).toEqual([0, 1, 0]);
+});
+
+test.each([3, 6])("%i missing visible balances share three slots with 200 ms transport", async count => {
+    const { show } = observeCards();
+    await mount(count + 1, <Accounts />);
+    let active = 0;
+    let peak = 0;
+    transport.mockImplementation(() => new Promise(resolve => {
+        peak = Math.max(peak, ++active);
+        setTimeout(() => { active--; resolve({ ok: true }); }, 200);
+    }));
+    const start = Date.now();
+    show(true, ...Array.from({ length: count }, (_, index) => index + 1));
+    await advance(300);
+    await advance(199);
+    expect(within(card(count)).queryByTitle(/^10\d /)).toBeNull();
+    await advance(1);
+    expect(within(card(count)).queryByTitle(/^10\d /) !== null).toBe(count === 3);
+    await advance(count === 6 ? 200 : 0);
+    expect(within(card(count)).getByTitle(/^10\d /)).toBeInTheDocument();
+    expect([peak, Date.now() - start]).toEqual([3, count === 3 ? 500 : 700]);
+});
+
+test("a queued preview loses its slot off screen and can load on return", async () => {
+    const { show } = observeCards();
+    await mount(5, <Accounts />);
+    const pending = Array.from({ length: 3 }, holdNextRead);
+    show(true, 1, 2, 3, 4);
+    await advance(300);
+    show(false, 4);
+    for (const finish of pending) await finish();
+    expect(readsFor(4)).toBe(0);
+    show(true, 4);
+    await advance(300);
+    expect(readsFor(4)).toBe(1);
+});
+
+test.each(["offline", "429"])("a preview failure (%s) waits for manual retry even after eviction", async error => {
+    const { show } = observeCards();
+    const { settle } = await mount(2, <Accounts />);
+    transport.mockRejectedValueOnce(new Error(error));
+    show(true, 1);
+    await advance(300);
+    show(false, 1);
+    await advance(121_000);
+    await visibility(true);
+    await visibility(false);
+    show(true, 1);
+    await advance(300);
+    expect(readsFor(1)).toBe(1);
+    fireEvent.click(within(card(1)).getByTitle("Refresh balance, Account 1"));
+    await settle();
+    expect(readsFor(1)).toBe(2);
+    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
+});
+
+test("a confirmation invalidates an evicted preview, deferring offscreen work", async () => {
+    const { show } = observeCards();
+    const fixture = await mount(3, <Accounts />);
+    show(true, 1, 2);
+    await advance(300);
+    show(false, 2);
+    await advance(121_000);
+    await confirmRead(fixture, "1");
+    await confirmRead(fixture, "2");
+    expect([1, 2].map(readsFor)).toEqual([2, 1]);
+    show(true, 2);
+    await advance(300);
+    expect([1, 2].map(readsFor)).toEqual([2, 2]);
+});
+
+test.each(["row", "batch", "selection"])("a preview shares a pending %s read", async kind => {
+    const { show } = observeCards();
+    const { settle } = await mount(4, <Accounts />);
+    show(true, 1);
+    // The batch starts with the selected account. Hold only the previewed row.
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    transport.mockImplementation(async (url, options) => {
+        if (url === balance && options.body === "1") await pending;
+        return { ok: true };
+    });
+    if (kind === "selection") {
+        await advance(300);
+        fireEvent.click(card(1));
+    } else {
+        fireEvent.click(kind === "row"
+            ? within(card(1)).getByTitle("Refresh balance, Account 1")
+            : screen.getByTitle("Refresh Balances"));
+        await advance(300);
+    }
+    expect(readsFor(1)).toBe(1);
+    await act(async () => { finish(); });
+    await settle();
+    expect(readsFor(1)).toBe(1);
+    expect(attempts(balance)).toBe(kind === "batch" ? 5 : 2);
+    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
+});
+
+test("an offscreen preview drops ownership while the Bridge journal is pending", async () => {
+    const { show } = observeCards();
+    const { walletService } = await mount(2, <Accounts />);
+    const resume = deferBalanceTransport(walletService);
+    show(true, 1);
+    await advance(300);
+    show(false, 1);
+    await resume();
+    expect(readsFor(1)).toBe(0);
+    show(true, 1);
+    await advance(300);
+    expect(readsFor(1)).toBe(1);
+});
+
+test("confirmation during a visible preview replaces the pending result once", async () => {
+    const { show } = observeCards();
+    const fixture = await mount(2, <Accounts />);
+    const finish = holdNextRead();
+    show(true, 1);
+    await advance(300);
+    await confirmRead(fixture, "1");
+    await finish();
+    await fixture.settle();
+    expect(readsFor(1)).toBe(2);
+    expect(within(card(1)).getByTitle(/^101 /)).toBeInTheDocument();
+});
+
+test("a network revision drops both saved previews and late results", async () => {
+    const { show } = observeCards();
+    const { store, network } = await mount(3, <Accounts />);
+    show(true, 1);
+    await advance(300);
+    await advance(121_000);
+    const finish = holdNextRead();
+    show(true, 2);
+    await advance(300);
+    const observerUrl = "https://new.invalid";
+    await act(async () => {
+        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+    });
+    await finish();
+    expect(within(card(1)).queryByTitle(/^101 /)).toBeNull();
+    expect(within(card(2)).queryByTitle(/^102 /)).toBeNull();
+    show(true, 1, 2);
+    await advance(300);
+    expect(attempts(observerUrl + "/api/explore-deploy")).toBe(3);
+});
+
+test("a wallet change clears snapshots and sign-out cancels preview timers", async () => {
+    const { show, observed } = observeCards();
+    const { store } = await mount(2, <Accounts />);
+    const { open, other, wallet } = sessions(store);
+    show(true, 1);
+    await advance(300);
+    await advance(121_000);
+    await open(other);
+    await open(wallet);
+    expect(within(card(1)).queryByTitle(/^101 /)).toBeNull();
+    show(true, 1);
+    const before = attempts(balance);
+    await act(async () => { await store.dispatch(logout()); });
+    await advance(300);
+    expect(observed.size).toBe(0);
+    expect(attempts(balance)).toBe(before);
+    expect(screen.queryByTestId("account-card-1")).toBeNull();
+});
+
+test("cache-only mode takes precedence over polling", async () => {
+    await mount(1, <ASIAccountBalance
+        account={{ id: "0", name: "Account 0", index: 0 }}
+        cacheOnly
+        pollingInterval={1000}
+    />);
+    await advance(2000);
+    await visibility(true);
+    await visibility(false);
+    expect(attempts(balance)).toBe(0);
+});
+
+test("an offscreen confirmation invalidates an in-flight preview before it can be saved", async () => {
+    const { show } = observeCards();
+    const fixture = await mount(2, <Accounts />);
+    const finish = holdNextRead();
+    show(true, 1);
+    await advance(300);
+    show(false, 1);
+    await confirmRead(fixture, "1");
+    await finish();
+    expect(readsFor(1)).toBe(1);
+    expect(within(card(1)).queryByTitle(/^101 /)).toBeNull();
+    show(true, 1);
+    await advance(300);
+    expect(readsFor(1)).toBe(2);
 });

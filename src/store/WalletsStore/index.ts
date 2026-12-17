@@ -37,7 +37,7 @@ import {
     getUnlockedAccountFromWalletsMeta,
     toLockedWalletMeta,
 } from "./helpers";
-import { getAccountKey, IAccountQueryArgs, walletsApi } from "./api";
+import { getAccountKey, IAccountQueryArgs, walletsApi, WalletsApiTags } from "./api";
 import {
     createHdWallet,
     deriveHdAccount,
@@ -57,6 +57,7 @@ const initialState: WalletStoreState = {
     networkGeneration: 0,
     deployWatches: {},
     balanceRefreshRequests: {},
+    balanceInvalidations: {},
     isLoading: false,
     isInitialLoadComplete: false,
 };
@@ -64,6 +65,7 @@ const initialState: WalletStoreState = {
 const setSelectedNetwork = (state: WalletStoreState, network: Network): void => {
     if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(network)) {
         state.networkGeneration += 1;
+        state.balanceInvalidations = {};
     }
     state.selectedNetwork = network;
 };
@@ -267,6 +269,9 @@ const walletsStoreSlice = createSlice({
                     state.networks[targetNetworkIndex] = updatedNetwork;
 
                     if (state.selectedNetwork.id === updatedNetwork.id) {
+                        if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(updatedNetwork)) {
+                            state.balanceInvalidations = {};
+                        }
                         state.selectedNetwork = updatedNetwork;
                         state.networkGeneration += 1;
                     }
@@ -338,8 +343,18 @@ const walletsStoreSlice = createSlice({
             .addCase(logout.fulfilled, (state) => {
                 state.sessionRevision += 1;
                 state.balanceRefreshRequests = {};
+                state.balanceInvalidations = {};
                 state.wallets = state.wallets.map(toLockedWalletMeta);
                 state.selectedAccountId = null;
+            })
+            // A card can outlive its RTK cache entry. Distinguish explicit
+            // invalidation from ordinary cache expiry even after eviction.
+            .addMatcher(walletsApi.util.invalidateTags.match, (state, { payload }) => {
+                for (const tag of payload) {
+                    if (!tag || typeof tag !== "object" || tag.type !== WalletsApiTags.BALANCE || !tag.id) continue;
+                    const versions = state.balanceInvalidations;
+                    versions[tag.id] = (versions[tag.id] ?? 0) + 1;
+                }
             });
     },
 });

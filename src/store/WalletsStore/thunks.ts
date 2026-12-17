@@ -223,6 +223,10 @@ export const selectAccount = createAppAsyncThunk<
 
         return account.id;
     },
+    {
+        condition: (accountId, { getState }) =>
+            getState().walletsStore.selectedAccountId !== accountId,
+    },
 );
 
 export const removeWallet = createAppAsyncThunk(
