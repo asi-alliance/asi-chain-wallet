@@ -1,3 +1,4 @@
+import { usePageVisible } from "hooks/usePageVisible";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -427,13 +428,14 @@ export const Bridge = () => {
         }
     };
 
+    const visible = usePageVisible();
     const terms = useQuery({
         queryKey: ["bridge-asi-phlo", bridgeEnvironment, networkRevision, asiChain?.shardId],
         queryFn: () => {
             if (!asiChain) throw new Error("ASI network is unavailable.");
             return getAsiDeployTerms(network, asiChain);
         },
-        enabled: validNetwork && !!account,
+        enabled: visible && validNetwork && !!account,
         staleTime: 15_000,
         refetchInterval: 20_000,
         retry: false,

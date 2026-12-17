@@ -6,6 +6,7 @@ import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import authReducer from "store/Auth";
 import networkActivityReducer from "store/NetworkActivity";
 import walletsReducer from "store/WalletsStore";
+import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { walletsApi } from "store/WalletsStore/api";
 import { ThemeProvider } from "styled-components";
 import { lightTheme } from "styles/theme";
@@ -76,7 +77,7 @@ const renderSend = () => {
             },
         },
         middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService } } })
-            .concat(walletsApi.middleware),
+            .concat(walletReadLifecycle, walletsApi.middleware),
     });
     const view = render(
         <Provider store={store}>

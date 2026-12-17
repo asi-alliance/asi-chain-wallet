@@ -114,7 +114,7 @@ export function useBridgeActivity(
                     changed = true;
                     if (awaitingSource(item.status) && !awaitingSource(observation.status) &&
                         (item.reservedAmount || item.reservationId) && walletId && accountId) {
-                        await dispatch(releaseAsiBridgeReservation(walletId, accountId, item.reservationId));
+                        await dispatch(releaseAsiBridgeReservation(walletId, accountId, item.reservationId, item.networkRevision));
                     }
                 } catch {
                     unavailable = true;

@@ -49,7 +49,9 @@ export interface WalletStoreState {
     selectedAccountId: string | null;
     networks: Network[];
     selectedNetwork: Network;
-    phloTermsRevision: number;
+    sessionRevision: number;
+    // Unlike the cache key, this changes even when switching A → B → A.
+    networkGeneration: number;
     deployWatches: Record<string, IDeployWatchState>;
     balanceRefreshRequests: Record<string, string | null | undefined>;
     isLoading: boolean;

@@ -1,14 +1,24 @@
-import { createApi, fakeBaseQuery } from "@reduxjs/toolkit/query/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAppDispatch } from "store/hooks";
+import { usePageVisible } from "hooks/usePageVisible";
+import { type PollableRead, useReadDeadline } from "hooks/useReadDeadline";
+import { createApi, fakeBaseQuery, skipToken } from "@reduxjs/toolkit/query/react";
 import {
     ITransactionsHistoryOptions,
     THistorySource,
 } from "@asichain/asi-wallet-sdk";
-import { ACCOUNT_DATA_POLLING_INTERVAL_SECONDS } from "constants/polling";
+import {
+    ACCOUNT_REFETCH_SECONDS,
+    NETWORK_STATUS_INTERVAL_MS,
+    UNUSED_CACHE_SECONDS,
+} from "constants/polling";
+import { NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
 import { Transaction } from "types/transactions";
 import { IPhloTerms, WalletStoreState } from "types/wallet";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { hasBalanceOwner, retainBalance, withBalanceSlot } from "./balanceReads";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
@@ -20,6 +30,8 @@ export const HISTORY_LIMIT = 50;
 export enum WalletsApiTags {
     BALANCE = "Balance",
     HISTORY = "History",
+    READ = "Read",
+    PHLO_TERMS = "PhloTerms",
 }
 
 export type THistorySourceFilter = "all" | THistorySource;
@@ -38,12 +50,28 @@ export interface IAccountQueryArgs {
     networkRevision: string;
 }
 
+export const getAccountKey = ({
+    accountId,
+    networkRevision,
+}: IAccountQueryArgs): string => JSON.stringify([accountId, networkRevision]);
+
 export interface IHistoryQueryArgs extends IAccountQueryArgs {
     source: THistorySourceFilter;
 }
 
-const NETWORK_CONFIGURATION_CHANGED_ERROR =
-    "The network configuration changed while the request was running";
+// A deferred retry targets one cache entry, even when several history
+// filters share the same account-level invalidation tags.
+export const getReadTag = (args: IAccountQueryArgs | IHistoryQueryArgs) => ({
+    type: WalletsApiTags.READ,
+    id: JSON.stringify([args.accountId, args.networkRevision, "source" in args ? args.source : null]),
+});
+
+const READ_INTERRUPTED = "The wallet read was interrupted";
+
+// Only local context changes bypass the mount threshold, never transport errors.
+const retryInterruptedRead = ({ endpointState }: { endpointState?: { error?: unknown } }) =>
+    endpointState?.error === NETWORK_CONFIGURATION_CHANGED_ERROR ||
+    endpointState?.error === READ_INTERRUPTED;
 
 const toErrorMessage = (error: unknown, fallback: string): string =>
     error instanceof Error ? error.message : fallback;
@@ -73,11 +101,17 @@ export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
 export const walletsApi = createApi({
     reducerPath: "walletsApi",
     baseQuery: fakeBaseQuery<string>(),
-    tagTypes: [WalletsApiTags.BALANCE, WalletsApiTags.HISTORY],
-    refetchOnMountOrArgChange: true,
-    keepUnusedDataFor: ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
+    tagTypes: Object.values(WalletsApiTags),
+    keepUnusedDataFor: UNUSED_CACHE_SECONDS,
     endpoints: (build) => ({
+        getObserverStatus: build.query<boolean, { observerUrl: string; networkRevision: string }>({
+            keepUnusedDataFor: NETWORK_STATUS_INTERVAL_MS / 1000,
+            queryFn: async ({ observerUrl }, { extra }) => ({
+                data: await getWalletService(extra).getObserverStatus(observerUrl),
+            }),
+        }),
         getPhloTerms: build.query<IPhloTerms, number>({
+            providesTags: (_result, _error, revision) => [{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }],
             queryFn: async (phloTermsRevision, { getState, extra }) => {
                 try {
                     const { walletsStore } = getState() as {
@@ -86,7 +120,7 @@ export const walletsApi = createApi({
                     const walletService = getWalletService(extra);
 
                     if (
-                        walletsStore.phloTermsRevision !== phloTermsRevision ||
+                        walletsStore.networkGeneration !== phloTermsRevision ||
                         getNetworkRevision(walletsStore.selectedNetwork) !==
                             getNetworkRevision(walletService.getActiveNetwork())
                     ) {
@@ -100,8 +134,7 @@ export const walletsApi = createApi({
                         walletsStore: WalletStoreState;
                     };
 
-                    return currentState.walletsStore.phloTermsRevision ===
-                        phloTermsRevision
+                    return currentState.walletsStore.networkGeneration === phloTermsRevision
                         ? { data: phloTerms }
                         : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 } catch (error: unknown) {
@@ -115,11 +148,15 @@ export const walletsApi = createApi({
             },
         }),
         getBalance: build.query<string, IAccountQueryArgs>({
+            forceRefetch: retryInterruptedRead,
             queryFn: async (
                 { accountId, networkRevision },
-                { getState, extra },
+                { getState, extra, signal },
             ) => {
-                const { wallets } = (getState() as RootState).walletsStore;
+                if (!isSelectedNetworkRevision(getState, networkRevision)) {
+                    return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                }
+                const { wallets, sessionRevision } = (getState() as RootState).walletsStore;
 
                 const walletAndAccount: IUnlockedWalletAndAccountPathFromMeta | null =
                     getUnlockedWalletAndAccountFromWalletsMeta(
@@ -134,31 +171,53 @@ export const walletsApi = createApi({
                 }
 
                 const { wallet } = walletAndAccount;
+                const service = getWalletService(extra);
+                const key = getAccountKey({ accountId, networkRevision });
+                const owned = hasBalanceOwner(key);
+                const isCurrent = (): boolean => {
+                    const state = (getState() as RootState).walletsStore;
+                    return state.sessionRevision === sessionRevision &&
+                        getNetworkRevision(state.selectedNetwork) === networkRevision;
+                };
+                const assertReadable = (sdkRevision = networkRevision): void => {
+                    if (
+                        signal.aborted ||
+                        (owned && !hasBalanceOwner(key)) ||
+                        (typeof document !== "undefined" && document.hidden) ||
+                        !isCurrent() ||
+                        sdkRevision !== networkRevision
+                    ) {
+                        throw new Error(READ_INTERRUPTED);
+                    }
+                };
 
                 try {
-                    const balance = await getWalletService(extra).getAvailableBalance(
-                        wallet.id,
-                        accountId,
-                    );
-
-                    return isSelectedNetworkRevision(getState, networkRevision)
-                        ? { data: balance }
-                        : { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    const balance = await withBalanceSlot(() => {
+                        assertReadable();
+                        return service.getAvailableBalance(wallet.id, accountId, assertReadable);
+                    });
+                    return isCurrent() ? { data: balance } : { error: READ_INTERRUPTED };
                 } catch (error: unknown) {
                     return {
                         error: toErrorMessage(error, "Failed to fetch balance"),
                     };
                 }
             },
-            providesTags: (_result, _error, { accountId }) => [
-                { type: WalletsApiTags.BALANCE, id: accountId },
+            providesTags: (_result, _error, args) => [
+                getReadTag(args),
+                { type: WalletsApiTags.BALANCE, id: getAccountKey(args) },
+                { type: WalletsApiTags.BALANCE, id: args.accountId },
             ],
         }),
         getTransactionHistory: build.query<Transaction[], IHistoryQueryArgs>({
+            forceRefetch: retryInterruptedRead,
             queryFn: async (
                 { accountId, source, networkRevision },
                 { getState, extra },
             ) => {
+                if (!isSelectedNetworkRevision(getState, networkRevision)) {
+                    return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                }
                 const { wallets } = (getState() as RootState).walletsStore;
 
                 const walletAndAccount: IUnlockedWalletAndAccountPathFromMeta | null =
@@ -222,15 +281,127 @@ export const walletsApi = createApi({
                     };
                 }
             },
-            providesTags: (_result, _error, { accountId }) => [
-                { type: WalletsApiTags.HISTORY, id: accountId },
+            providesTags: (_result, _error, args) => [
+                getReadTag(args),
+                { type: WalletsApiTags.HISTORY, id: getAccountKey(args) },
+                { type: WalletsApiTags.HISTORY, id: args.accountId },
             ],
         }),
     }),
 });
 
-export const {
-    useGetPhloTermsQuery,
-    useGetBalanceQuery,
-    useGetTransactionHistoryQuery,
-} = walletsApi;
+export const useGetObserverStatusQuery = (args: { observerUrl: string; networkRevision: string }) => {
+    const visible = usePageVisible();
+    const status = walletsApi.useGetObserverStatusQuery(args, { skip: !visible });
+    useReadDeadline(status, visible ? NETWORK_STATUS_INTERVAL_MS : undefined);
+    return status;
+};
+
+export const useGetPhloTermsQuery = (revision: number | typeof skipToken) => {
+    const visible = usePageVisible();
+    const endpoint = walletsApi.endpoints.getPhloTerms;
+    const dispatch = useAppDispatch();
+    const read = endpoint.useQueryState(revision, { skip: !visible });
+    // RTK retries failed queries on resubscription. Leave retries to the button.
+    endpoint.useQuerySubscription(revision, { skip: !visible || read.isError });
+    const refetch = () => {
+        if (visible && revision !== skipToken) {
+            return dispatch(endpoint.initiate(revision, { forceRefetch: true, subscribe: false }));
+        }
+    };
+    return { ...read, refetch };
+};
+
+// A failed read may have no successful timestamp, or a stale one. RTK
+// would retry it immediately when the view resubscribes. Keep the error
+// visible until the existing deadline or an explicit refresh.
+const useAccountSubscription = (
+    key: string | undefined,
+    read: Omit<PollableRead, "refetch"> & { error?: unknown },
+    intervalMs?: number,
+) => {
+    const subscribed = useRef<string>();
+    const [retry, setRetry] = useState<string>();
+    const retryInterval = intervalMs ?? ACCOUNT_REFETCH_SECONDS * 1000;
+    const paused = read.isError && !retryInterruptedRead({ endpointState: read }) &&
+        subscribed.current !== key && retry !== read.requestId &&
+        Date.now() - (read.startedTimeStamp ?? 0) < retryInterval;
+    const skip = !key || paused;
+    useEffect(() => {
+        subscribed.current = skip ? undefined : key;
+    }, [key, skip]);
+    const resume = useCallback(() => setRetry(read.requestId), [read.requestId]);
+    return {
+        options: { skip, refetchOnMountOrArgChange: read.isError || ACCOUNT_REFETCH_SECONDS },
+        resume: paused ? resume : undefined,
+        poll: key ? (paused ? retryInterval : intervalMs) : undefined,
+    };
+};
+
+const useAccountQueryResult = <
+    T extends Omit<PollableRead, "refetch">,
+    TRefetch extends PollableRead["refetch"],
+>(
+    read: T,
+    subscription: ReturnType<typeof useAccountSubscription>,
+    refetch: TRefetch,
+) => {
+    const result = { ...read, refetch: subscription.resume ?? refetch };
+    useReadDeadline(result, subscription.poll);
+    return result;
+};
+
+export interface IQueryOptions {
+    pollingInterval?: number;
+    // Read cached data without subscribing, even when a polling interval is set.
+    cacheOnly?: boolean;
+}
+
+export const useGetBalanceQuery = (
+    args: IAccountQueryArgs | typeof skipToken,
+    options?: IQueryOptions & { previewVisible?: boolean },
+) => {
+    const endpoint = walletsApi.endpoints.getBalance;
+    const visible = usePageVisible();
+    const preview = options?.previewVisible !== undefined;
+    const cacheOnly = options?.cacheOnly || options?.previewVisible === false;
+    const read = endpoint.useQueryState(args, { skip: !visible && !cacheOnly });
+    // Cards reuse cached attempts until eviction, invalidation or manual refresh.
+    const failedPreview = preview && read.isError && !retryInterruptedRead({ endpointState: read });
+    const key = !visible || args === skipToken || cacheOnly || failedPreview ? undefined : getAccountKey(args);
+    const subscription = useAccountSubscription(key, read, preview ? undefined : options?.pollingInterval);
+    const activeKey = subscription.options.skip ? undefined : key;
+    useEffect(() => {
+        if (activeKey) return retainBalance(activeKey);
+    }, [activeKey]);
+    const { refetch } = endpoint.useQuerySubscription(args, preview ? { skip: !activeKey } : subscription.options);
+    const result = useAccountQueryResult(read, subscription, refetch);
+    const refreshPreview = activeKey && preview ? () => {
+        // A manual refresh owns the read even if the card scrolls away.
+        const release = retainBalance(activeKey);
+        void refetch().finally(release);
+    } : undefined;
+    return { ...result, refreshPreview };
+};
+
+export const useGetTransactionHistoryQuery = (
+    args: IHistoryQueryArgs | typeof skipToken,
+    options: { pollingInterval: number },
+) => {
+    const endpoint = walletsApi.endpoints.getTransactionHistory;
+    const visible = usePageVisible();
+    const read = endpoint.useQueryState(args, { skip: !visible });
+    const key = !visible || args === skipToken ? undefined : getReadTag(args).id;
+    const subscription = useAccountSubscription(key, read, options.pollingInterval);
+    const { refetch } = endpoint.useQuerySubscription(args, subscription.options);
+    return useAccountQueryResult(read, subscription, refetch);
+};
+
+// Older Bridge journal entries only identify the account.
+export const invalidateAccountReads = (accountId: string, networkRevision?: string) => {
+    const id = networkRevision ? getAccountKey({ accountId, networkRevision }) : accountId;
+    return walletsApi.util.invalidateTags([
+        { type: WalletsApiTags.BALANCE, id },
+        { type: WalletsApiTags.HISTORY, id },
+    ]);
+};

@@ -518,3 +518,28 @@ test("shows unexpected allowance errors and retries without submitting another a
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(submitEvmBridge).toHaveBeenCalledTimes(1);
 });
+
+test("pauses ASI terms while hidden and refreshes once when stale", async () => {
+    const terms = jest.spyOn(jest.requireMock("./asi"), "getAsiDeployTerms");
+    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const show = async (value: boolean) => {
+        hidden.mockReturnValue(!value);
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    };
+    try {
+        renderBridge();
+        await act(async () => { jest.advanceTimersByTime(60_000); });
+        expect(terms).not.toHaveBeenCalled();
+        await show(true);
+        expect(terms).toHaveBeenCalledTimes(1);
+        await show(false);
+        await act(async () => { jest.advanceTimersByTime(60_000); });
+        expect(terms).toHaveBeenCalledTimes(1);
+        await show(true);
+        await show(true);
+        expect(terms).toHaveBeenCalledTimes(2);
+    } finally {
+        terms.mockRestore();
+        hidden.mockRestore();
+    }
+});

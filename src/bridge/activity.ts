@@ -27,6 +27,7 @@ export interface BridgeTransfer {
     status: BridgeTransferStatus;
     createdAt: number;
     detail?: string;
+    networkRevision?: string;
     observerUrl?: string;
     validatorUrl?: string;
     reservationId?: string;
