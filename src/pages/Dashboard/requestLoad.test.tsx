@@ -1,6 +1,6 @@
 import axios from "axios";
-import { SdkWalletService } from "sdk";
-import { WalletPreferencesStorage } from "services/walletPreferences";
+import { SdkWalletService } from "../../sdk";
+import { WalletPreferencesStorage } from "../../services/walletPreferences";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";

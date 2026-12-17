@@ -290,8 +290,6 @@ export const walletsApi = createApi({
     }),
 });
 
-export const { useLazyGetBalanceQuery } = walletsApi;
-
 export const useGetObserverStatusQuery = (args: { observerUrl: string; networkRevision: string }) => {
     const visible = usePageVisible();
     const status = walletsApi.useGetObserverStatusQuery(args, { skip: !visible });
