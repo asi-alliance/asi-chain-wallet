@@ -1,3 +1,4 @@
+import { isValidUrl } from "@asichain/asi-wallet-sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import {
     IAccountMeta,
@@ -9,38 +10,11 @@ import {
     Network,
     WalletStoreState,
 } from "types/wallet";
-import { Transaction } from "types/transactions";
-import { isValidUrl, TransactionStatus } from "@asichain/asi-wallet-sdk";
 
 export interface IUnlockedWalletAndAccountPathFromMeta {
     wallet: IUnlockedWalletMeta;
     account: IUnlockedAccountMeta;
 }
-
-export interface ITransactionStatusUpdate {
-    deployId: string;
-    status: TransactionStatus;
-    error?: string;
-}
-
-export const updateTransactionStatus = (
-    transactions: Transaction[],
-    { deployId, status, error }: ITransactionStatusUpdate,
-): void => {
-    const targetTransaction: Transaction | undefined = transactions.find(
-        (transaction: Transaction) => transaction.deployId === deployId,
-    );
-
-    if (!targetTransaction) {
-        return;
-    }
-
-    targetTransaction.status = status;
-
-    if (error) {
-        targetTransaction.error = error;
-    }
-};
 
 export const getNetworkRevision = ({
     id,

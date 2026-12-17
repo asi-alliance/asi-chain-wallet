@@ -232,6 +232,5 @@ export const walletsApi = createApi({
 export const {
     useGetPhloTermsQuery,
     useGetBalanceQuery,
-    useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,
 } = walletsApi;
