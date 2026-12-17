@@ -12,7 +12,7 @@ import networkActivity from "store/NetworkActivity";
 import theme from "store/themeSlice";
 import walletsStore from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
-import { walletReadLifecycle } from "store/WalletsStore/readLifecycle";
+import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi } from "store/WalletsStore/api";
 import { selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Send } from "pages/Send";

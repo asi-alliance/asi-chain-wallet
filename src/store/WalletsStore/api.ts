@@ -199,7 +199,7 @@ export const walletsApi = createApi({
                 };
 
                 try {
-                    const balance = await withBalanceSlot(service, () => {
+                    const balance = await withBalanceSlot(() => {
                         assertReadable();
                         return service.getAvailableBalance(wallet.id, accountId, assertReadable);
                     });

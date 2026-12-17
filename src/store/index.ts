@@ -1,7 +1,7 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { SdkWalletService } from "sdk";
 import walletReducer from "./WalletsStore";
-import { walletReadLifecycle } from "store/WalletsStore/readLifecycle";
+import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { walletsApi } from "./WalletsStore/api";
 import themeReducer from "./themeSlice";
 import authReducer from "./Auth/";

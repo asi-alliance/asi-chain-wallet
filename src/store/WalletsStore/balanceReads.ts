@@ -1,34 +1,8 @@
+import { createConcurrencyLimiter } from "services/concurrencyLimiter";
+
 export const MAX_BALANCE_READS = 3;
-
-interface BalanceQueue {
-    active: number;
-    waiting: Array<() => void>;
-}
-
-// UI reads share a limit per wallet service. Mandatory pre-submit checks
-// go directly through the service and never wait for this queue.
-const queues = new WeakMap<object, BalanceQueue>();
-
-export const withBalanceSlot = async <T>(service: object, read: () => Promise<T>): Promise<T> => {
-    let queue = queues.get(service);
-    if (!queue) {
-        queue = { active: 0, waiting: [] };
-        queues.set(service, queue);
-    }
-    if (queue.active < MAX_BALANCE_READS) {
-        queue.active++;
-    } else {
-        const { waiting } = queue;
-        await new Promise<void>((resume) => waiting.push(resume));
-    }
-    try {
-        return await read();
-    } finally {
-        const next = queue.waiting.shift();
-        if (next) next();
-        else queue.active--;
-    }
-};
+// Pre-submit checks call the service directly and bypass the UI queue.
+export const withBalanceSlot = createConcurrencyLimiter(MAX_BALANCE_READS);
 
 // RTK unsubscribes on navigation without cancelling an in-flight query.
 // A view or an explicit refresh can own a read while it waits for a slot
