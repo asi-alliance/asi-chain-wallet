@@ -63,6 +63,7 @@ import {
 export interface NodeStatus {
     connected: boolean;
     body?: unknown;
+    lastSuccessAt?: number;
     limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
 }
 
@@ -492,7 +493,7 @@ export class SdkWalletService {
             const node = new ValidatorClient({
                 baseUrl, axiosConfig: { timeout: 5000 }, readRateLimiter: this.getReadRateLimiter(),
             });
-            return { connected: true, body: await node.getApiStatus() };
+            return { connected: true, body: await node.getApiStatus(), lastSuccessAt: Date.now() };
         } catch (error) {
             if (error instanceof ReadRateLimitError) {
                 const { retryAtMs, resumeAtMs, fromResponse } = error;

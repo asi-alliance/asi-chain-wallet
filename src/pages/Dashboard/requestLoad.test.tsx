@@ -1208,18 +1208,25 @@ function BridgeTerms() {
         kind: "asi", key: "asi", label: "Testnet", decimals: 18, routeId: 0, networkId: "testnet",
         minPhloPrice: 1n, shardId: "root", bridgeUri: "rho:id:fixture",
     });
-    return <span>{terms.data?.fee.toString()}</span>;
+    return <>
+        <span>{terms.notice || (terms.error as Error)?.message}</span>
+        <span>{terms.data ? terms.data.fee.toString() : terms.fee && `Cached ${terms.fee}`}</span>
+    </>;
 }
 
-test("Layout and Bridge share 12 status attempts per host in an hour, including navigation", async () => {
+function mockNodeStatus(response = () => 200) {
     axios.defaults.adapter = async (config) => {
         const url = axios.getUri(config);
         const isValidator = url.startsWith(validator);
         await transport(url, config);
         const data = { networkId: "ASItestnet", shardId: "root", nativeTokenDecimals: 18, minPhloPrice: "1",
             isValidator, isReadOnly: !isValidator };
-        return { config, data, status: 200, statusText: "OK", headers: {} };
+        return { config, data, status: isValidator ? 200 : response(), statusText: "OK", headers: { "retry-after": "60" } };
     };
+}
+
+test("Layout and Bridge share 12 status attempts per host in an hour, including navigation", async () => {
+    mockNodeStatus();
     const { navigate } = await mount(1, <BridgeTerms />);
     expect(screen.getByText("20000000")).toBeVisible();
     await navigate(<Accounts />);
@@ -1230,13 +1237,11 @@ test("Layout and Bridge share 12 status attempts per host in an hour, including 
 });
 
 test("Layout and Bridge do not bypass a 429 on remount, then resume just the affected host", async () => {
-    axios.defaults.adapter = async (config) => {
-        const url = axios.getUri(config);
-        await transport(url, config);
-        return { config, data: {}, status: url === status && attempts(status) === 1 ? 429 : 200,
-            statusText: "", headers: { "retry-after": "60" } };
-    };
+    mockNodeStatus(() => attempts(status) === 1 ? 429 : 200);
     const { navigate } = await mount(1, <BridgeTerms />);
+    expect(screen.getByText("Rate limited")).toBeVisible();
+    expect(screen.getByText("ASI observer requests are rate limited.")).toBeVisible();
+    expect(screen.queryByText(/updated/i)).toBeNull();
     await navigate(<Accounts />);
     await navigate(<BridgeTerms />);
     await visibility(true);
@@ -1245,6 +1250,28 @@ test("Layout and Bridge do not bypass a 429 on remount, then resume just the aff
     expect(attempts(status)).toBe(1);
     await advance(1);
     expect([attempts(status), attempts(validator + "/api/status")]).toEqual([2, 1]);
+    expect(screen.getByText("Connected")).toBeVisible();
+    expect(screen.getByText("20000000")).toBeVisible();
+    expect(screen.queryByText(/rate limited/i)).toBeNull();
+});
+
+test("a 429 retains the observer's successful time and display fee until a real outage", async () => {
+    mockNodeStatus(() => {
+        if (attempts(status) === 3) throw new Error("offline");
+        return attempts(status) === 2 ? 429 : 200;
+    });
+    const updated = new Date().toLocaleTimeString();
+    const { navigate } = await mount(1);
+    await advance(30_000);
+    await navigate(<BridgeTerms />);
+    await advance(270_000);
+    expect(screen.getByText(`Updated ${updated}`)).toBeVisible();
+    expect(screen.getByText(`ASI observer requests are rate limited. Last updated at ${updated}.`)).toBeVisible();
+    expect(screen.getByText("Cached 20000000")).toBeVisible();
+    await advance(60_000);
+    expect(screen.getByText("Disconnected")).toBeVisible();
+    expect(screen.getByText("ASI node status is unavailable.")).toBeVisible();
+    expect(screen.queryByText(/rate limited/i)).toBeNull();
 });
 
 test("repeated short Retry-After responses keep background status probes 30 seconds apart", async () => {

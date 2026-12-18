@@ -111,6 +111,9 @@ export const walletsApi = createApi({
             queryFn: async (url, { extra }) => ({
                 data: await getWalletService(extra).getNodeStatus(url),
             }),
+            merge: (previous, next) => next.connected ? next : {
+                ...next, body: previous.body, lastSuccessAt: previous.lastSuccessAt,
+            },
         }),
         getPhloTerms: build.query<IPhloTerms, number>({
             providesTags: (_result, _error, revision) => [{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }],

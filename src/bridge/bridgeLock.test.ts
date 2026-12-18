@@ -1,8 +1,8 @@
 import { configureStore, Middleware } from "@reduxjs/toolkit";
-import { DeployStatus, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { DeployStatus, ReadRateLimitError, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
 import walletsStore, { selectSelectedNetworkRevision } from "store/WalletsStore";
 import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
-import { submitAsiBridgeLock } from "./asi";
+import { getAsiDeployTerms, submitAsiBridgeLock } from "./asi";
 import { IDBFactory } from "fake-indexeddb";
 import { deserialize, serialize } from "v8";
 import { recordAsiOutcome, saveBridgeTransfer, updateBridgeTransfer } from "./activity";
@@ -16,7 +16,7 @@ jest.mock("./routes", () => ({
     withAsiShard: () => ({}),
 }));
 jest.mock("./asi", () => ({
-    getAsiDeployTerms: async () => ({ shardId: "root", limit: 1, price: 1n, fee: 1n }),
+    getAsiDeployTerms: jest.fn(),
     buildAsiBridgeLock: () => "mock",
     submitAsiBridgeLock: jest.fn(),
 }));
@@ -65,13 +65,24 @@ const setup = () => {
         middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService } } }).concat(recordReads, walletsApi.middleware),
     });
     const networkRevision = selectSelectedNetworkRevision(store.getState());
+    const terms = { shardId: "root", limit: 1, price: 1n, fee: 1n };
+    (getAsiDeployTerms as jest.Mock).mockResolvedValue(terms);
     const lock = bridgeLock({
         walletId: "wallet", accountId: "account", networkRevision,
         routeId: "mock", environment: "public-testnet", recipient: "mock", atomicAmount: 1n,
-        terms: { shardId: "root", limit: 1, price: 1n, fee: 1n }, assertSelection: () => undefined,
+        terms, assertSelection: () => undefined,
     });
     return { store, lock, walletService, invalidations, networkRevision };
 };
+
+test("a rate limit on the final terms check prevents signing with previously confirmed fees", async () => {
+    const { store, lock, walletService } = setup();
+    const sign = jest.spyOn(walletService, "signBridgeDeploy");
+    const limit = new ReadRateLimitError("observer", Date.now() + 60_000);
+    (getAsiDeployTerms as jest.Mock).mockRejectedValueOnce(limit);
+    await expect(store.dispatch(lock)).rejects.toBe(limit);
+    expect(sign).not.toHaveBeenCalled();
+});
 
 test("ASI signing expires cached fees and a refused lock refreshes balances on preparation and release", async () => {
     const { store, lock, walletService, invalidations, networkRevision } = setup();

@@ -46,10 +46,10 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
     const status = useNodeStatus(observerUrl);
-    const networkStatus = status.currentData === undefined || status.isFetching
-        ? "checking"
-        : status.currentData.connected ? "connected" : "disconnected";
-    const lastRefresh = new Date(status.fulfilledTimeStamp ?? Date.now());
+    const node = status.currentData;
+    const networkStatus = node?.limit ? "limited"
+        : !node || status.isFetching ? "checking"
+        : node.connected ? "connected" : "disconnected";
 
     const openMobileMenu = useCallback(() => setMobileMenuOpen(true), []);
     const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
@@ -70,7 +70,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
             <DesktopNavComponent
                 navItems={navItems}
                 networkStatus={networkStatus}
-                lastRefresh={lastRefresh}
+                lastRefresh={node?.lastSuccessAt}
             />
 
             <MobileNavDrawerComponent

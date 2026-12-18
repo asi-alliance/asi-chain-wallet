@@ -743,10 +743,11 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || (asiSource && hasPending)) && (
+                            {(!bridgeWritesEnabled || !validNetwork || terms.notice || formError || (asiSource && hasPending)) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
+                                    {terms.notice && <StatusText role="status">{terms.notice}</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
                                     {asiSource && hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
                                 </FieldGroup>
@@ -795,7 +796,7 @@ export const Bridge = () => {
                                             setError("");
                                         }}>Max</MaxButton>
                                 </AmountRow>
-                                {(available !== undefined || (asiSource && terms.data) ||
+                                {(available !== undefined || (asiSource && terms.fee !== undefined) ||
                                     (!asiSource && evmFee.data !== undefined) || (atomicAmount !== undefined && !amountError)) && (
                                     <TransferSummary>
                                         {available !== undefined && (
@@ -804,10 +805,10 @@ export const Bridge = () => {
                                                 <dd>{fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</dd>
                                             </div>
                                         )}
-                                        {asiSource && terms.data && (
+                                        {asiSource && terms.fee !== undefined && (
                                             <div>
-                                                <dt>Maximum ASI fee</dt>
-                                                <dd>{fromAtomicAmount(terms.data.fee, source.decimals)} ASI</dd>
+                                                <dt>Maximum ASI fee{!terms.data && " (last known)"}</dt>
+                                                <dd>{fromAtomicAmount(terms.fee, source.decimals)} ASI</dd>
                                             </div>
                                         )}
                                         {!asiSource && evmFee.data !== undefined && (
