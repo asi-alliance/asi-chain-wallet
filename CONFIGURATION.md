@@ -54,6 +54,7 @@ Missing or invalid: `npm start` and `npm run build` stop in `config-overrides.js
 | --- | --- | --- | --- |
 | `REACT_APP_FEEDBACK_FORM_URL` | No | [src/components/community/FeedbackForm/meta.ts](src/components/community/FeedbackForm/meta.ts) | Endpoint the feedback form posts to. Defaults to an empty string, which makes submission fail |
 | `REACT_APP_JSAPI_URL` | No | [src/utils/captchaFetch.ts](src/utils/captchaFetch.ts) | AWS WAF captcha JS API bundle. Required together with `REACT_APP_CAPTCHA_TOKEN` for the captcha to be applied |
+| `REACT_APP_ASI_NAMES_RPC_URL` | No | [src/utils/asiNames.ts](src/utils/asiNames.ts) | Ethereum mainnet JSON-RPC endpoint used to resolve `.asi` recipient names on the Send page. Defaults to `https://ethereum-rpc.publicnode.com`. A custom endpoint must also be added to `connect-src` in [nginx.conf.template](nginx.conf.template) |
 
 ### Bridge: ASI Source Chain
 
