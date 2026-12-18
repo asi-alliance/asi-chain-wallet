@@ -1,7 +1,7 @@
 import axios from "axios";
 import { SdkWalletService } from "../../sdk";
 import { WalletPreferencesStorage } from "../../services/walletPreferences";
-import { WalletTypes } from "@asichain/asi-wallet-sdk";
+import { DeployStatus, DeployVerdictError, IDeployWatchCallbacks, WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -17,7 +17,7 @@ import walletsStore from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
-import { selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
+import { deployContract, selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Deploy } from "pages/Deploy";
 import { Send } from "pages/Send";
 import { ASIAccountBalance } from "components/ASIAccountBalance";
@@ -1000,4 +1000,49 @@ test("an offscreen confirmation invalidates an in-flight preview before it can b
     show(true, 1);
     await advance(300);
     expect(readsFor(1)).toBe(2);
+});
+
+test.each(["transfer", "deploy"])("%s retains a synchronous SDK confirmation through fulfilled", async (method) => {
+    const { store, walletService } = await mount(1, <Accounts />);
+    const unsubscribe = jest.fn();
+    const params = { walletId: "wallet", accountId: "0" };
+    Object.assign(walletService, { [method]: async () => ({
+        deployId: "sync",
+        subscribe(callbacks: IDeployWatchCallbacks) {
+            callbacks.onConfirmed?.({ deployId: "sync" });
+            callbacks.onStatus?.({ status: DeployStatus.DEPLOYING }, "sync");
+            return unsubscribe;
+        },
+    }) });
+    await act(async () => {
+        if (method === "transfer") {
+            await store.dispatch(sendTransaction({ ...params, amount: "2", to: "recipient" })).unwrap();
+        } else {
+            await store.dispatch(deployContract({ ...params, term: "Nil", phloLimit: 1, phloPrice: "1" })).unwrap();
+        }
+    });
+    expect(store.getState().walletsStore.deployWatches.sync).toEqual({ status: DeployStatus.FINALIZED });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+test("a verdict followed by onError settles the subscription only once", async () => {
+    const { store, walletService } = await mount(1, <Accounts />);
+    const unsubscribe = jest.fn();
+    Object.assign(walletService, { transfer: async () => ({
+        deployId: "sync",
+        subscribe(callbacks: IDeployWatchCallbacks) {
+            const verdict = new DeployVerdictError("sync", DeployStatus.REJECTED, "queue verdict");
+            callbacks.onStatus?.({ status: DeployStatus.REJECTED }, "sync");
+            callbacks.onVerdict?.(verdict);
+            callbacks.onError?.(new Error("duplicate error"));
+            return unsubscribe;
+        },
+    }) });
+    await act(async () => {
+        await store.dispatch(sendTransaction({ walletId: "wallet", accountId: "0", amount: "2", to: "recipient" })).unwrap();
+    });
+    expect(store.getState().walletsStore.deployWatches.sync).toEqual({
+        status: DeployStatus.REJECTED, failedReason: expect.stringContaining("queue verdict"),
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
 });

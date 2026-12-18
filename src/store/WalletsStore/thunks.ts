@@ -1,5 +1,6 @@
 import {
     balanceRefreshRequired,
+    deployWatchStarted,
     deployStatusChanged,
     deployWatchFailed,
     deployWatchUnresolved,
@@ -32,8 +33,6 @@ import {
 import {
     Address,
     DeployStatus,
-    IDeployStatusResult,
-    IDeployWatchCallbacks,
     IReservedOperationResult,
     INetworkConfig,
     INetworkUpdate,
@@ -70,49 +69,45 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
 
-interface IDeployWatchCallbacksOptions {
-    deployId: string;
-    dispatch: (action: AnyAction) => void;
-    invalidateAccountData: () => void;
-    fallbackUnresolvedMessage: string;
+function trackSubmission(
+    { deployId, subscribe }: IReservedOperationResult,
+    dispatch: (action: AnyAction) => void,
+    invalidate: () => void,
+    fallback: string,
+) {
+    dispatch(deployWatchStarted(deployId));
+    // A completed reservation replays its result inside subscribe, before it returns.
+    let finished = false;
+    let unsubscribe: (() => void) | undefined;
+    const finish = (action: AnyAction) => {
+        if (finished) return;
+        finished = true;
+        dispatch(action);
+        invalidate();
+        unsubscribe?.();
+    };
+    const fail = (error: Error) => {
+        const verdict = getDeployVerdictMessage(error);
+        finish(verdict
+            ? deployWatchFailed({ deployId, reason: verdict })
+            : deployWatchUnresolved({ deployId, reason: getErrorMessage(error, fallback) }));
+    };
+    unsubscribe = subscribe({
+        onStatus: ({ status }) => {
+            if (!finished && status !== DeployStatus.FINALIZED) {
+                dispatch(deployStatusChanged({
+                    deployId, status: status === DeployStatus.CHECK_ERROR ? DeployStatus.DEPLOYING : status,
+                }));
+            }
+        },
+        onConfirmed: () => finish(deployStatusChanged({ deployId, status: DeployStatus.FINALIZED })),
+        onVerdict: fail,
+        onError: fail,
+    });
+    if (finished) unsubscribe();
+    else invalidate();
+    return { deployId };
 }
-
-const buildDeployWatchCallbacks = ({
-    deployId,
-    dispatch,
-    invalidateAccountData,
-    fallbackUnresolvedMessage,
-}: IDeployWatchCallbacksOptions): IDeployWatchCallbacks => ({
-    onStatus: (result: IDeployStatusResult) =>
-        dispatch(
-            deployStatusChanged({
-                deployId,
-                status:
-                    result.status === DeployStatus.CHECK_ERROR
-                        ? DeployStatus.DEPLOYING
-                        : result.status,
-            }),
-        ),
-    onConfirmed: () => {
-        dispatch(
-            deployStatusChanged({ deployId, status: DeployStatus.FINALIZED }),
-        );
-        invalidateAccountData();
-    },
-    onError: (error: Error) => {
-        const verdict: string | undefined = getDeployVerdictMessage(error);
-
-        dispatch(
-            verdict
-                ? deployWatchFailed({ deployId, reason: verdict })
-                : deployWatchUnresolved({
-                      deployId,
-                      reason: getErrorMessage(error, fallbackUnresolvedMessage),
-                  }),
-        );
-        invalidateAccountData();
-    },
-});
 
 export const loadWalletsFromStorage = createAppAsyncThunk(
     "wallets-store/loadWalletsFromStorage",
@@ -545,29 +540,16 @@ export const sendTransaction = createAppAsyncThunk<
             return rejectWithValue(toWalletActionError(error));
         }
 
-        const { deployId, subscribe } = submission;
         const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());
         dispatch(
             balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
         );
 
-        const invalidateAccountData = () => {
-            dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision));
-        };
-
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
-            }),
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision)),
+            FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
         );
-
-        invalidateAccountData();
-
-        return { deployId };
     },
 );
 
@@ -621,25 +603,11 @@ export const deployContract = createAppAsyncThunk<
             return rejectWithValue(toWalletActionError(error));
         }
 
-        const { deployId, subscribe } = submission;
-
-        const invalidateAccountData = () => {
-            dispatch(invalidateAccountReads(accountId, networkRevision));
-        };
-
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
-            }),
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, networkRevision)),
+            FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
         );
-
-        invalidateAccountData();
-
-        return { deployId };
     },
 );
 
