@@ -63,6 +63,7 @@ import {
 export interface NodeStatus {
     connected: boolean;
     body?: unknown;
+    lastSuccessAt?: number;
     limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
 }
 
@@ -492,7 +493,7 @@ export class SdkWalletService {
             const node = new ValidatorClient({
                 baseUrl, axiosConfig: { timeout: 5000 }, readRateLimiter: this.getReadRateLimiter(),
             });
-            return { connected: true, body: await node.getApiStatus() };
+            return { connected: true, body: await node.getApiStatus(), lastSuccessAt: Date.now() };
         } catch (error) {
             if (error instanceof ReadRateLimitError) {
                 const { retryAtMs, resumeAtMs, fromResponse } = error;
@@ -514,6 +515,7 @@ export class SdkWalletService {
         walletId: string,
         accountId: string,
         beforeRead?: (revision: string) => void,
+        schedule?: object,
     ): Promise<string> {
         const client = this.requireClient();
         const network = client.getCurrentNetwork();
@@ -528,7 +530,7 @@ export class SdkWalletService {
             throw new Error(NETWORK_CONFIGURATION_CHANGED_ERROR);
         }
         beforeRead?.(revision);
-        const atomicBalance = await this.getSpendableBalance(client, network.id, walletId, accountId, pending);
+        const atomicBalance = await this.getSpendableBalance(client, network.id, walletId, accountId, pending, schedule);
         const { nativeTokenDecimals } = network.config;
         return fromAtomicAmount(atomicBalance, nativeTokenDecimals);
     }
@@ -541,8 +543,10 @@ export class SdkWalletService {
 
     private async getSpendableBalance(
         client: Client, networkId: string, walletId: string, accountId: string, pending: BridgeTransfer[],
+        schedule?: object,
     ): Promise<bigint> {
-        const balance = await client.getAvailableBalance(walletId, accountId);
+        const options = schedule ? { background: true, schedule } : undefined;
+        const balance = await client.getAvailableBalance(walletId, accountId, options);
         if (!pending.length) return balance;
         // Count journal holds whose matching SDK reservation has already expired or settled locally.
         const sdkReservations = await client.getReservations(walletId);

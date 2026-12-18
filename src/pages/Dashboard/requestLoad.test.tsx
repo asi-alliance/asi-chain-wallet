@@ -1,7 +1,7 @@
 import axios from "axios";
 import { SdkWalletService } from "sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
-import { Client, DeployStatus, DeployVerdictError, IDeployWatchCallbacks, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { Client, DeployStatus, DeployVerdictError, IDeployWatchCallbacks, IReadOptions, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -132,7 +132,7 @@ const mount = async (count: number, page = <Dashboard />) => {
         });
     };
     await settle();
-    return { store, network, walletService, settle, navigate: async (next: JSX.Element) => {
+    return { store, network, walletService, service: status, settle, navigate: async (next: JSX.Element) => {
         view.rerender(tree(next));
         await settle();
     } };
@@ -1056,6 +1056,149 @@ test("a verdict followed by onError settles the subscription only once", async (
     expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
+const limitedBalances = async (retryAfter = "180") => {
+    const fixture = await mount(2, <div />);
+    const { service, walletService, network, store } = fixture;
+    const limiter = service.getReadRateLimiter();
+    const read = jest.fn(async (_wallet: string, account: string, options?: IReadOptions) => {
+        await limiter.runRead(balance, () => fetch(balance, { method: "POST", body: account }), options);
+        return 100n;
+    });
+    service.attachClient({
+        getReadRateLimiter: () => limiter,
+        getCurrentNetwork: () => ({ id: network.id, config: SdkWalletService.toNetworkConfig(network) }),
+        getAvailableBalance: read,
+    } as unknown as Client);
+    walletService.getAvailableBalance = service.getAvailableBalance.bind(service);
+    const error = (accountId: string) => walletsApi.endpoints.getBalance.select({
+        accountId, networkRevision: getNetworkRevision(network),
+    })(store.getState()).error;
+    transport.mockResolvedValue({ status: 200 }).mockResolvedValueOnce({ status: 429, headers: { "retry-after": retryAfter } });
+    return { ...fixture, limiter, read, error };
+};
+
+test("balance refresh, navigation and focus respect the SDK pause without blocking another host", async () => {
+    const { navigate, read, error } = await limitedBalances();
+    await navigate(<Dashboard />);
+    const retryAtMs = Date.now() + 180_000;
+    expect(error("0")).toMatchObject({ retryAtMs, resumeAtMs: expect.any(Number) });
+    expect(read.mock.calls[0][2]).toMatchObject({ background: true, schedule: {} });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh balance, Account 0" }));
+    await advance(0);
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    await navigate(<BridgeTerms />);
+    expect(attempts(validator + "/api/status")).toBe(1);
+    await navigate(<Send />);
+    await visibility(true);
+    await advance(90_000);
+    await visibility(false);
+    await advance(89_999);
+    expect(attempts(balance)).toBe(1);
+    await advance(1);
+    expect(attempts(balance)).toBe(1);
+    await advance(1000);
+    expect(attempts(balance)).toBe(2);
+    expect(error("0")).toBeUndefined();
+});
+
+test("each balance loop resumes once at its SDK deadline after an extended pause", async () => {
+    const { navigate, limiter, read, error } = await limitedBalances();
+    const first = <ASIAccountBalance account={{ id: "0", name: "A", index: 0 }} pollingInterval={60_000} />;
+    const second = <ASIAccountBalance account={{ id: "1", name: "B", index: 1 }} pollingInterval={60_000} />;
+    const random = jest.spyOn(Math, "random").mockReturnValue(0);
+    await navigate(<>{first}</>);
+    random.mockReturnValue(0.5);
+    await navigate(<>{first}{second}</>);
+    const start = Date.now();
+    expect(error("0")).toMatchObject({ resumeAtMs: start + 180_001 });
+    expect(error("1")).toMatchObject({ resumeAtMs: start + 180_501 });
+    await expect(limiter.runWrite(observer, async () => ({ status: 429, headers: { "retry-after": "240" } })))
+        .rejects.toMatchObject({ fromResponse: true });
+    random.mockReturnValue(0);
+    await advance(180_001);
+    random.mockReturnValue(0.5);
+    await advance(500);
+    random.mockRestore();
+    expect(attempts(balance)).toBe(1);
+    for (const i of [0, 1]) {
+        expect(read.mock.calls[i + 2][2]?.schedule).toBe(read.mock.calls[i][2]?.schedule);
+    }
+    await advance(59_499);
+    expect(attempts(balance)).toBe(1);
+    await advance(1);
+    expect([readsFor(0), readsFor(1)]).toEqual([2, 0]);
+    await advance(500);
+    expect(attempts(balance)).toBe(3);
+    await advance(59_499);
+    expect(attempts(balance)).toBe(3);
+});
+
+test.each(["0", "1"])("repeated 429 with Retry-After %s does not accelerate Dashboard polling", async delay => {
+    const { navigate } = await limitedBalances(delay);
+    transport.mockResolvedValue({ status: 429, headers: { "retry-after": delay } });
+    await navigate(<Dashboard />);
+    for (let i = 0; i < 4; i++) await advance(30_000);
+    expect(attempts(balance)).toBe(2);
+    await advance(119_999);
+    expect(attempts(balance)).toBe(2);
+    await advance(1);
+    expect(attempts(balance)).toBe(3);
+});
+
+test("a 30-day pause does not overflow the timer or spin on local SDK rejections", async () => {
+    const { navigate, read } = await limitedBalances("2592000");
+    await navigate(<Dashboard />);
+    for (let i = 0; i < 10; i++) await advance(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(attempts(balance)).toBe(1);
+});
+
+test("settlement after manual refresh still uses the live Dashboard schedule", async () => {
+    const { navigate, store, network, read } = await limitedBalances();
+    jest.spyOn(Math, "random").mockReturnValue(0.999);
+    await navigate(<Dashboard />);
+    window.setTimeout(() => store.dispatch(invalidateAccountReads("0", getNetworkRevision(network))), 180_000);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh balance, Account 0" }));
+    await advance(0);
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    await advance(180_000);
+    expect(read.mock.calls[2][2]?.schedule).toBe(read.mock.calls[0][2]?.schedule);
+    expect(attempts(balance)).toBe(1);
+    await advance(1000);
+    expect(attempts(balance)).toBe(2);
+});
+
+const expireObserverPause = async (limiter: ReadRateLimiter) => {
+    await expect(limiter.runRead(observer, async () => ({ status: 429, headers: { "retry-after": "5" } })))
+        .rejects.toMatchObject({ fromResponse: true });
+    await advance(6000);
+};
+
+test("Deploy invalidation does not inherit a previous Dashboard schedule", async () => {
+    const { navigate, limiter, store, network, read, error } = await limitedBalances();
+    transport.mockReset().mockResolvedValue({ status: 200 });
+    await navigate(<Dashboard />);
+    await navigate(<Deploy />);
+    expect(attempts(balance)).toBe(1);
+    await expireObserverPause(limiter);
+    await act(async () => { store.dispatch(invalidateAccountReads("0", getNetworkRevision(network))); });
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    expect(attempts(balance)).toBe(2);
+    expect(error("0")).toBeUndefined();
+});
+
+test("a new Dashboard opened just after a pause waits only for the SDK jitter", async () => {
+    const { navigate, limiter } = await limitedBalances();
+    transport.mockReset().mockResolvedValue({ status: 200 });
+    jest.spyOn(Math, "random").mockReturnValue(0.499);
+    await expireObserverPause(limiter);
+    await navigate(<Dashboard />);
+    await advance(499);
+    expect(attempts(balance)).toBe(0);
+    await advance(1);
+    expect(attempts(balance)).toBe(1);
+});
+
 const validator = "https://validator.invalid";
 function BridgeTerms() {
     const terms = useBridgeTerms({
@@ -1065,18 +1208,25 @@ function BridgeTerms() {
         kind: "asi", key: "asi", label: "Testnet", decimals: 18, routeId: 0, networkId: "testnet",
         minPhloPrice: 1n, shardId: "root", bridgeUri: "rho:id:fixture",
     });
-    return <span>{terms.data?.fee.toString()}</span>;
+    return <>
+        <span>{terms.notice || (terms.error as Error)?.message}</span>
+        <span>{terms.data ? terms.data.fee.toString() : terms.fee && `Cached ${terms.fee}`}</span>
+    </>;
 }
 
-test("Layout and Bridge share 12 status attempts per host in an hour, including navigation", async () => {
+function mockNodeStatus(response = () => 200) {
     axios.defaults.adapter = async (config) => {
         const url = axios.getUri(config);
         const isValidator = url.startsWith(validator);
         await transport(url, config);
         const data = { networkId: "ASItestnet", shardId: "root", nativeTokenDecimals: 18, minPhloPrice: "1",
             isValidator, isReadOnly: !isValidator };
-        return { config, data, status: 200, statusText: "OK", headers: {} };
+        return { config, data, status: isValidator ? 200 : response(), statusText: "OK", headers: { "retry-after": "60" } };
     };
+}
+
+test("Layout and Bridge share 12 status attempts per host in an hour, including navigation", async () => {
+    mockNodeStatus();
     const { navigate } = await mount(1, <BridgeTerms />);
     expect(screen.getByText("20000000")).toBeVisible();
     await navigate(<Accounts />);
@@ -1087,13 +1237,11 @@ test("Layout and Bridge share 12 status attempts per host in an hour, including 
 });
 
 test("Layout and Bridge do not bypass a 429 on remount, then resume just the affected host", async () => {
-    axios.defaults.adapter = async (config) => {
-        const url = axios.getUri(config);
-        await transport(url, config);
-        return { config, data: {}, status: url === status && attempts(status) === 1 ? 429 : 200,
-            statusText: "", headers: { "retry-after": "60" } };
-    };
+    mockNodeStatus(() => attempts(status) === 1 ? 429 : 200);
     const { navigate } = await mount(1, <BridgeTerms />);
+    expect(screen.getByText("Rate limited")).toBeVisible();
+    expect(screen.getByText("ASI observer requests are rate limited.")).toBeVisible();
+    expect(screen.queryByText(/updated/i)).toBeNull();
     await navigate(<Accounts />);
     await navigate(<BridgeTerms />);
     await visibility(true);
@@ -1102,6 +1250,28 @@ test("Layout and Bridge do not bypass a 429 on remount, then resume just the aff
     expect(attempts(status)).toBe(1);
     await advance(1);
     expect([attempts(status), attempts(validator + "/api/status")]).toEqual([2, 1]);
+    expect(screen.getByText("Connected")).toBeVisible();
+    expect(screen.getByText("20000000")).toBeVisible();
+    expect(screen.queryByText(/rate limited/i)).toBeNull();
+});
+
+test("a 429 retains the observer's successful time and display fee until a real outage", async () => {
+    mockNodeStatus(() => {
+        if (attempts(status) === 3) throw new Error("offline");
+        return attempts(status) === 2 ? 429 : 200;
+    });
+    const updated = new Date().toLocaleTimeString();
+    const { navigate } = await mount(1);
+    await advance(30_000);
+    await navigate(<BridgeTerms />);
+    await advance(270_000);
+    expect(screen.getByText(`Updated ${updated}`)).toBeVisible();
+    expect(screen.getByText(`ASI observer requests are rate limited. Last updated at ${updated}.`)).toBeVisible();
+    expect(screen.getByText("Cached 20000000")).toBeVisible();
+    await advance(60_000);
+    expect(screen.getByText("Disconnected")).toBeVisible();
+    expect(screen.getByText("ASI node status is unavailable.")).toBeVisible();
+    expect(screen.queryByText(/rate limited/i)).toBeNull();
 });
 
 test("repeated short Retry-After responses keep background status probes 30 seconds apart", async () => {

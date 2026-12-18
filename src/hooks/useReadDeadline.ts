@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { setLongTimeout } from "@asichain/asi-wallet-sdk";
 
 export interface PollableRead {
     isUninitialized: boolean;
@@ -25,7 +26,6 @@ export const useReadDeadline = (read: PollableRead, intervalMs?: number) => {
             refresh();
             return;
         }
-        const timer = window.setTimeout(refresh, delay);
-        return () => window.clearTimeout(timer);
+        return setLongTimeout(refresh, delay);
     }, [intervalMs, isUninitialized, isFetching, requestId, lastRead, refetch]);
 };
