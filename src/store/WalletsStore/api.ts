@@ -15,6 +15,7 @@ import {
 import { NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
 import { Transaction } from "types/transactions";
 import { IPhloTerms, WalletStoreState } from "types/wallet";
+import type { NodeStatus } from "sdk/SdkWalletService";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
@@ -104,10 +105,10 @@ export const walletsApi = createApi({
     tagTypes: Object.values(WalletsApiTags),
     keepUnusedDataFor: UNUSED_CACHE_SECONDS,
     endpoints: (build) => ({
-        getObserverStatus: build.query<boolean, { observerUrl: string; networkRevision: string }>({
+        getNodeStatus: build.query<NodeStatus, string>({
             keepUnusedDataFor: NETWORK_STATUS_INTERVAL_MS / 1000,
-            queryFn: async ({ observerUrl }, { extra }) => ({
-                data: await getWalletService(extra).getObserverStatus(observerUrl),
+            queryFn: async (url, { extra }) => ({
+                data: await getWalletService(extra).getNodeStatus(url),
             }),
         }),
         getPhloTerms: build.query<IPhloTerms, number>({
@@ -290,10 +291,14 @@ export const walletsApi = createApi({
     }),
 });
 
-export const useGetObserverStatusQuery = (args: { observerUrl: string; networkRevision: string }) => {
+export const useNodeStatus = (url?: string) => {
     const visible = usePageVisible();
-    const status = walletsApi.useGetObserverStatusQuery(args, { skip: !visible });
-    useReadDeadline(status, visible ? NETWORK_STATUS_INTERVAL_MS : undefined);
+    const status = walletsApi.useGetNodeStatusQuery(visible && url ? url : skipToken);
+    const resume = status.currentData?.limit?.resumeAtMs;
+    // A gateway can repeatedly return Retry-After: 0. Keep background probes sparse.
+    const interval = resume && status.fulfilledTimeStamp
+        ? Math.max(30_000, resume - status.fulfilledTimeStamp) : NETWORK_STATUS_INTERVAL_MS;
+    useReadDeadline(status, visible ? interval : undefined);
     return status;
 };
 

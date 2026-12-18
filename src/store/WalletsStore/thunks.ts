@@ -1,5 +1,6 @@
 import {
     balanceRefreshRequired,
+    deployWatchStarted,
     deployStatusChanged,
     deployWatchFailed,
     deployWatchUnresolved,
@@ -11,6 +12,7 @@ import {
     selectSelectedNetworkRevision,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
+import { monitorAsiLock, stopAsiLock } from "bridge/asiMonitor";
 import { normalizeTxId, validateBridgeQuote } from "bridge/api";
 import { buildAsiBridgeLock, getAsiDeployTerms, submitAsiBridgeLock, AsiDeployTerms } from "bridge/asi";
 import {
@@ -21,7 +23,7 @@ import {
     saveBridgeTransfer,
     updateBridgeTransfer,
 } from "bridge/activity";
-import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
+import { asiNetworkMatches, AsiBridgeChain, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -32,8 +34,6 @@ import {
 import {
     Address,
     DeployStatus,
-    IDeployStatusResult,
-    IDeployWatchCallbacks,
     IReservedOperationResult,
     INetworkConfig,
     INetworkUpdate,
@@ -70,49 +70,45 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
 
-interface IDeployWatchCallbacksOptions {
-    deployId: string;
-    dispatch: (action: AnyAction) => void;
-    invalidateAccountData: () => void;
-    fallbackUnresolvedMessage: string;
+function trackSubmission(
+    { deployId, subscribe }: IReservedOperationResult,
+    dispatch: (action: AnyAction) => void,
+    invalidate: () => void,
+    fallback: string,
+) {
+    dispatch(deployWatchStarted(deployId));
+    // A completed reservation replays its result inside subscribe, before it returns.
+    let finished = false;
+    let unsubscribe: (() => void) | undefined;
+    const finish = (action: AnyAction) => {
+        if (finished) return;
+        finished = true;
+        dispatch(action);
+        invalidate();
+        unsubscribe?.();
+    };
+    const fail = (error: Error) => {
+        const verdict = getDeployVerdictMessage(error);
+        finish(verdict
+            ? deployWatchFailed({ deployId, reason: verdict })
+            : deployWatchUnresolved({ deployId, reason: getErrorMessage(error, fallback) }));
+    };
+    unsubscribe = subscribe({
+        onStatus: ({ status }) => {
+            if (!finished && status !== DeployStatus.FINALIZED) {
+                dispatch(deployStatusChanged({
+                    deployId, status: status === DeployStatus.CHECK_ERROR ? DeployStatus.DEPLOYING : status,
+                }));
+            }
+        },
+        onConfirmed: () => finish(deployStatusChanged({ deployId, status: DeployStatus.FINALIZED })),
+        onVerdict: fail,
+        onError: fail,
+    });
+    if (finished) unsubscribe();
+    else invalidate();
+    return { deployId };
 }
-
-const buildDeployWatchCallbacks = ({
-    deployId,
-    dispatch,
-    invalidateAccountData,
-    fallbackUnresolvedMessage,
-}: IDeployWatchCallbacksOptions): IDeployWatchCallbacks => ({
-    onStatus: (result: IDeployStatusResult) =>
-        dispatch(
-            deployStatusChanged({
-                deployId,
-                status:
-                    result.status === DeployStatus.CHECK_ERROR
-                        ? DeployStatus.DEPLOYING
-                        : result.status,
-            }),
-        ),
-    onConfirmed: () => {
-        dispatch(
-            deployStatusChanged({ deployId, status: DeployStatus.FINALIZED }),
-        );
-        invalidateAccountData();
-    },
-    onError: (error: Error) => {
-        const verdict: string | undefined = getDeployVerdictMessage(error);
-
-        dispatch(
-            verdict
-                ? deployWatchFailed({ deployId, reason: verdict })
-                : deployWatchUnresolved({
-                      deployId,
-                      reason: getErrorMessage(error, fallbackUnresolvedMessage),
-                  }),
-        );
-        invalidateAccountData();
-    },
-});
 
 export const loadWalletsFromStorage = createAppAsyncThunk(
     "wallets-store/loadWalletsFromStorage",
@@ -545,29 +541,16 @@ export const sendTransaction = createAppAsyncThunk<
             return rejectWithValue(toWalletActionError(error));
         }
 
-        const { deployId, subscribe } = submission;
         const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());
         dispatch(
             balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
         );
 
-        const invalidateAccountData = () => {
-            dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision));
-        };
-
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
-            }),
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision)),
+            FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
         );
-
-        invalidateAccountData();
-
-        return { deployId };
     },
 );
 
@@ -621,27 +604,16 @@ export const deployContract = createAppAsyncThunk<
             return rejectWithValue(toWalletActionError(error));
         }
 
-        const { deployId, subscribe } = submission;
-
-        const invalidateAccountData = () => {
-            dispatch(invalidateAccountReads(accountId, networkRevision));
-        };
-
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
-            }),
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, networkRevision)),
+            FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
         );
-
-        invalidateAccountData();
-
-        return { deployId };
     },
 );
+
+export const readAsiTerms = (network: Network, chain: AsiBridgeChain): TAppThunk<Promise<AsiDeployTerms>> =>
+    (_dispatch, _state, { walletService }) => getAsiDeployTerms(network, chain, walletService.getReadRateLimiter());
 
 export interface IBridgeLockPayload {
     walletId: string;
@@ -678,7 +650,7 @@ export const bridgeLock = ({
     await requireClearBridgeSource(bridgeSourceKey(route, account.address));
     const [balance, updatedTerms] = await Promise.all([
         walletService.getAvailableBalance(walletId, accountId),
-        getAsiDeployTerms(network, route.source),
+        dispatch(readAsiTerms(network, route.source)),
         validateBridgeQuote(route, atomicAmount),
     ]);
     assertCurrent();
@@ -731,7 +703,8 @@ export const bridgeLock = ({
         }, password);
         reservationId = reservation.id;
         const submitting = { status: "unknown" as const, reservationId };
-        if (!await updateBridgeTransfer(transfer, submitting)) {
+        // Notify the activity reader after the POST. A restart can still recover this claim.
+        if (!await updateBridgeTransfer(transfer, submitting, false)) {
             throw new Error("This bridge submission was interrupted before sending.");
         }
         current = { ...current, ...submitting };
@@ -742,12 +715,18 @@ export const bridgeLock = ({
         throw error;
     }
 
-    const outcome = await submitAsiBridgeLock(network.validatorUrl, signed, deployId);
-    await updateBridgeTransfer(current, outcome);
+    const { rateLimit, ...outcome } = await submitAsiBridgeLock(network.validatorUrl, signed, deployId, walletService.getReadRateLimiter());
     if (outcome.status === "source-failed") {
+        // The journal may already have seen execution while the POST was in flight.
+        if (!await updateBridgeTransfer(current, outcome, true, (row) => !row.asiOutcome)) return;
+        dispatch(stopAsiLock(current, network.id));
         await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId, networkRevision));
         throw new Error(outcome.detail);
     }
+    // An ambiguous POST may already be in the queue. Never submit it a second time.
+    if (!await updateBridgeTransfer(current, outcome)) return;
+    walletService.startReservationMonitoring(walletId, reservationId);
+    dispatch(monitorAsiLock(current, network.id)).start(rateLimit);
     invalidate();
 };
 

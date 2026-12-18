@@ -1,7 +1,7 @@
 import axios from "axios";
-import { SdkWalletService } from "../../sdk";
-import { WalletPreferencesStorage } from "../../services/walletPreferences";
-import { WalletTypes } from "@asichain/asi-wallet-sdk";
+import { SdkWalletService } from "sdk";
+import { WalletPreferencesStorage } from "services/walletPreferences";
+import { Client, DeployStatus, DeployVerdictError, IDeployWatchCallbacks, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -17,10 +17,11 @@ import walletsStore from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
-import { selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
+import { deployContract, selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Deploy } from "pages/Deploy";
 import { Send } from "pages/Send";
 import { ASIAccountBalance } from "components/ASIAccountBalance";
+import { useBridgeTerms } from "hooks/useBridgeTerms";
 import { Layout } from "components/Layout";
 import { Accounts } from "pages/Accounts";
 import { History } from "pages/History";
@@ -65,6 +66,13 @@ const visibility = async (hidden: boolean) => {
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
 };
 
+const statusService = () => {
+    const service = new SdkWalletService();
+    const limiter = new ReadRateLimiter();
+    service.attachClient({ getReadRateLimiter: () => limiter } as Client);
+    return service;
+};
+
 const mount = async (count: number, page = <Dashboard />) => {
     const initial = walletsStore(undefined, { type: "init" });
     const network = { ...initial.selectedNetwork, nodeApiProfile: "rust" as const, observerUrl: observer };
@@ -72,8 +80,9 @@ const mount = async (count: number, page = <Dashboard />) => {
         id: String(index), name: "Account " + index, index,
         address: "1111" + String(index).padStart(48, "2"), publicKey: "test",
     }));
+    const status = statusService();
     const walletService = {
-        getObserverStatus: SdkWalletService.prototype.getObserverStatus,
+        getNodeStatus: (url: string) => status.getNodeStatus(url),
         getActiveNetwork: (): typeof network => store.getState().walletsStore.selectedNetwork,
         getPhloTerms: async () => {
             await fetch("https://validator.invalid/api/status");
@@ -592,14 +601,14 @@ test("leaving Accounts keeps a queued selection needed by the manual batch", asy
 });
 
 test("observer status uses the supplied host, a five-second timeout and HTTP success", async () => {
-    const service = new SdkWalletService();
-    expect(await service.getObserverStatus("")).toBe(false);
+    const service = statusService();
+    expect((await service.getNodeStatus("")).connected).toBe(false);
     expect(transport).not.toHaveBeenCalled();
-    expect(await service.getObserverStatus(observer)).toBe(true);
+    expect((await service.getNodeStatus(observer)).connected).toBe(true);
     expect(transport).toHaveBeenCalledWith(status, expect.objectContaining({ method: "get", timeout: 5000 }));
     for (const error of ["timeout", "offline"]) {
         transport.mockRejectedValueOnce(new Error(error));
-        expect(await service.getObserverStatus(observer)).toBe(false);
+        expect((await service.getNodeStatus(observer)).connected).toBe(false);
     }
 });
 
@@ -1000,4 +1009,107 @@ test("an offscreen confirmation invalidates an in-flight preview before it can b
     show(true, 1);
     await advance(300);
     expect(readsFor(1)).toBe(2);
+});
+
+test.each(["transfer", "deploy"])("%s retains a synchronous SDK confirmation through fulfilled", async (method) => {
+    const { store, walletService } = await mount(1, <Accounts />);
+    const unsubscribe = jest.fn();
+    const params = { walletId: "wallet", accountId: "0" };
+    Object.assign(walletService, { [method]: async () => ({
+        deployId: "sync",
+        subscribe(callbacks: IDeployWatchCallbacks) {
+            callbacks.onConfirmed?.({ deployId: "sync" });
+            callbacks.onStatus?.({ status: DeployStatus.DEPLOYING }, "sync");
+            return unsubscribe;
+        },
+    }) });
+    await act(async () => {
+        if (method === "transfer") {
+            await store.dispatch(sendTransaction({ ...params, amount: "2", to: "recipient" })).unwrap();
+        } else {
+            await store.dispatch(deployContract({ ...params, term: "Nil", phloLimit: 1, phloPrice: "1" })).unwrap();
+        }
+    });
+    expect(store.getState().walletsStore.deployWatches.sync).toEqual({ status: DeployStatus.FINALIZED });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+test("a verdict followed by onError settles the subscription only once", async () => {
+    const { store, walletService } = await mount(1, <Accounts />);
+    const unsubscribe = jest.fn();
+    Object.assign(walletService, { transfer: async () => ({
+        deployId: "sync",
+        subscribe(callbacks: IDeployWatchCallbacks) {
+            const verdict = new DeployVerdictError("sync", DeployStatus.REJECTED, "queue verdict");
+            callbacks.onStatus?.({ status: DeployStatus.REJECTED }, "sync");
+            callbacks.onVerdict?.(verdict);
+            callbacks.onError?.(new Error("duplicate error"));
+            return unsubscribe;
+        },
+    }) });
+    await act(async () => {
+        await store.dispatch(sendTransaction({ walletId: "wallet", accountId: "0", amount: "2", to: "recipient" })).unwrap();
+    });
+    expect(store.getState().walletsStore.deployWatches.sync).toEqual({
+        status: DeployStatus.REJECTED, failedReason: expect.stringContaining("queue verdict"),
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+const validator = "https://validator.invalid";
+function BridgeTerms() {
+    const terms = useBridgeTerms({
+        id: "testnet", name: "Testnet", isDefault: true, nodeApiProfile: "rust", nativeTokenDecimals: 18,
+        observerUrl: observer, validatorUrl: validator, indexerUrl: "",
+    }, {
+        kind: "asi", key: "asi", label: "Testnet", decimals: 18, routeId: 0, networkId: "testnet",
+        minPhloPrice: 1n, shardId: "root", bridgeUri: "rho:id:fixture",
+    });
+    return <span>{terms.data?.fee.toString()}</span>;
+}
+
+test("Layout and Bridge share 12 status attempts per host in an hour, including navigation", async () => {
+    axios.defaults.adapter = async (config) => {
+        const url = axios.getUri(config);
+        const isValidator = url.startsWith(validator);
+        await transport(url, config);
+        const data = { networkId: "ASItestnet", shardId: "root", nativeTokenDecimals: 18, minPhloPrice: "1",
+            isValidator, isReadOnly: !isValidator };
+        return { config, data, status: 200, statusText: "OK", headers: {} };
+    };
+    const { navigate } = await mount(1, <BridgeTerms />);
+    expect(screen.getByText("20000000")).toBeVisible();
+    await navigate(<Accounts />);
+    await navigate(<BridgeTerms />);
+    for (let i = 1; i < 12; i++) await advance(300_000);
+    await advance(299_999);
+    expect([attempts(status), attempts(validator + "/api/status")]).toEqual([12, 12]);
+});
+
+test("Layout and Bridge do not bypass a 429 on remount, then resume just the affected host", async () => {
+    axios.defaults.adapter = async (config) => {
+        const url = axios.getUri(config);
+        await transport(url, config);
+        return { config, data: {}, status: url === status && attempts(status) === 1 ? 429 : 200,
+            statusText: "", headers: { "retry-after": "60" } };
+    };
+    const { navigate } = await mount(1, <BridgeTerms />);
+    await navigate(<Accounts />);
+    await navigate(<BridgeTerms />);
+    await visibility(true);
+    await visibility(false);
+    await advance(59_999);
+    expect(attempts(status)).toBe(1);
+    await advance(1);
+    expect([attempts(status), attempts(validator + "/api/status")]).toEqual([2, 1]);
+});
+
+test("repeated short Retry-After responses keep background status probes 30 seconds apart", async () => {
+    axios.defaults.adapter = async (config) => {
+        await transport(axios.getUri(config), config);
+        return { config, data: {}, status: 429, statusText: "", headers: { "retry-after": "1" } };
+    };
+    await mount(1, <div />);
+    for (let i = 1; i < 60; i++) await advance(1000);
+    expect(attempts(status)).toBe(2);
 });

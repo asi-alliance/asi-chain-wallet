@@ -15,7 +15,6 @@ import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     importKeyfileAccounts,
     addCustomNetwork,
-    deployContract,
     IInitializeNetworksResponse,
     initializeNetworks,
     IRemoveNetworkResponse,
@@ -100,6 +99,9 @@ const walletsStoreSlice = createSlice({
         },
         balanceRefreshCompleted: (state, { payload: key }: PayloadAction<string>) => {
             delete state.balanceRefreshRequests[key];
+        },
+        deployWatchStarted: (state, { payload }: PayloadAction<string>) => {
+            state.deployWatches[payload] = { status: DeployStatus.DEPLOYING };
         },
         deployStatusChanged: (
             state,
@@ -303,19 +305,11 @@ const walletsStoreSlice = createSlice({
             .addCase(sendTransaction.pending, (state) => {
                 state.isLoading = true;
             })
-            .addCase(sendTransaction.fulfilled, (state, action) => {
+            .addCase(sendTransaction.fulfilled, (state) => {
                 state.isLoading = false;
-                state.deployWatches[action.payload.deployId] = {
-                    status: DeployStatus.DEPLOYING,
-                };
             })
             .addCase(sendTransaction.rejected, (state) => {
                 state.isLoading = false;
-            })
-            .addCase(deployContract.fulfilled, (state, action) => {
-                state.deployWatches[action.payload.deployId] = {
-                    status: DeployStatus.DEPLOYING,
-                };
             })
             .addCase(createHdWallet.fulfilled, (state, action) => {
                 applyActiveWalletSession(state, action.payload);
@@ -458,6 +452,7 @@ export const selectBalanceRefreshRequest = (
 export const {
     balanceRefreshRequired,
     balanceRefreshCompleted,
+    deployWatchStarted,
     deployStatusChanged,
     deployWatchUnresolved,
     deployWatchFailed,

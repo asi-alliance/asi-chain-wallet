@@ -1,4 +1,4 @@
-import { usePageVisible } from "hooks/usePageVisible";
+import { useBridgeTerms } from "hooks/useBridgeTerms";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -26,7 +26,7 @@ import {
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
 import { getApiRoute, loadBridgeConfig, validateBridgeQuote } from "bridge/api";
-import { AsiDeployTerms, getAsiDeployTerms } from "bridge/asi";
+import { AsiDeployTerms } from "bridge/asi";
 import {
     awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
@@ -45,7 +45,7 @@ import {
     selectSelectedNetworkRevision,
 } from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
-import { bridgeLock } from "store/WalletsStore/thunks";
+import { bridgeLock, readAsiTerms } from "store/WalletsStore/thunks";
 
 const BridgeContainer = styled.div`
     display: grid;
@@ -428,18 +428,7 @@ export const Bridge = () => {
         }
     };
 
-    const visible = usePageVisible();
-    const terms = useQuery({
-        queryKey: ["bridge-asi-phlo", bridgeEnvironment, networkRevision, asiChain?.shardId],
-        queryFn: () => {
-            if (!asiChain) throw new Error("ASI network is unavailable.");
-            return getAsiDeployTerms(network, asiChain);
-        },
-        enabled: visible && validNetwork && !!account,
-        staleTime: 15_000,
-        refetchInterval: 20_000,
-        retry: false,
-    });
+    const terms = useBridgeTerms(network, validNetwork && account ? asiChain : undefined);
     const balance = useGetBalanceQuery(
         asiSource && validNetwork && account ? { accountId: account.id, networkRevision } : skipToken,
     );
@@ -558,7 +547,7 @@ export const Bridge = () => {
                 const sourceKey = bridgeSourceKey(route, sender);
                 await withBridgeSourceLock(sourceKey, async () => {
                     await requireClearBridgeSource(sourceKey);
-                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), dispatch(readAsiTerms(network, asiChain))]);
                     let transfer: BridgeTransfer | undefined;
                     const hash = await submitEvmBridge(
                         evmLock, connectorId, approval, () => assertSelection(currentRevision),
@@ -619,7 +608,7 @@ export const Bridge = () => {
         guard.current = true;
         setBusy(true);
         try {
-            const freshTerms = await getAsiDeployTerms(network, source);
+            const freshTerms = await dispatch(readAsiTerms(network, source));
             assertSelection(currentRevision);
             if (!balance.currentData || toExactAtomicAmount(balance.currentData, source.decimals) <
                 atomicAmount + freshTerms.fee) {
