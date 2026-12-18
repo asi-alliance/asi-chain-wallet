@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppDispatch } from "store/hooks";
 import { usePageVisible } from "hooks/usePageVisible";
 import { type PollableRead, useReadDeadline } from "hooks/useReadDeadline";
 import { createApi, fakeBaseQuery, skipToken } from "@reduxjs/toolkit/query/react";
 import {
     ITransactionsHistoryOptions,
+    isRecord,
     THistorySource,
 } from "@asichain/asi-wallet-sdk";
 import {
@@ -19,7 +20,7 @@ import type { NodeStatus } from "sdk/SdkWalletService";
 import { RootState } from "store";
 import { IThunkExtraArgument } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
-import { hasBalanceOwner, retainBalance, withBalanceSlot } from "./balanceReads";
+import { getBalanceSchedule, hasBalanceOwner, retainBalance, withBalanceSlot } from "./balanceReads";
 import {
     getNetworkRevision,
     getUnlockedWalletAndAccountFromWalletsMeta,
@@ -101,7 +102,7 @@ export const serializeHistoryTimestamp = (timestamp: Date | string): string => {
 
 export const walletsApi = createApi({
     reducerPath: "walletsApi",
-    baseQuery: fakeBaseQuery<string>(),
+    baseQuery: fakeBaseQuery<string | { message: string; retryAtMs: number; resumeAtMs: number }>(),
     tagTypes: Object.values(WalletsApiTags),
     keepUnusedDataFor: UNUSED_CACHE_SECONDS,
     endpoints: (build) => ({
@@ -157,7 +158,8 @@ export const walletsApi = createApi({
                 if (!isSelectedNetworkRevision(getState, networkRevision)) {
                     return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 }
-                const { wallets, sessionRevision } = (getState() as RootState).walletsStore;
+                const { wallets, sessionRevision, selectedNetwork } = (getState() as { walletsStore: WalletStoreState }).walletsStore;
+                const rust = selectedNetwork.nodeApiProfile === "rust";
 
                 const walletAndAccount: IUnlockedWalletAndAccountPathFromMeta | null =
                     getUnlockedWalletAndAccountFromWalletsMeta(
@@ -195,13 +197,17 @@ export const walletsApi = createApi({
                 try {
                     const balance = await withBalanceSlot(() => {
                         assertReadable();
-                        return service.getAvailableBalance(wallet.id, accountId, assertReadable);
+                        const schedule = rust ? getBalanceSchedule(key) : undefined;
+                        return service.getAvailableBalance(wallet.id, accountId, assertReadable, schedule);
                     });
                     return isCurrent() ? { data: balance } : { error: READ_INTERRUPTED };
                 } catch (error: unknown) {
-                    return {
-                        error: toErrorMessage(error, "Failed to fetch balance"),
-                    };
+                    const message = toErrorMessage(error, "Failed to fetch balance");
+                    if (rust && isRecord(error) && typeof error.retryAtMs === "number" && typeof error.resumeAtMs === "number") {
+                        const { retryAtMs, resumeAtMs } = error;
+                        return { error: { message, retryAtMs, resumeAtMs } };
+                    }
+                    return { error: message };
                 }
             },
             providesTags: (_result, _error, args) => [
@@ -362,6 +368,30 @@ export interface IQueryOptions {
     cacheOnly?: boolean;
 }
 
+// Keep the normal cadence for short 429s. A local rejection can add SDK
+// jitter to the same pause without restarting a full polling interval.
+function useBalancePollInterval(
+    read: { isError: boolean; error?: unknown; startedTimeStamp?: number },
+    schedule?: object,
+    interval?: number,
+) {
+    const pause = useRef<{ schedule: object; retryAtMs: number; earliest: number }>();
+    const limit = read.isError && isRecord(read.error) ? read.error : undefined;
+    const retryAtMs = limit?.retryAtMs;
+    const started = read.startedTimeStamp ?? 0;
+    const previous = pause.current;
+    // A pause that already expired before this request can only delay it locally.
+    const samePause = previous && previous.schedule === schedule && previous.retryAtMs === retryAtMs;
+    const earliest = samePause ? previous.earliest
+        : typeof retryAtMs === "number" && retryAtMs < started ? started : started + (interval ?? 0);
+    useEffect(() => {
+        if (schedule && typeof retryAtMs === "number") pause.current = { schedule, retryAtMs, earliest };
+    }, [schedule, retryAtMs, earliest]);
+
+    if (!interval || typeof limit?.resumeAtMs !== "number") return interval;
+    return Math.max(1, earliest - started, limit.resumeAtMs - started);
+}
+
 export const useGetBalanceQuery = (
     args: IAccountQueryArgs | typeof skipToken,
     options?: IQueryOptions & { previewVisible?: boolean },
@@ -373,17 +403,21 @@ export const useGetBalanceQuery = (
     const read = endpoint.useQueryState(args, { skip: !visible && !cacheOnly });
     // Cards reuse cached attempts until eviction, invalidation or manual refresh.
     const failedPreview = preview && read.isError && !retryInterruptedRead({ endpointState: read });
-    const key = !visible || args === skipToken || cacheOnly || failedPreview ? undefined : getAccountKey(args);
-    const subscription = useAccountSubscription(key, read, preview ? undefined : options?.pollingInterval);
+    const accountKey = args === skipToken || cacheOnly || failedPreview ? undefined : getAccountKey(args);
+    const key = visible ? accountKey : undefined;
+    const interval = preview ? undefined : options?.pollingInterval;
+    const schedule = useMemo(() => interval && accountKey ? {} : undefined, [interval, accountKey]);
+    const poll = useBalancePollInterval(read, schedule, interval);
+    const subscription = useAccountSubscription(key, read, poll);
     const activeKey = subscription.options.skip ? undefined : key;
     useEffect(() => {
-        if (activeKey) return retainBalance(activeKey);
-    }, [activeKey]);
+        if (activeKey) return retainBalance(activeKey, { schedule });
+    }, [activeKey, schedule]);
     const { refetch } = endpoint.useQuerySubscription(args, preview ? { skip: !activeKey } : subscription.options);
     const result = useAccountQueryResult(read, subscription, refetch);
     const refreshPreview = activeKey && preview ? () => {
         // A manual refresh owns the read even if the card scrolls away.
-        const release = retainBalance(activeKey);
+        const release = retainBalance(activeKey, { manual: true });
         void refetch().finally(release);
     } : undefined;
     return { ...result, refreshPreview };

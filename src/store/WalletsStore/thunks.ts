@@ -782,7 +782,7 @@ export const checkWalletUnlocked =
 
 export const refreshBalanceOnce = (args: IAccountQueryArgs): TAppThunk<Promise<void>> =>
     async (dispatch) => {
-        const release = retainBalance(getAccountKey(args));
+        const release = retainBalance(getAccountKey(args), { manual: true });
         try {
             // Create missing entries, then detach so invalidation only
             // refetches for mounted views.

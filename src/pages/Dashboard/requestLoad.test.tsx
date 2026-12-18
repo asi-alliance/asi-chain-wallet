@@ -1,7 +1,7 @@
 import axios from "axios";
 import { SdkWalletService } from "sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
-import { Client, DeployStatus, DeployVerdictError, IDeployWatchCallbacks, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { Client, DeployStatus, DeployVerdictError, IDeployWatchCallbacks, IReadOptions, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -132,7 +132,7 @@ const mount = async (count: number, page = <Dashboard />) => {
         });
     };
     await settle();
-    return { store, network, walletService, settle, navigate: async (next: JSX.Element) => {
+    return { store, network, walletService, service: status, settle, navigate: async (next: JSX.Element) => {
         view.rerender(tree(next));
         await settle();
     } };
@@ -1054,6 +1054,149 @@ test("a verdict followed by onError settles the subscription only once", async (
         status: DeployStatus.REJECTED, failedReason: expect.stringContaining("queue verdict"),
     });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+const limitedBalances = async (retryAfter = "180") => {
+    const fixture = await mount(2, <div />);
+    const { service, walletService, network, store } = fixture;
+    const limiter = service.getReadRateLimiter();
+    const read = jest.fn(async (_wallet: string, account: string, options?: IReadOptions) => {
+        await limiter.runRead(balance, () => fetch(balance, { method: "POST", body: account }), options);
+        return 100n;
+    });
+    service.attachClient({
+        getReadRateLimiter: () => limiter,
+        getCurrentNetwork: () => ({ id: network.id, config: SdkWalletService.toNetworkConfig(network) }),
+        getAvailableBalance: read,
+    } as unknown as Client);
+    walletService.getAvailableBalance = service.getAvailableBalance.bind(service);
+    const error = (accountId: string) => walletsApi.endpoints.getBalance.select({
+        accountId, networkRevision: getNetworkRevision(network),
+    })(store.getState()).error;
+    transport.mockResolvedValue({ status: 200 }).mockResolvedValueOnce({ status: 429, headers: { "retry-after": retryAfter } });
+    return { ...fixture, limiter, read, error };
+};
+
+test("balance refresh, navigation and focus respect the SDK pause without blocking another host", async () => {
+    const { navigate, read, error } = await limitedBalances();
+    await navigate(<Dashboard />);
+    const retryAtMs = Date.now() + 180_000;
+    expect(error("0")).toMatchObject({ retryAtMs, resumeAtMs: expect.any(Number) });
+    expect(read.mock.calls[0][2]).toMatchObject({ background: true, schedule: {} });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh balance, Account 0" }));
+    await advance(0);
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    await navigate(<BridgeTerms />);
+    expect(attempts(validator + "/api/status")).toBe(1);
+    await navigate(<Send />);
+    await visibility(true);
+    await advance(90_000);
+    await visibility(false);
+    await advance(89_999);
+    expect(attempts(balance)).toBe(1);
+    await advance(1);
+    expect(attempts(balance)).toBe(1);
+    await advance(1000);
+    expect(attempts(balance)).toBe(2);
+    expect(error("0")).toBeUndefined();
+});
+
+test("each balance loop resumes once at its SDK deadline after an extended pause", async () => {
+    const { navigate, limiter, read, error } = await limitedBalances();
+    const first = <ASIAccountBalance account={{ id: "0", name: "A", index: 0 }} pollingInterval={60_000} />;
+    const second = <ASIAccountBalance account={{ id: "1", name: "B", index: 1 }} pollingInterval={60_000} />;
+    const random = jest.spyOn(Math, "random").mockReturnValue(0);
+    await navigate(<>{first}</>);
+    random.mockReturnValue(0.5);
+    await navigate(<>{first}{second}</>);
+    const start = Date.now();
+    expect(error("0")).toMatchObject({ resumeAtMs: start + 180_001 });
+    expect(error("1")).toMatchObject({ resumeAtMs: start + 180_501 });
+    await expect(limiter.runWrite(observer, async () => ({ status: 429, headers: { "retry-after": "240" } })))
+        .rejects.toMatchObject({ fromResponse: true });
+    random.mockReturnValue(0);
+    await advance(180_001);
+    random.mockReturnValue(0.5);
+    await advance(500);
+    random.mockRestore();
+    expect(attempts(balance)).toBe(1);
+    for (const i of [0, 1]) {
+        expect(read.mock.calls[i + 2][2]?.schedule).toBe(read.mock.calls[i][2]?.schedule);
+    }
+    await advance(59_499);
+    expect(attempts(balance)).toBe(1);
+    await advance(1);
+    expect([readsFor(0), readsFor(1)]).toEqual([2, 0]);
+    await advance(500);
+    expect(attempts(balance)).toBe(3);
+    await advance(59_499);
+    expect(attempts(balance)).toBe(3);
+});
+
+test.each(["0", "1"])("repeated 429 with Retry-After %s does not accelerate Dashboard polling", async delay => {
+    const { navigate } = await limitedBalances(delay);
+    transport.mockResolvedValue({ status: 429, headers: { "retry-after": delay } });
+    await navigate(<Dashboard />);
+    for (let i = 0; i < 4; i++) await advance(30_000);
+    expect(attempts(balance)).toBe(2);
+    await advance(119_999);
+    expect(attempts(balance)).toBe(2);
+    await advance(1);
+    expect(attempts(balance)).toBe(3);
+});
+
+test("a 30-day pause does not overflow the timer or spin on local SDK rejections", async () => {
+    const { navigate, read } = await limitedBalances("2592000");
+    await navigate(<Dashboard />);
+    for (let i = 0; i < 10; i++) await advance(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(attempts(balance)).toBe(1);
+});
+
+test("settlement after manual refresh still uses the live Dashboard schedule", async () => {
+    const { navigate, store, network, read } = await limitedBalances();
+    jest.spyOn(Math, "random").mockReturnValue(0.999);
+    await navigate(<Dashboard />);
+    window.setTimeout(() => store.dispatch(invalidateAccountReads("0", getNetworkRevision(network))), 180_000);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh balance, Account 0" }));
+    await advance(0);
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    await advance(180_000);
+    expect(read.mock.calls[2][2]?.schedule).toBe(read.mock.calls[0][2]?.schedule);
+    expect(attempts(balance)).toBe(1);
+    await advance(1000);
+    expect(attempts(balance)).toBe(2);
+});
+
+const expireObserverPause = async (limiter: ReadRateLimiter) => {
+    await expect(limiter.runRead(observer, async () => ({ status: 429, headers: { "retry-after": "5" } })))
+        .rejects.toMatchObject({ fromResponse: true });
+    await advance(6000);
+};
+
+test("Deploy invalidation does not inherit a previous Dashboard schedule", async () => {
+    const { navigate, limiter, store, network, read, error } = await limitedBalances();
+    transport.mockReset().mockResolvedValue({ status: 200 });
+    await navigate(<Dashboard />);
+    await navigate(<Deploy />);
+    expect(attempts(balance)).toBe(1);
+    await expireObserverPause(limiter);
+    await act(async () => { store.dispatch(invalidateAccountReads("0", getNetworkRevision(network))); });
+    expect(read.mock.calls[1][2]).toBeUndefined();
+    expect(attempts(balance)).toBe(2);
+    expect(error("0")).toBeUndefined();
+});
+
+test("a new Dashboard opened just after a pause waits only for the SDK jitter", async () => {
+    const { navigate, limiter } = await limitedBalances();
+    transport.mockReset().mockResolvedValue({ status: 200 });
+    jest.spyOn(Math, "random").mockReturnValue(0.499);
+    await expireObserverPause(limiter);
+    await navigate(<Dashboard />);
+    await advance(499);
+    expect(attempts(balance)).toBe(0);
+    await advance(1);
+    expect(attempts(balance)).toBe(1);
 });
 
 const validator = "https://validator.invalid";
