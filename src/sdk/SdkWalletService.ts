@@ -60,12 +60,6 @@ import {
     TCustomNetworkRecord,
 } from "types/wallet";
 
-class StatusClient extends ValidatorClient {
-    read(schedule: object) {
-        return this.get<unknown>("/api/status", undefined, { background: true, schedule });
-    }
-}
-
 export interface NodeStatus {
     connected: boolean;
     body?: unknown;
@@ -492,15 +486,13 @@ export class SdkWalletService {
         return this.requireClient().setNetwork(networkId);
     }
 
-    private readonly statusSchedule = {};
-
     public async getNodeStatus(baseUrl: string): Promise<NodeStatus> {
         if (!baseUrl) return { connected: false };
         try {
-            const node = new StatusClient({
+            const node = new ValidatorClient({
                 baseUrl, axiosConfig: { timeout: 5000 }, readRateLimiter: this.getReadRateLimiter(),
             });
-            return { connected: true, body: await node.read(this.statusSchedule) };
+            return { connected: true, body: await node.getApiStatus() };
         } catch (error) {
             if (error instanceof ReadRateLimitError) {
                 const { retryAtMs, resumeAtMs, fromResponse } = error;

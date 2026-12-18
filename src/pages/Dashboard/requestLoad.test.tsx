@@ -1098,9 +1098,9 @@ test("Layout and Bridge do not bypass a 429 on remount, then resume just the aff
     await navigate(<BridgeTerms />);
     await visibility(true);
     await visibility(false);
-    await advance(60_000);
+    await advance(59_999);
     expect(attempts(status)).toBe(1);
-    await advance(1000);
+    await advance(1);
     expect([attempts(status), attempts(validator + "/api/status")]).toEqual([2, 1]);
 });
 
