@@ -48,7 +48,7 @@ jest.mock("store/WalletsStore", () => ({
     selectSelectedNetworkRevision: () => 0,
 }));
 jest.mock("store/WalletsStore/api", () => ({ useGetBalanceQuery: () => ({}) }));
-jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn() }));
+jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn(), readAsiTerms: () => () => jest.requireMock("./asi").getAsiDeployTerms() }));
 jest.mock("hooks", () => ({ useWalletSessionAction: () => ({ passwordPrompt: {} }) }));
 jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({
     transfers: mockTransfers, pendingEvm: mockPendingEvm, hasPendingEvmSource: mockPendingEvm.length > 0,

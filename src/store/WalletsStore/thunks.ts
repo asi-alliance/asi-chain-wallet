@@ -12,6 +12,7 @@ import {
     selectSelectedNetworkRevision,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
+import { monitorAsiLock, stopAsiLock } from "bridge/asiMonitor";
 import { normalizeTxId, validateBridgeQuote } from "bridge/api";
 import { buildAsiBridgeLock, getAsiDeployTerms, submitAsiBridgeLock, AsiDeployTerms } from "bridge/asi";
 import {
@@ -22,7 +23,7 @@ import {
     saveBridgeTransfer,
     updateBridgeTransfer,
 } from "bridge/activity";
-import { asiNetworkMatches, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
+import { asiNetworkMatches, AsiBridgeChain, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -611,6 +612,9 @@ export const deployContract = createAppAsyncThunk<
     },
 );
 
+export const readAsiTerms = (network: Network, chain: AsiBridgeChain): TAppThunk<Promise<AsiDeployTerms>> =>
+    (_dispatch, _state, { walletService }) => getAsiDeployTerms(network, chain, walletService.getReadRateLimiter());
+
 export interface IBridgeLockPayload {
     walletId: string;
     accountId: string;
@@ -646,7 +650,7 @@ export const bridgeLock = ({
     await requireClearBridgeSource(bridgeSourceKey(route, account.address));
     const [balance, updatedTerms] = await Promise.all([
         walletService.getAvailableBalance(walletId, accountId),
-        getAsiDeployTerms(network, route.source),
+        dispatch(readAsiTerms(network, route.source)),
         validateBridgeQuote(route, atomicAmount),
     ]);
     assertCurrent();
@@ -699,7 +703,8 @@ export const bridgeLock = ({
         }, password);
         reservationId = reservation.id;
         const submitting = { status: "unknown" as const, reservationId };
-        if (!await updateBridgeTransfer(transfer, submitting)) {
+        // Notify the activity reader after the POST. A restart can still recover this claim.
+        if (!await updateBridgeTransfer(transfer, submitting, false)) {
             throw new Error("This bridge submission was interrupted before sending.");
         }
         current = { ...current, ...submitting };
@@ -710,12 +715,18 @@ export const bridgeLock = ({
         throw error;
     }
 
-    const outcome = await submitAsiBridgeLock(network.validatorUrl, signed, deployId);
-    await updateBridgeTransfer(current, outcome);
+    const { rateLimit, ...outcome } = await submitAsiBridgeLock(network.validatorUrl, signed, deployId, walletService.getReadRateLimiter());
     if (outcome.status === "source-failed") {
+        // The journal may already have seen execution while the POST was in flight.
+        if (!await updateBridgeTransfer(current, outcome, true, (row) => !row.asiOutcome)) return;
+        dispatch(stopAsiLock(current, network.id));
         await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId, networkRevision));
         throw new Error(outcome.detail);
     }
+    // An ambiguous POST may already be in the queue. Never submit it a second time.
+    if (!await updateBridgeTransfer(current, outcome)) return;
+    walletService.startReservationMonitoring(walletId, reservationId);
+    dispatch(monitorAsiLock(current, network.id)).start(rateLimit);
     invalidate();
 };
 
