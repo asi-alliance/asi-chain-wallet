@@ -42,6 +42,7 @@ import {
     TUnsubscribe,
     TTransactionReservationRequest,
     ValidatorClient,
+    ReadRateLimitError,
     Wallet,
 } from "@asichain/asi-wallet-sdk";
 import { clearAsiMonitors, getAsiLockMonitor } from "bridge/asiMonitor";
@@ -58,6 +59,18 @@ import {
     TCustomNetwork,
     TCustomNetworkRecord,
 } from "types/wallet";
+
+class StatusClient extends ValidatorClient {
+    read(schedule: object) {
+        return this.get<unknown>("/api/status", undefined, { background: true, schedule });
+    }
+}
+
+export interface NodeStatus {
+    connected: boolean;
+    body?: unknown;
+    limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
+}
 
 export class SdkWalletService {
     private client: Client | null = null;
@@ -479,17 +492,21 @@ export class SdkWalletService {
         return this.requireClient().setNetwork(networkId);
     }
 
-    public async getObserverStatus(observerUrl: string): Promise<boolean> {
-        if (!observerUrl) return false;
+    private readonly statusSchedule = {};
+
+    public async getNodeStatus(baseUrl: string): Promise<NodeStatus> {
+        if (!baseUrl) return { connected: false };
         try {
-            const observer = new ValidatorClient({
-                baseUrl: observerUrl,
-                axiosConfig: { timeout: 5000 },
+            const node = new StatusClient({
+                baseUrl, axiosConfig: { timeout: 5000 }, readRateLimiter: this.getReadRateLimiter(),
             });
-            await observer.getApiStatus();
-            return true;
-        } catch {
-            return false;
+            return { connected: true, body: await node.read(this.statusSchedule) };
+        } catch (error) {
+            if (error instanceof ReadRateLimitError) {
+                const { retryAtMs, resumeAtMs, fromResponse } = error;
+                return { connected: false, limit: { retryAtMs, resumeAtMs, fromResponse } };
+            }
+            return { connected: false };
         }
     }
 

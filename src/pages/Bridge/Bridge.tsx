@@ -1,4 +1,4 @@
-import { usePageVisible } from "hooks/usePageVisible";
+import { useBridgeTerms } from "hooks/useBridgeTerms";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -428,18 +428,7 @@ export const Bridge = () => {
         }
     };
 
-    const visible = usePageVisible();
-    const terms = useQuery({
-        queryKey: ["bridge-asi-phlo", bridgeEnvironment, networkRevision, asiChain?.shardId],
-        queryFn: () => {
-            if (!asiChain) throw new Error("ASI network is unavailable.");
-            return dispatch(readAsiTerms(network, asiChain));
-        },
-        enabled: visible && validNetwork && !!account,
-        staleTime: 15_000,
-        refetchInterval: 20_000,
-        retry: false,
-    });
+    const terms = useBridgeTerms(network, validNetwork && account ? asiChain : undefined);
     const balance = useGetBalanceQuery(
         asiSource && validNetwork && account ? { accountId: account.id, networkRevision } : skipToken,
     );

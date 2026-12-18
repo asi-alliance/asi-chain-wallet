@@ -1,4 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { walletsApi } from "store/WalletsStore/api";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
@@ -44,11 +45,11 @@ jest.mock("store/hooks", () => ({ useAppDispatch: jest.requireActual("react-redu
 jest.mock("store/WalletsStore", () => ({
     selectActiveWallet: () => ({ id: "wallet" }),
     selectSelectedAccount: () => ({ id: "account", address: "1111recipient" }),
-    selectSelectedNetwork: () => ({ id: "testnet" }),
+    selectSelectedNetwork: () => ({ id: "testnet", validatorUrl: "validator", observerUrl: "observer" }),
     selectSelectedNetworkRevision: () => 0,
 }));
-jest.mock("store/WalletsStore/api", () => ({ useGetBalanceQuery: () => ({}) }));
-jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn(), readAsiTerms: () => () => jest.requireMock("./asi").getAsiDeployTerms() }));
+jest.mock("store/WalletsStore/api", () => ({ ...jest.requireActual("store/WalletsStore/api"), useGetBalanceQuery: () => ({}) }));
+jest.mock("store/WalletsStore/thunks", () => ({ bridgeLock: jest.fn(), readAsiTerms: () => async () => ({ fee: 1n, shardId: "root" }) }));
 jest.mock("hooks", () => ({ useWalletSessionAction: () => ({ passwordPrompt: {} }) }));
 jest.mock("hooks/useBridgeActivity", () => ({ useBridgeActivity: () => ({
     transfers: mockTransfers, pendingEvm: mockPendingEvm, hasPendingEvmSource: mockPendingEvm.length > 0,
@@ -80,7 +81,7 @@ jest.mock("./routes", () => ({
     configuredBridgeNetworkIds: ["testnet"],
 }));
 jest.mock("./api", () => ({ getApiRoute: jest.fn(), loadBridgeConfig: jest.fn(), validateBridgeQuote: jest.fn() }));
-jest.mock("./asi", () => ({ getAsiDeployTerms: async () => ({ fee: 1n, shardId: "root" }) }));
+jest.mock("./asi", () => ({ asiDeployTerms: () => ({ fee: 1n, shardId: "root" }) }));
 jest.mock("./activity", () => ({
     ...jest.requireActual("./activity"),
     bridgeSourceKey: () => "sepolia-sender",
@@ -120,7 +121,12 @@ const route: BridgeRoute = {
 };
 
 let queryClient: QueryClient;
-const createTestStore = () => configureStore({ reducer: { networkActivity: networkActivityReducer } });
+const getNodeStatus = jest.fn(async () => ({ connected: true }));
+const createTestStore = () => configureStore({
+    reducer: { networkActivity: networkActivityReducer, walletsApi: walletsApi.reducer },
+    middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService: { getNodeStatus } } } })
+        .concat(walletsApi.middleware),
+});
 let store: ReturnType<typeof createTestStore>;
 let allowance: bigint;
 let lockHeld: boolean;
@@ -175,6 +181,7 @@ const selectOtherWallet = () => {
 beforeEach(async () => {
     jest.useFakeTimers();
     queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    getNodeStatus.mockResolvedValue({ connected: true });
     store = createTestStore();
     allowance = 0n;
     lockHeld = false;
@@ -520,7 +527,6 @@ test("shows unexpected allowance errors and retries without submitting another a
 });
 
 test("pauses ASI terms while hidden and refreshes once when stale", async () => {
-    const terms = jest.spyOn(jest.requireMock("./asi"), "getAsiDeployTerms");
     const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true);
     const show = async (value: boolean) => {
         hidden.mockReturnValue(!value);
@@ -529,17 +535,20 @@ test("pauses ASI terms while hidden and refreshes once when stale", async () => 
     try {
         renderBridge();
         await act(async () => { jest.advanceTimersByTime(60_000); });
-        expect(terms).not.toHaveBeenCalled();
+        expect(getNodeStatus).not.toHaveBeenCalled();
         await show(true);
-        expect(terms).toHaveBeenCalledTimes(1);
+        expect(getNodeStatus).toHaveBeenCalledTimes(2);
         await show(false);
         await act(async () => { jest.advanceTimersByTime(60_000); });
-        expect(terms).toHaveBeenCalledTimes(1);
+        await show(true);
+        expect(getNodeStatus).toHaveBeenCalledTimes(2);
+        await show(false);
+        await act(async () => { jest.advanceTimersByTime(250_000); });
+        expect(getNodeStatus).toHaveBeenCalledTimes(2);
         await show(true);
         await show(true);
-        expect(terms).toHaveBeenCalledTimes(2);
+        expect(getNodeStatus).toHaveBeenCalledTimes(4);
     } finally {
-        terms.mockRestore();
         hidden.mockRestore();
     }
 });

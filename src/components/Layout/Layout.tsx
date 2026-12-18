@@ -1,4 +1,4 @@
-import { useGetObserverStatusQuery } from "store/WalletsStore/api";
+import { useNodeStatus } from "store/WalletsStore/api";
 import React, { useCallback, useState } from "react";
 import styled, { useTheme } from "styled-components";
 import { useSelector } from "react-redux";
@@ -9,7 +9,7 @@ import { DesktopNavComponent } from "./DesktopNavComponent";
 import { MobileNavDrawerComponent } from "./MobileNavDrawerComponent";
 import { getNavItems } from "./navItems";
 import { useMediaQuery } from "hooks";
-import { selectAccounts, selectSelectedNetworkRevision } from "store/WalletsStore";
+import { selectAccounts } from "store/WalletsStore";
 
 const Container = styled.div`
     min-height: 100vh;
@@ -40,16 +40,15 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     const observerUrl = useSelector(
         (state: RootState) => state.walletsStore.selectedNetwork.observerUrl,
     );
-    const networkRevision = useSelector(selectSelectedNetworkRevision);
     const hasAccounts = useSelector(
         (state: RootState) => selectAccounts(state).length > 0,
     );
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-    const status = useGetObserverStatusQuery({ observerUrl, networkRevision });
+    const status = useNodeStatus(observerUrl);
     const networkStatus = status.currentData === undefined || status.isFetching
         ? "checking"
-        : status.currentData ? "connected" : "disconnected";
+        : status.currentData.connected ? "connected" : "disconnected";
     const lastRefresh = new Date(status.fulfilledTimeStamp ?? Date.now());
 
     const openMobileMenu = useCallback(() => setMobileMenuOpen(true), []);
