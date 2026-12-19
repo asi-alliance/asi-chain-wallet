@@ -57,6 +57,10 @@ Missing or invalid: `npm start` and `npm run build` stop in `config-overrides.js
 
 ### Bridge: ASI Source Chain
 
+Bridge is optional. The variables in the Bridge tables below are read only when
+Bridge is enabled by a complete deployment; a build with none of them starts as a
+wallet-only application. See [Bridge Configuration](#bridge-configuration).
+
 | Variable | Required | Type | Purpose |
 | --- | --- | --- | --- |
 | `REACT_APP_ASI_CHAIN_ID` | Yes | number | Route id of ASI Chain in the bridge contracts |
@@ -189,6 +193,15 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 ## Bridge Configuration
 
 The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
+
+Bridge is optional and is gated by configuration rather than by a separate
+build. [src/bridge/routes.ts](src/bridge/routes.ts) builds a deployment only
+when `BridgeBackendURL`, the ASI route id and bridge URI, and at least one EVM
+destination are valid. When no deployment is complete, the Wallet starts
+normally, hides the Bridge navigation item and redirects `/bridge` to the
+wallet; incomplete values are simply not used and do not stop startup. When a
+deployment is complete, the Bridge page loads on demand, so a wallet-only build
+does not include the wagmi, RainbowKit or chain SDK code paths.
 
 For each deployment that sends transfers, set `shardId` in its `NETWORKS` entry or use `REACT_APP_BRIDGE_ASI_SHARD_ID` for Testnet and `REACT_APP_INTERNAL_DEV_BRIDGE_ASI_SHARD_ID` for Internal Dev. If both settings are present, they must agree. Both ASI nodes must report that shard before either direction can send.
 
