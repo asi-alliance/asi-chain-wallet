@@ -152,7 +152,7 @@ docker run -d -p 3000:80 asi-chain-wallet    # wallet at http://localhost:3000
 
 The Dockerfile uses Node.js 18 in its build stage, while the CI gate uses Node.js 22. The build stage runs `npm install --legacy-peer-deps` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
 
-`start-wallet.sh` is outdated: it builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name, and its messages still mention decommissioned endpoints.
+`start-wallet.sh` is outdated. It builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name.
 
 ### docker-entrypoint.sh
 

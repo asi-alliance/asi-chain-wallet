@@ -50,11 +50,11 @@ export const generateKeyPair = (): KeyPair => {
   }
 };
 
-// Derive ETH address from public key (like F1R3FLY wallet)
+// Derive ETH address from public key
 export const deriveEthAddress = (publicKey: string): string => {
   // Decode public key to bytes
   const pubKeyBytes = decodeBase16(publicKey);
-  // Remove first byte and hash (matching f1r3wallet implementation)
+  // Remove first byte and hash
   const hash = keccak256(pubKeyBytes.slice(1));
   // Take last 40 characters from hash (20 bytes)
   const ethAddress = hash.slice(-40);

@@ -1,7 +1,7 @@
 {
   "name": "asi-wallet-v2-dappconnect",
   "version": "0.3.0",
-  "description": "ASI Wallet - A modern wallet for the Firefly network with DApp Connectivity",
+  "description": "ASI Wallet - A modern wallet for ASI Chain with DApp Connectivity",
   "private": true,
   "homepage": ".",
   "scripts": {
