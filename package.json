@@ -25,7 +25,7 @@
     "test:lt:web:homePage": "npx wdio wdio.web.conf.js --suite homePageTests"
   },
   "dependencies": {
-    "@asichain/asi-wallet-sdk": "^2.3.0",
+    "@asichain/asi-wallet-sdk": "^2.4.0",
     "@monaco-editor/react": "^4.7.0",
     "@rainbow-me/rainbowkit": "^2.2.11",
     "@reduxjs/toolkit": "^1.9.5",
