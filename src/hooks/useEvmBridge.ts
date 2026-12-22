@@ -1,7 +1,9 @@
 import { QueryObserver, queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 import type { Hash } from "viem";
-import { useAccount, useSwitchChain } from "wagmi";
+import { useConfig } from "wagmi";
 import { ApprovalBlockNotReachedError, EVM_APPROVAL_WAIT_MS, getEvmBridgeState, waitForEvmApproval } from "bridge/evm";
+import { getBridgeEvmConnection, getEvmWalletSelection, subscribeEvmWalletSelection } from "bridge/evmWalletConnection";
 import type { EvmBridgeChain } from "bridge/routes";
 
 function approvalReceiptOptions(chain?: EvmBridgeChain, hash?: Hash) {
@@ -16,10 +18,14 @@ function approvalReceiptOptions(chain?: EvmBridgeChain, hash?: Hash) {
 }
 
 export function useEvmBridge(chain: EvmBridgeChain | undefined, isSource: boolean) {
-    const account = useAccount();
-    const switchChain = useSwitchChain();
+    const config = useConfig();
+    const selection = useSyncExternalStore(subscribeEvmWalletSelection, getEvmWalletSelection);
+    const subscribeToConnections = useCallback((onChange: () => void) =>
+        config.subscribe((state) => state, onChange), [config]);
+    const walletState = useSyncExternalStore(subscribeToConnections, () => config.state);
+    const connection = getBridgeEvmConnection(walletState, selection);
     const queryClient = useQueryClient();
-    const { address } = account;
+    const address = connection?.accounts[0];
     const approvalKey = ["bridge-evm-approval", chain?.chainId, chain?.bridge, chain?.token, address?.toLowerCase()];
     const { data: approvalHash } = useQuery<Hash | null>({ queryKey: approvalKey, queryFn: skipToken });
     const approvalReceipt = approvalReceiptOptions(chain, isSource ? approvalHash ?? undefined : undefined);
@@ -38,7 +44,8 @@ export function useEvmBridge(chain: EvmBridgeChain | undefined, isSource: boolea
         retry: false,
     });
     return {
-        account, switchChain, state,
+        connection, address, disconnected: selection === null,
+        state,
         approvalBlock,
         approvalHash: isSource ? approvalHash : undefined,
         approvalResult: isSource ? approval.data : undefined,

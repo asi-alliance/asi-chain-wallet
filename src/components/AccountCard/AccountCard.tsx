@@ -15,7 +15,7 @@ import {
 import { Card } from "components/Card";
 import { IUnlockedAccountMeta } from "types/wallet";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
-import { KeyboardEvent, MouseEvent, ReactElement } from "react";
+import { KeyboardEvent, MouseEvent, ReactElement, useEffect, useRef, useState } from "react";
 import { RootState } from "store";
 import { selectAccount } from "store/WalletsStore/thunks";
 import { useAppDispatch } from "store/hooks";
@@ -24,7 +24,9 @@ import { AccountCardBackground, FileCopyIcon } from "components/Icons";
 interface IAccountCardProps {
     account: IUnlockedAccountMeta;
     fullMode?: boolean;
+    pollingInterval?: number;
     className?: string;
+    observeCard?: (card: Element, notify: (visible: boolean) => void) => () => void;
     onRequestDelete?: (request: TRemoveAccountRequest) => void;
 }
 
@@ -33,7 +35,7 @@ export const ACCOUNT_CARD_WIDTH_PX = 462;
 const AccountCardWrapper = styled(Card)<{ $isSelected: boolean }>`
     border: ${({ $isSelected }) => ($isSelected ? "3px" : "1px")} solid
         ${({ theme }) => theme.primary};
-    cursor: pointer;
+    cursor: ${({ $isSelected }) => ($isSelected ? "default" : "pointer")};
     transition:
         border-color ${({ theme }) => theme.motion.normal}
             ${({ theme }) => theme.motion.easing},
@@ -197,8 +199,10 @@ const stopCardActivation = (event: MouseEvent): void => {
 export const AccountCard = ({
     account,
     fullMode = true,
+    pollingInterval,
     className = "",
     onRequestDelete,
+    observeCard,
 }: IAccountCardProps): ReactElement => {
     const dispatch = useAppDispatch();
 
@@ -210,8 +214,8 @@ export const AccountCard = ({
         selectWalletByAccountId(state, account.id),
     );
 
-    const handleSelectAccount = (accountId: string) => {
-        dispatch(selectAccount(accountId));
+    const handleSelectAccount = () => {
+        void dispatch(selectAccount(account.id));
     };
 
     const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -225,7 +229,7 @@ export const AccountCard = ({
         }
 
         event.preventDefault();
-        handleSelectAccount(account.id);
+        handleSelectAccount();
     };
 
     const formatAddress = (
@@ -240,6 +244,16 @@ export const AccountCard = ({
     };
 
     const isSelected = selectedAccountId === account.id;
+    const card = useRef<HTMLDivElement>(null);
+    const [inView, setInView] = useState(false);
+    useEffect(() => {
+        if (isSelected || !isUnlocked || !card.current || !observeCard) {
+            setInView(false);
+            return;
+        }
+        return observeCard(card.current, setInView);
+    }, [isSelected, isUnlocked, observeCard]);
+
     const showDerivationIndex =
         fullMode &&
         ownerWallet?.type === WalletTypes.HD &&
@@ -248,20 +262,20 @@ export const AccountCard = ({
 
     return (
         <AccountCardWrapper
-            key={account.id}
+            ref={card}
             id={`account-card-${account.id}`}
             data-testid={`account-card-${account.id}`}
             $isSelected={isSelected}
             className={className}
             role="group"
-            tabIndex={0}
+            tabIndex={isSelected ? undefined : 0}
             aria-label={
                 isSelected
                     ? `${account.name}, active account`
                     : `${account.name}, account`
             }
-            onClick={() => handleSelectAccount(account.id)}
-            onKeyDown={handleCardKeyDown}
+            onClick={isSelected ? undefined : handleSelectAccount}
+            onKeyDown={isSelected ? undefined : handleCardKeyDown}
             aria-current={isSelected ? "true" : undefined}
         >
             <CardBackground $isSelected={isSelected} />
@@ -291,7 +305,14 @@ export const AccountCard = ({
                 </DerivationIndex>
             )}
 
-            <ASIAccountBalance account={account} neutralAmount />
+            {isUnlocked && (
+                <ASIAccountBalance
+                    account={account}
+                    previewVisible={isSelected ? undefined : inView}
+                    pollingInterval={pollingInterval}
+                    neutralAmount
+                />
+            )}
 
             <AccountCardFooter>
                 <AccountAddress $compact={!fullMode}>
