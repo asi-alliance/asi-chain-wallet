@@ -2,16 +2,16 @@
     "$schema": "https://unpkg.com/knip@6/schema.json",
     "entry": [
         "src/index.tsx",
-        "src/setupTests.ts",
         "src/**/*.test.{ts,tsx}",
         "src/**/__tests__/**/*.{ts,tsx}",
         "src/__mocks__/**",
-        "config-overrides.js",
-        "public/service-worker.js",
+        "vite.config.mts",
+        "src/service-worker.js",
         "public/walletconnect-error-handler.js",
         "tests-automation/**/*.js"
     ],
     "project": ["src/**/*.{ts,tsx}", "public/*.js"],
+    "vite": false,
     "webdriver-io": {
         "config": ["tests-automation/wdio.*.conf.js"]
     },
@@ -19,11 +19,17 @@
         "bridge/*": [
             "src/bridge/*"
         ],
+        "hooks": [
+            "src/hooks/index.ts"
+        ],
         "hooks/*": [
             "src/hooks/*"
         ],
         "contracts/*": [
             "src/contracts/*"
+        ],
+        "components": [
+            "src/components/index.ts"
         ],
         "components/*": [
             "src/components/*"
@@ -51,6 +57,9 @@
         ],
         "sdk/*": [
             "src/sdk/*"
+        ],
+        "wagmiConfig": [
+            "src/wagmiConfig.ts"
         ]
     },
     "ignoreExportsUsedInFile": true,
@@ -58,14 +67,12 @@
         "ajv",
         "assert",
         "buffer",
-        "webpack",
         "@testing-library/user-event",
         "@wdio/visual-service",
         "chromedriver",
         "selenium-webdriver",
         "glob"
     ],
-    "ignoreBinaries": ["eslint"],
     "ignoreIssues": {
         "src/components/BridgeWalletSelector/**": ["exports", "types"]
     }

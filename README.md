@@ -169,7 +169,7 @@ The wallet requests 50 records. SDK 2.4.0 applies the limit separately to transf
 - **A page reload ends the session.** The authenticated state is not persisted, so the wallet must be opened with its password again after every reload.
 - **Bridge availability depends on both ASI nodes.** During rate limiting, Bridge can show a cached fee and the last successful update time. A transfer requires fresh terms.
 - **A cached validator minimum can become stale.** If the validator raises its minimum and rejects a transaction, reload the page or switch networks to read the latest terms.
-- **Configuration is baked in at build time.** All variables are read through `process.env` at build time; the runtime injection left in `docker-entrypoint.sh` is no longer read by the application. See [CONFIGURATION.md](CONFIGURATION.md).
+- **Configuration is baked in at build time.** Vite embeds the deployment settings when it builds the wallet. See [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Quick Start
 
@@ -183,7 +183,7 @@ git clone https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 
 # 2. Install dependencies
-npm ci --legacy-peer-deps
+npm ci
 
 # 3. Configure the environment
 cp .env.example .env
@@ -193,9 +193,7 @@ cp .env.example .env
 npm start
 ```
 
-> **Important**: use `npm ci --legacy-peer-deps`; the dependency tree does not resolve with strict peer dependencies.
-
-> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
+> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before compilation. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
 
 The wallet will be available at [http://localhost:3000](http://localhost:3000).
 
@@ -299,7 +297,7 @@ asi-chain-wallet/
 ├── tests-automation/ # WebdriverIO configuration and page objects
 ├── CONFIGURATION.md  # Environment variables, NETWORKS, storage
 ├── DEVELOPMENT.md    # Setup, scripts, Docker, CI/CD, troubleshooting
-├── config-overrides.js   # CRA overrides: env loading, polyfills, chunks
+├── vite.config.mts       # Vite configuration: env loading, polyfills, chunks
 └── buildspec.example.yml # AWS CodeBuild example
 ```
 
@@ -317,7 +315,7 @@ npm test -- --watchAll=false --runInBand # run all unit tests once
 # Building
 npm run build          # production build into build/
 npm run serve          # serve build/ locally
-npm run analyze        # bundle analysis of build/static/js
+npm run analyze        # build with source maps and analyze build/assets
 
 # Deployment
 npm run deploy:gh      # publish build/ to GitHub Pages
@@ -377,9 +375,9 @@ If you encounter a problem that is not listed, please open a new issue and provi
 ## Quick Troubleshooting
 
 - **No Bridge routes appear**. Check the network ID and contracts against [Bridge configuration](CONFIGURATION.md#bridge-configuration). Confirm that the Bridge API lists the requested direction and does not mark either bridge application as unavailable.
-- **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+- **`npm start` or `npm run build` stops with `[vite.config] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
-- **Dependency installation fails or the SDK cannot be resolved.** Run `npm ci --legacy-peer-deps` on Node.js 22.
+- **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm ci` again.
 - **Send, Max or Deploy is unavailable while loading fees**: wait for the wallet to load the validator phlo terms. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).
 - **`Not accepted by the node: ...`**: the wallet shows the node's reason for some errors and a standard message for others. See [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals).
 - **Memory error during a build**: `export NODE_OPTIONS=--max_old_space_size=4096`.
