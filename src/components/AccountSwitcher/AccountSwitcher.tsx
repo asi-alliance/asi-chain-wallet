@@ -174,7 +174,6 @@ const ChevronIcon = styled.span<{ $isOpen: boolean }>`
 `;
 
 const Dropdown = styled.div<{
-    $isOpen: boolean;
     $listDirection?: "top" | "bottom";
 }>`
     position: absolute;
@@ -199,7 +198,6 @@ const Dropdown = styled.div<{
     z-index: 1000;
     max-height: 300px;
     overflow-y: auto;
-    display: ${({ $isOpen }) => ($isOpen ? "block" : "none")};
 `;
 
 const DropdownItem = styled.button<{
@@ -260,7 +258,6 @@ interface IAccountSwitcherProps {
     selectedId?: string;
     onSelect: (accountId: string) => void;
     disabled?: boolean;
-    onOpen?: () => void;
     adaptive?: boolean;
     layout?: "horizontal" | "vertical";
     fullWidth?: boolean;
@@ -273,7 +270,6 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
     selectedId,
     onSelect,
     disabled = false,
-    onOpen,
     adaptive = true,
     layout = "horizontal",
     fullWidth = false,
@@ -323,12 +319,7 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
     const handleToggle = () => {
         if (disabled) return;
 
-        const newIsOpen = !isOpen;
-        setIsOpen(newIsOpen);
-
-        if (newIsOpen) {
-            onOpen?.();
-        }
+        setIsOpen((open) => !open);
     };
 
     const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -392,46 +383,48 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                 {!disabled && <ChevronIcon $isOpen={isOpen}>▼</ChevronIcon>}
             </SwitcherButton>
 
-            <Dropdown $isOpen={isOpen} $listDirection={listDirection}>
-                {accounts.length > 0 ? (
-                    accounts.map((account) => (
-                        <DropdownItem
-                            key={account.id}
-                            $isSelected={selectedId === account.id}
-                            $layout={layout}
-                            onClick={() => handleAccountSelect(account.id)}
-                            type="button"
-                            disabled={disabled}
-                        >
-                            <AccountInfo
+            {isOpen && (
+                <Dropdown $listDirection={listDirection}>
+                    {accounts.length > 0 ? (
+                        accounts.map((account) => (
+                            <DropdownItem
+                                key={account.id}
+                                $isSelected={selectedId === account.id}
                                 $layout={layout}
-                                className="account-info"
+                                onClick={() => handleAccountSelect(account.id)}
+                                type="button"
+                                disabled={disabled}
                             >
-                                <AccountName title={account.name}>
-                                    {truncateText(
-                                        account.name,
-                                        layout === "vertical" ? 35 : 25,
-                                    )}
-                                </AccountName>
-                                <AccountAddress
+                                <AccountInfo
+                                    $layout={layout}
+                                    className="account-info"
+                                >
+                                    <AccountName title={account.name}>
+                                        {truncateText(
+                                            account.name,
+                                            layout === "vertical" ? 35 : 25,
+                                        )}
+                                    </AccountName>
+                                    <AccountAddress
+                                        $adaptive={adaptive}
+                                        $layout={layout}
+                                    >
+                                        {formatAddress(account.address)}
+                                    </AccountAddress>
+                                </AccountInfo>
+                                <AccountBalance
                                     $adaptive={adaptive}
                                     $layout={layout}
                                 >
-                                    {formatAddress(account.address)}
-                                </AccountAddress>
-                            </AccountInfo>
-                            <AccountBalance
-                                $adaptive={adaptive}
-                                $layout={layout}
-                            >
-                                <AccountBalanceValue accountId={account.id} />
-                            </AccountBalance>
-                        </DropdownItem>
-                    ))
-                ) : (
-                    <EmptyState>No accounts available</EmptyState>
-                )}
-            </Dropdown>
+                                    <AccountBalanceValue accountId={account.id} />
+                                </AccountBalance>
+                            </DropdownItem>
+                        ))
+                    ) : (
+                        <EmptyState>No accounts available</EmptyState>
+                    )}
+                </Dropdown>
+            )}
         </SwitcherContainer>
     );
 };

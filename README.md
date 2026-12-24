@@ -46,7 +46,7 @@ ASI Chain Wallet is a web wallet for ASI Chain, built with React and TypeScript.
 
 Every wallet operation - key generation, storage, unlocking, balances, transfers, Rholang deploys and transaction history - is served by the [ASI Wallet SDK](#built-on-the-asi-wallet-sdk) (`@asichain/asi-wallet-sdk`). The application layer owns the UI, the Redux state and the cross-chain bridge flow.
 
-Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a simple editor in Lite mode and a Monaco-based IDE in Pro mode) and lock tokens for transfer to other chains through the Bridge page.
+The wallet also supports Rholang deployment in Lite and Pro modes and two-way transfers between ASI Chain and configured EVM networks.
 
 ## Key Features
 
@@ -54,11 +54,11 @@ Besides sending and receiving ASI, the wallet can deploy Rholang contracts (a si
 - **Keyfile export and import** - export the open wallet as an encrypted keyfile, import a keyfile as a new wallet or import selected accounts from it into an existing one
 - **Private key wallets** - generate a new private key or import an existing one; either way the result is a single-account wallet that cannot derive further accounts
 - **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve
-- **Bridge** - outbound locks from ASI Chain to Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod (the lock action is disabled in this release, see [Bridge](#bridge))
+- **Bridge** - transfer ASI in either direction between a supported ASI network and Sepolia or Base Sepolia, and track delivery in [Bridge](#bridge)
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
 - **Node refusals with a reason** - when the node refuses a transaction, the wallet shows the reason or a standard error message
-- **Transaction history** - auto-refreshed every 30 seconds, with Date, Type, Status, From, To, Amount and Details column filters, a transaction details modal and deploy id copying (see [Known Limitations](#known-limitations))
+- **Transaction history** - auto-refreshed every two minutes while History is visible, with Date, Type, Status, From, To, Amount and Details column filters, a transaction details modal and deploy id copying (see [Known Limitations](#known-limitations))
 - **Multiple networks** - networks from the `NETWORKS` environment variable plus custom networks added at runtime, each with its node API profile (`scala` or `rust`) and native token decimals, with busy networks disabled in the selector
 - **Wallet session with SDK auto-lock** - the password is requested again as soon as the signing session expires
 - **Dark and light theme**
@@ -71,7 +71,7 @@ The wallet follows the HD model of the SDK.
 - A **wallet** is one signer, created from a Secret Recovery Phrase and protected by a password. The recovery phrase is shown once at creation and is never stored in readable form.
 - An **account** is derived from that wallet. New accounts are added on the Accounts page with **Create Account**, which asks for the wallet password (no new password is created) and derives the next account.
 - Only **one wallet is open at a time**. The Login page lists every wallet stored on the device, and opening one closes any other open wallet.
-- The selected account is remembered per wallet in `localStorage`; accounts can be renamed, and both accounts and wallets can be removed. Removing the last account of a wallet, or the only account of a private key wallet, deletes the whole wallet from the device after a confirmation.
+- The selected account is remembered per wallet in `localStorage`; accounts can be renamed, and both accounts and wallets can be removed. Removing the last account of a wallet, or the only account of a private key wallet, deletes the whole wallet from the device after a confirmation. Account cards reuse cached balances and request missing values as they scroll into view.
 - The Accounts page shows the primary account, the derived accounts under **Your sub-accounts** (hidden when there are none) and a **Wallet backup** section with **Export Keyfile**.
 - **Keyfile export** produces an encrypted file for the open wallet. Anyone with that file and its password controls the wallet.
 - **Keyfile import** either registers a new wallet or, when the keyfile belongs to a wallet that already exists on the device, imports the selected accounts into it. The second case is an import, not a login: the Login page says so explicitly and offers to select the affected wallet.
@@ -104,7 +104,7 @@ In practice signed operations go through without a prompt for 15 minutes after t
 
 Validators can require a minimum phlo price above 1 and cap the phlo limit; the Rust Testnet does both. The wallet reads these **validator phlo terms** through the SDK and uses them for transfers and contract deploys. It does not query the validator status itself.
 
-- **Terms.** `SdkWalletService.getPhloTerms` returns the minimum phlo price, the maximum phlo limit (when the node sets one) and the transfer gas reserve. The SDK caches the terms for the network session. The wallet reloads them when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1. The terms follow the network `nodeApiProfile`, see [CONFIGURATION.md](CONFIGURATION.md#entry-format).
+- **Terms.** `SdkWalletService.getPhloTerms` returns the minimum phlo price, the maximum phlo limit (when the node sets one) and the transfer gas reserve. Send and Deploy share cached terms across page changes. A new signing session invalidates the previous terms. The wallet reloads them when the selected network changes or its configuration is updated, and may recheck the validator status when the SDK returns price 1. The terms follow the network `nodeApiProfile`, see [CONFIGURATION.md](CONFIGURATION.md#entry-format).
 - **Send.** The amount check, **Max** and the confirmation fee use the SDK transfer gas reserve. The Rust profile uses the maximum phlo charge as its reserve. The Scala profile uses the SDK's fixed reserve. Send and Max stay unavailable until the terms are loaded, and a load failure is shown on the page. The confirmation keeps the reserve it was opened with.
 - **Deploy, Lite mode.** The deploy is signed with the validator minimum phlo price, shown read-only.
 - **Deploy, Pro mode.** The price starts at the minimum and accepts a higher whole number. It returns to the minimum when the network changes.
@@ -114,25 +114,24 @@ Validators can require a minimum phlo price above 1 and cap the phlo limit; the 
 
 ## Bridge
 
-The Bridge page locks ASI tokens on ASI Chain for transfer to another chain.
+Bridge shows the directions that match both the [local configuration](CONFIGURATION.md#bridge-configuration) and the Bridge API. Transfers require a built-in ASI network (`testnet` or `internal-dev`) with the Rust API and 18 decimals, a configured ASI shard, a Sepolia or Base Sepolia route and `REACT_APP_BRIDGE_ENABLED=true`.
 
-- **Source** is fixed to ASI Chain and rendered as a static field. The source account is the currently selected wallet account.
-- **Destinations** are Sepolia, Base Sepolia, FetchHub Dorado and Cardano Preprod, listed in `DESTINATION_CHAIN_KEYS` in [src/constants/bridgeChains.ts](src/constants/bridgeChains.ts) minus the source chain.
-- **Destination account** comes from an external wallet connected on the page: RainbowKit and wagmi for the EVM chains, the ASI Alliance browser wallet or Keplr for FetchHub Dorado, and a CIP-30 browser wallet through Mesh for Cardano Preprod.
-- **Locking** signs a deploy to the ASI bridge contract (`REACT_APP_ASI_BRIDGE_URI`) with the destination route id. The amount is validated against the available balance and the bridge gas reserve, the lock details are frozen when the confirmation modal opens, and the resulting deploy id is shown with a copy button.
-- **Network** must have 8 native token decimals. On any other network the amount field is disabled and the page asks to switch the network.
+1. Select the ASI network and direction. Connect an injected EVM wallet and check both account addresses.
+2. **From ASI**, review the amount and fee before signing the lock. The wallet checks the validator and read-only node against the configured shard. It uses the validator minimum phlo price and caps the requested 5,000,000,000 phlo at the validator maximum (20,000,000 if omitted).
+3. **From EVM**, select **Approve ASI** if the token allowance is insufficient. After confirmation, check the refreshed allowance and select **Lock** on the source chain. **Stop waiting** ends approval tracking only. The approval can still confirm.
+4. Follow the source transaction and destination delivery separately in Bridge activity. **Disconnect EVM wallet** ends the connection. Reconnect after a reload or disconnection to perform another wallet action.
 
-**The lock action is disabled in this release.** The page and its frontend logic are implemented, but the complete bridge transfer scenario has not been through QA yet, so the lock button is disabled.
+### Recovering a pending lock
 
-**The lock requests a fixed phlo limit of 5,000,000,000 and a phlo price of 1** (`BRIDGE_LOCK_PHLO_LIMIT` and `BRIDGE_LOCK_PHLO_PRICE` in [src/services/rchain.ts](src/services/rchain.ts)). When the validator reports a higher minimum price or a lower maximum limit, the SDK rejects the request before signing. This must be resolved before the lock action is enabled.
+If the wallet cannot confirm submission, check the sending wallet before trying again. For an EVM lock, select **Check Lock status**. If **Recovery options** appears, check the displayed network, sender and nonce. Paste the lock or replacement transaction hash and select **Verify hash**.
 
-**The inbound direction is not exposed.** Locking on an external chain and releasing on ASI Chain is not reachable from the UI: the source selector is static, so although the page still contains the EVM, Cosmos and Cardano lock paths, nothing can select those chains as the source. Restoring the inbound flow means exposing the source selector again and wiring the release side; until then the Bridge page is outbound only.
+If the original request is still open in the wallet, decline it before requesting cancellation. Cancellation requires the sending account and submits a zero-ETH self-transfer with the same nonce. It costs a network fee and the original lock can still confirm first.
 
-All bridge parameters (route ids, bridge addresses, token addresses, RPC and REST endpoints) come from environment variables - see [CONFIGURATION.md](CONFIGURATION.md).
+For an ASI lock, check the deploy ID in Bridge activity. The wallet saves the source outcome locally so it can resume tracking delivery. Until the source outcome is known, the wallet keeps the reserved amount out of the spendable balance even if the SDK reservation expires.
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.3.0` in `package.json`; 2.3.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.4.0` in `package.json`; 2.4.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, the validator phlo terms and their checks, node refusal reasons, explore, deploy status watching, transaction history, the network registry with node API profiles, custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -148,30 +147,18 @@ The SDK provides mnemonic generation and validation, wallet creation, opening an
 
 - The standalone **IDE page is gone**. Its functionality is **Pro mode on the Deploy page**: the mode selector switches between Lite mode (a single contract editor) and Pro mode ([DeployProModeWidget](src/components/DeployProModeWidget)), which provides the Monaco editor, the file explorer, tabs, workspace import and export and the console. There is no `/ide` route.
 - **Settings is now Network Settings only.** The page adds, edits and deletes custom networks. The former auto-lock timer entry is gone, replaced by the SDK auto-lock described above; theme switching lives in the header.
-- **Wallet keys no longer live in the legacy vault.** Wallets, accounts and custom networks are stored by the SDK in IndexedDB. The old storage layer is still initialized at startup (`SecureStorage.init()` in [src/index.tsx](src/index.tsx)) because the login rate limiter uses its adapter, but it no longer holds wallet keys.
+- **Wallet storage** belongs to the SDK. The application initializes its separate [storage adapter](src/services/storage) for login protection. The version 4 upgrade removes the obsolete sessions store.
 - **Multisig, hardware wallet, two-factor authentication, biometric authentication, backup and recovery, and token swap** modules have been removed. They were written against the pre-SDK vault and were not reachable from any route or UI control.
-- **The legacy balance and transaction polling services and the app-level transaction status polling have been removed.** They are replaced by the SDK deploy watcher plus 30-second RTK Query polling. Deploy status is tracked per deploy in [src/store/WalletsStore/thunks.ts](src/store/WalletsStore/thunks.ts): `sendTransaction` and `deployContract` subscribe through the `subscribe` callback returned by the SDK `transfer` and `deploy` calls, while `bridgeLock`, which signs and submits its deploy itself, calls `SdkWalletService.watchDeploy` directly.
+- **Background refresh** follows the [visible page and network](CONFIGURATION.md#polling-and-refresh-intervals). Dashboard loads the selected balance. Opening History loads the transaction list. Send and Deploy subscribe to SDK updates, and ASI bridge locks share a [deploy monitor](src/bridge/asiMonitor.ts).
 - The `/keys` route still serves the standalone key generator; it is not linked from the navigation.
 
 ## Known Limitations
 
-### Transaction History Is Capped And Not Paginated
+### Transaction History Has No Pagination
 
-Transaction history is currently limited to a single window of 50 records, is not paginated, and can be incomplete or misordered at the edge of that window. The cause is upstream, in how the SDK assembles a history page from the indexer, not in the wallet UI. Tracked in [asi-chain-wallet-sdk#178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178).
+History loads one page of pending and executed transactions. Filters apply only to loaded rows. Older transactions may be missing without warning.
 
-**Root cause.** `SdkWalletService.getTransactionsHistory` is backed by `TRANSACTION_HISTORY_QUERY` in the SDK, which queries two independent root fields in a single GraphQL request: `transfers`, filtered by `from_address` or `to_address`, and `deployments`, filtered by `deployer`. Both are ordered by `block_number: desc` and both receive the same `$offset` and `$limit`. The SDK then merges the two lists into a map keyed by `deploy_id` and re-sorts the result by `timestamp` descending. A page of the merged timeline cannot be expressed as the same offset and limit applied to two separately ordered lists.
-
-**What this means in the app today:**
-
-1. **Hard cap at 50 records.** `HISTORY_LIMIT` in `src/store/WalletsStore/api.ts` is 50 and the endpoint never sends an offset, so exactly one window is fetched. Anything older than the 50th record is unreachable and nothing in the UI signals that the list is truncated.
-2. **Ordering mismatch at the window boundary.** The window is cut server side by `block_number` but sorted client side by `timestamp`. Deploy timestamps are supplied by the client rather than derived from the block, so the two orderings can disagree. When they do, a record that belongs in the visible window can be missing and the displayed order can be wrong on the first screen.
-3. **Missing enrichment at the window boundary.** Deduplication is keyed on `deploy_id`. When a transfer falls inside the top 50 transfers but its matching deployment falls outside the top 50 deployments, the row is rendered without its `blockHash`.
-4. **Unstable order inside a block.** Records sharing a `block_number` have no tiebreak, so their relative order can change between polling cycles.
-5. **Filtering over a truncated window.** The column filters (Date, Type, Status, From, To, Amount, Details) run in the wallet over the already capped result set. Both pages load every history source (`source: "all"`), and the filters narrow those 50 records only: a matching transaction older than the window is not shown.
-
-**Why pagination is not implemented.** This is deliberate. The wallet never sends an offset today, so it does not currently hit the upstream paging defect. Adding pagination or a load more control would surface it immediately: records would be dropped between pages and repeated across pages, with the skew growing per page and with any imbalance between the transfers and deployments collections. Correcting the window on the client would require unbounded overfetching, so the fix belongs in the indexer, as a single root field returning the combined ordered timeline under one offset and limit, and in the SDK method built on top of it.
-
-**Affected code:** `src/store/WalletsStore/api.ts` (the `getTransactionHistory` endpoint and `HISTORY_LIMIT`), `src/pages/History/History.tsx` (the history table and the disabled CSV and JSON export), `src/utils/historyFilters.ts` and `src/hooks/useHistoryFilters.ts` (the client side column filters), `src/pages/Dashboard/Dashboard.tsx` (it polls the same capped window to keep the cache warm).
+The wallet requests 50 records. SDK 2.4.0 applies the limit separately to transfers and deployments, so the merged list can exceed 50 rows. When merging pending records, the SDK caps the combined page at 50. A shared offset cannot reliably paginate both lists. See [asi-chain-wallet-sdk#178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178).
 
 **Blocked by:** Devnet migration to the Rust indexer, a single indexer root field returning the combined ordered timeline under one offset and limit, and an updated `getTransactionsHistory` in the SDK built on that root field.
 
@@ -180,10 +167,9 @@ Transaction history is currently limited to a single window of 50 records, is no
 ### Other Limitations
 
 - **A page reload ends the session.** The authenticated state is not persisted, so the wallet must be opened with its password again after every reload.
-- **The bridge is outbound only, and the lock action is disabled in this release** (see [Bridge](#bridge)).
-- **The bridge lock requests a phlo price of 1.** A higher validator minimum can prevent signing (see [Bridge](#bridge)).
+- **Bridge availability depends on both ASI nodes.** During rate limiting, Bridge can show a cached fee and the last successful update time. A transfer requires fresh terms.
 - **A cached validator minimum can become stale.** If the validator raises its minimum and rejects a transaction, reload the page or switch networks to read the latest terms.
-- **Configuration is baked in at build time.** All variables are read through `process.env` at build time; the runtime injection left in `docker-entrypoint.sh` is no longer read by the application. See [CONFIGURATION.md](CONFIGURATION.md).
+- **Configuration is baked in at build time.** Vite embeds the deployment settings when it builds the wallet. See [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Quick Start
 
@@ -197,19 +183,17 @@ git clone https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 
 # 2. Install dependencies
-npm install --legacy-peer-deps
+npm ci
 
 # 3. Configure the environment
 cp .env.example .env
-# fill in NETWORKS and the bridge variables before starting
+# Set NETWORKS. Configure bridge routes if needed.
 
 # 4. Start the development server
 npm start
 ```
 
-> **Important**: use `npm install --legacy-peer-deps`; the dependency tree does not resolve with strict peer dependencies.
-
-> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before webpack runs. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
+> **Important**: a missing or invalid `NETWORKS` stops `npm start` and `npm run build` before compilation. For existing deployments, see how to [move the service URLs into `NETWORKS`](CONFIGURATION.md#bridge-configuration).
 
 The wallet will be available at [http://localhost:3000](http://localhost:3000).
 
@@ -253,7 +237,7 @@ npm run deploy:gh # publish build/ to GitHub Pages
 │  └───────┬────────────────────────────────────────────────────────┘  │
 │          │                                                           │
 │  ┌───────▼────────────────────────────────────────────────────────┐  │
-│  │  App layer: bridge flow (wagmi / CosmJS / Mesh), IDE storage,  │  │
+│  │  App layer: EVM bridge (wagmi / viem), IDE storage,            │  │
 │  │  captcha, feedback form                                        │  │
 │  └───────┬────────────────────────────────────────────────────────┘  │
 └──────────┼───────────────────────────────────────────────────────────┘
@@ -262,7 +246,7 @@ npm run deploy:gh # publish build/ to GitHub Pages
    │                   │                    │                     │
 ┌──▼───────┐   ┌───────▼─────┐   ┌──────────▼────────┐   ┌────────▼─────────┐
 │ Validator│   │  Read-only  │   │  Indexer GraphQL  │   │  External chains │
-│   node   │   │    node     │   │                   │   │ EVM/Cosmos/ADA   │
+│   node   │   │    node     │   │                   │   │ EVM + Bridge      │
 └──────────┘   └─────────────┘   └───────────────────┘   └──────────────────┘
                         ASI Chain
 ```
@@ -283,7 +267,7 @@ npm run deploy:gh # publish build/ to GitHub Pages
 
 ### Network
 
-- The wallet connects directly to the configured validator, read-only and indexer endpoints, and to the RPC endpoints of the bridge destination chains. There is no proxy and no backend of its own.
+- The wallet contacts the configured validator, read-only node and indexer. Bridge also uses the configured bridge API and EVM RPC endpoints.
 - Endpoints come from configuration, not from user-generated content; custom networks are validated before they are added.
 - The production nginx image sets a Content Security Policy, `X-Frame-Options`, `X-Content-Type-Options` and a referrer policy.
 
@@ -300,10 +284,11 @@ asi-chain-wallet/
 │   ├── store/        # Redux: Auth, WalletsStore (+ RTK Query api), theme, ...
 │   ├── hooks/        # useWalletSessionAction, useDeployContract, history
 │   │                 # filters, focus trap, bridge hooks, ...
-│   ├── services/     # IDE storage, login rate limiting, legacy storage layer
+│   ├── bridge/       # routes, transfer journal, source monitoring and recovery
+│   ├── services/     # IDE storage, login protection and concurrency limits
 │   ├── config/       # NETWORKS parsing and validation, shared with the build
-│   ├── constants/    # networks, bridgeChains, gas, polling, token
-│   ├── contracts/    # bridge ABIs and contract addresses
+│   ├── constants/    # networks, gas, polling, token
+│   ├── contracts/    # EVM bridge and token ABIs
 │   ├── styles/       # theme tokens and global styles
 │   ├── utils/        # crypto, validation, exact amounts and formatting,
 │   │                 # deploy fees, history filters
@@ -312,7 +297,7 @@ asi-chain-wallet/
 ├── tests-automation/ # WebdriverIO configuration and page objects
 ├── CONFIGURATION.md  # Environment variables, NETWORKS, storage
 ├── DEVELOPMENT.md    # Setup, scripts, Docker, CI/CD, troubleshooting
-├── config-overrides.js   # CRA overrides: env loading, polyfills, chunks
+├── vite.config.mts       # Vite configuration: env loading, polyfills, chunks
 └── buildspec.example.yml # AWS CodeBuild example
 ```
 
@@ -323,17 +308,20 @@ asi-chain-wallet/
 npm start              # dev server on port 3000 (PORT=3001 npm start to change it)
 npm run lint           # ESLint over src
 npm run type-check     # tsc --noEmit
+npm run knip           # check unused files, exports and dependencies
+npm run gate           # type-check, lint and Knip
+npm test -- --watchAll=false --runInBand # run all unit tests once
 
 # Building
 npm run build          # production build into build/
 npm run serve          # serve build/ locally
-npm run analyze        # bundle analysis of build/static/js
+npm run analyze        # build with source maps and analyze build/assets
 
 # Deployment
 npm run deploy:gh      # publish build/ to GitHub Pages
 ```
 
-`npm run type-check` passes without errors, and `npm run lint` reports warnings only. See [DEVELOPMENT.md](DEVELOPMENT.md) for the scripts that are not usable today (`test`, `deploy:ipfs`, `wdio`, `TA`, `test:lt:*`).
+See [Development](DEVELOPMENT.md#testing) for test setup and [CI checks](DEVELOPMENT.md#cicd-pipeline).
 
 ## E2E Testing
 
@@ -386,12 +374,10 @@ If you encounter a problem that is not listed, please open a new issue and provi
 
 ## Quick Troubleshooting
 
-- **Blank page, console says `Env variable with key REACT_APP_... not found`**: a bridge variable is missing from `.env`; the bridge module throws while loading and the app never mounts.
-- **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+- **No Bridge routes appear**. Check the network ID and contracts against [Bridge configuration](CONFIGURATION.md#bridge-configuration). Confirm that the Bridge API lists the requested direction and does not mark either bridge application as unavailable.
+- **`npm start` or `npm run build` stops with `[vite.config] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
-- **`Module not found: Can't resolve '@harmoniclabs/crypto'` during a build**: a transitive Cardano dependency is not installed by `--legacy-peer-deps`. See [DEVELOPMENT.md](DEVELOPMENT.md).
-- **Dependencies will not install**: delete `node_modules` and `package-lock.json`, then retry with `npm install --legacy-peer-deps`.
-- **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm install --legacy-peer-deps` again.
+- **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm ci` again.
 - **Send, Max or Deploy is unavailable while loading fees**: wait for the wallet to load the validator phlo terms. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).
 - **`Not accepted by the node: ...`**: the wallet shows the node's reason for some errors and a standard message for others. See [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals).
 - **Memory error during a build**: `export NODE_OPTIONS=--max_old_space_size=4096`.

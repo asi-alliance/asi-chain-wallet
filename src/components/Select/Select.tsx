@@ -307,15 +307,13 @@ export const Select: FC<ISelectProps> = ({
 
     const closeDropdown = (): void => setIsOpen(false);
 
+    const changeValue = (next: string): void => {
+        if (next !== value) onChange(next);
+    };
+
     const handleSelect = (option: ISelectOption | undefined): void => {
         if (!option || option.disabled) return;
-
-        // Choosing the current value is a no-op for consumers: it must not
-        // reset forms, submitted operations or entered passwords.
-        if (option.value !== value) {
-            onChange(option.value);
-        }
-
+        changeValue(option.value);
         closeDropdown();
         buttonRef.current?.focus();
     };
@@ -424,7 +422,7 @@ export const Select: FC<ISelectProps> = ({
                     form={form}
                     tabIndex={-1}
                     aria-hidden="true"
-                    onChange={(event) => onChange(event.target.value)}
+                    onChange={(event) => changeValue(event.target.value)}
                     onInvalid={(event) => {
                         event.preventDefault();
                         setValidationError(event.currentTarget.validationMessage);

@@ -6,12 +6,15 @@ export function object(value: unknown): Record<string, unknown> | undefined {
         ? value as Record<string, unknown> : undefined;
 }
 
-export async function bridgeFetch(url: string, options?: RequestInit, timeout = 15_000) {
+export async function bridgeFetch(
+    url: string, options?: RequestInit, timeout = 15_000,
+    request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
         // Consume the body within the same deadline as the headers.
-        const response = await fetch(url, { cache: "no-store", ...options, signal: controller.signal });
+        const response = await request(url, { cache: "no-store", ...options, signal: controller.signal });
         const body = await response.text();
         return {
             ok: response.ok,

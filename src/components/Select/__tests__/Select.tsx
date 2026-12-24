@@ -46,6 +46,36 @@ describe("Select current value reselection", () => {
         expect(screen.queryByRole("option")).not.toBeInTheDocument();
     });
 
+    it("closes and returns focus without firing onChange on keyboard reselection", () => {
+        const onChange = jest.fn();
+        renderSelect("lite", onChange);
+        const trigger = screen.getByRole("combobox");
+
+        fireEvent.keyDown(trigger, { key: "Enter" });
+        expect(trigger).toHaveAttribute("aria-expanded", "true");
+        fireEvent.keyDown(trigger, { key: "Enter" });
+
+        expect(onChange).not.toHaveBeenCalled();
+        expect(trigger).toHaveAttribute("aria-expanded", "false");
+        expect(trigger).toHaveFocus();
+    });
+
+    it("also ignores an unchanged value from the native form control", () => {
+        const onChange = jest.fn();
+        const { container } = render(
+            <ThemeProvider theme={lightTheme}>
+                <Select name="mode" value="lite" options={options} onChange={onChange} />
+            </ThemeProvider>,
+        );
+        const control = container.querySelector("select")!;
+
+        fireEvent.change(control, { target: { value: "lite" } });
+        expect(onChange).not.toHaveBeenCalled();
+        fireEvent.change(control, { target: { value: "pro" } });
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(onChange).toHaveBeenCalledWith("pro");
+    });
+
     it("still calls onChange for another option", () => {
         const onChange = jest.fn();
         renderSelect("lite", onChange);
