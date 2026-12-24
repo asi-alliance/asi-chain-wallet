@@ -1,3 +1,4 @@
+import { useBridgeTerms } from "hooks/useBridgeTerms";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -25,7 +26,7 @@ import {
 import type { BridgeRoute, EvmBridgeChain } from "bridge/routes";
 import { exactBridgeAmounts } from "bridge/amounts";
 import { getApiRoute, loadBridgeConfig, validateBridgeQuote } from "bridge/api";
-import { AsiDeployTerms, getAsiDeployTerms } from "bridge/asi";
+import { AsiDeployTerms } from "bridge/asi";
 import {
     awaitingSource, bridgeSourceKey, BridgeTransfer, newBridgeTransfer, readPendingBridgeSource, saveBridgeTransfer,
     requireClearBridgeSource, terminalTransfer, transferRoute, updateBridgeTransfer, withBridgeSourceLock,
@@ -44,7 +45,7 @@ import {
     selectSelectedNetworkRevision,
 } from "store/WalletsStore";
 import { useGetBalanceQuery } from "store/WalletsStore/api";
-import { bridgeLock } from "store/WalletsStore/thunks";
+import { bridgeLock, readAsiTerms } from "store/WalletsStore/thunks";
 
 const BridgeContainer = styled.div`
     display: grid;
@@ -427,17 +428,7 @@ export const Bridge = () => {
         }
     };
 
-    const terms = useQuery({
-        queryKey: ["bridge-asi-phlo", bridgeEnvironment, networkRevision, asiChain?.shardId],
-        queryFn: () => {
-            if (!asiChain) throw new Error("ASI network is unavailable.");
-            return getAsiDeployTerms(network, asiChain);
-        },
-        enabled: validNetwork && !!account,
-        staleTime: 15_000,
-        refetchInterval: 20_000,
-        retry: false,
-    });
+    const terms = useBridgeTerms(network, validNetwork && account ? asiChain : undefined);
     const balance = useGetBalanceQuery(
         asiSource && validNetwork && account ? { accountId: account.id, networkRevision } : skipToken,
     );
@@ -556,7 +547,7 @@ export const Bridge = () => {
                 const sourceKey = bridgeSourceKey(route, sender);
                 await withBridgeSourceLock(sourceKey, async () => {
                     await requireClearBridgeSource(sourceKey);
-                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), getAsiDeployTerms(network, asiChain)]);
+                    const [, asiTerms] = await Promise.all([validateBridgeQuote(route, atomicAmount), dispatch(readAsiTerms(network, asiChain))]);
                     let transfer: BridgeTransfer | undefined;
                     const hash = await submitEvmBridge(
                         evmLock, connectorId, approval, () => assertSelection(currentRevision),
@@ -617,7 +608,7 @@ export const Bridge = () => {
         guard.current = true;
         setBusy(true);
         try {
-            const freshTerms = await getAsiDeployTerms(network, source);
+            const freshTerms = await dispatch(readAsiTerms(network, source));
             assertSelection(currentRevision);
             if (!balance.currentData || toExactAtomicAmount(balance.currentData, source.decimals) <
                 atomicAmount + freshTerms.fee) {
@@ -752,10 +743,11 @@ export const Bridge = () => {
                                 </ChainField>
                             </RouteGrid>
 
-                            {(!bridgeWritesEnabled || !validNetwork || formError || (asiSource && hasPending)) && (
+                            {(!bridgeWritesEnabled || !validNetwork || terms.notice || formError || (asiSource && hasPending)) && (
                                 <FieldGroup>
                                     {!bridgeWritesEnabled && <StatusText role="status">Bridge transfers are paused on this deployment.</StatusText>}
                                     {!validNetwork && <StatusText role="status">Select the configured {asiChain?.label} network.</StatusText>}
+                                    {terms.notice && <StatusText role="status">{terms.notice}</StatusText>}
                                     {formError && <ErrorMessage role="alert">{formError}</ErrorMessage>}
                                     {asiSource && hasPending && <StatusText role="status">Check the pending source transaction before sending again.</StatusText>}
                                 </FieldGroup>
@@ -804,7 +796,7 @@ export const Bridge = () => {
                                             setError("");
                                         }}>Max</MaxButton>
                                 </AmountRow>
-                                {(available !== undefined || (asiSource && terms.data) ||
+                                {(available !== undefined || (asiSource && terms.fee !== undefined) ||
                                     (!asiSource && evmFee.data !== undefined) || (atomicAmount !== undefined && !amountError)) && (
                                     <TransferSummary>
                                         {available !== undefined && (
@@ -813,10 +805,10 @@ export const Bridge = () => {
                                                 <dd>{fromAtomicAmount(available > 0n ? available : 0n, source.decimals)} ASI</dd>
                                             </div>
                                         )}
-                                        {asiSource && terms.data && (
+                                        {asiSource && terms.fee !== undefined && (
                                             <div>
-                                                <dt>Maximum ASI fee</dt>
-                                                <dd>{fromAtomicAmount(terms.data.fee, source.decimals)} ASI</dd>
+                                                <dt>Maximum ASI fee{!terms.data && " (last known)"}</dt>
+                                                <dd>{fromAtomicAmount(terms.fee, source.decimals)} ASI</dd>
                                             </div>
                                         )}
                                         {!asiSource && evmFee.data !== undefined && (

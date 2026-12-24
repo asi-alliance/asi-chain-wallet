@@ -21,8 +21,8 @@ For configuration details, see the [Configuration Guide](CONFIGURATION.md).
 
 ## Prerequisites
 
-- **Node.js**: 26.15.0 or later in the 26.x LTS line. The version in `.nvmrc` matches the Docker builder; the CodeBuild example selects the latest 26.x runtime.
-- **npm**: use the version bundled with Node.js (11.21.3 with Node.js 26.15.0).
+- **Node.js** 26.15.1 or later in the 26.x LTS line. The Docker builder and both CI workflows use the version in [`.nvmrc`](.nvmrc).
+- **npm** bundled with Node.js (11.21.3 with Node.js 26.15.1)
 - **Git**
 - **Docker** (optional): only needed to run the published image
 
@@ -38,11 +38,11 @@ cd asi-chain-wallet
 ### 2. Install Dependencies
 
 ```bash
-nvm install
-npm install --legacy-peer-deps
+nvm install  # Skip if you already have the required Node.js version
+npm ci
 ```
 
-The `--legacy-peer-deps` flag is required: the dependency tree does not resolve with strict peer dependencies. The SDK is installed from the npm registry together with the other dependencies, see [Working With The SDK](#working-with-the-sdk).
+The lockfile includes the published ASI Wallet SDK.
 
 ### 3. Configure The Environment
 
@@ -50,10 +50,7 @@ The `--legacy-peer-deps` flag is required: the dependency tree does not resolve 
 cp .env.example .env
 ```
 
-This step is **not optional**. With an empty `.env` the application does not start:
-
-- a missing or invalid `NETWORKS` renders a configuration error instead of the UI;
-- a missing bridge variable throws while the bridge module is loaded, before React mounts.
+Set `NETWORKS` to include at least one complete network. Follow the [validation rules](CONFIGURATION.md#validation-rules). Bridge settings are optional.
 
 See [CONFIGURATION.md](CONFIGURATION.md) for every variable and for what each one does.
 
@@ -63,17 +60,24 @@ See [CONFIGURATION.md](CONFIGURATION.md) for every variable and for what each on
 npm start
 ```
 
-The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 npm start` to change the port. The startup log includes `[config-overrides]` lines reporting the parsed `NETWORKS`, and `[NETWORKS env]` warnings for any entry that was skipped or degraded. An invalid `NETWORKS`, including duplicate networks, stops the dev server before it starts.
+The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 npm start` to change the port. The startup log includes `[vite.config]` lines reporting the parsed `NETWORKS`, and `[NETWORKS env]` warnings for any entry that was skipped or degraded. An invalid `NETWORKS`, including duplicate networks, stops the dev server before it starts.
 
 ## Working With The SDK
 
-- `package.json` declares `"@asichain/asi-wallet-sdk": "^2.3.0"`, installed from the npm registry. `package-lock.json` is listed in `.gitignore`, so the exact SDK version is resolved within that range at install time. SDK 2.2.0 introduced the validator phlo terms, the explicit phlo price for deploys and the node refusal reasons.
+- `package.json` requests `@asichain/asi-wallet-sdk` version `^2.4.0`. The lockfile pins 2.4.0.
 - To try unreleased SDK changes, build the SDK in a local checkout of [asi-chain-wallet-sdk](https://github.com/asi-alliance/asi-chain-wallet-sdk) (`npm run build`) and point the wallet at it temporarily, for example with `npm link`. Restart the dev server after every SDK rebuild, and do not commit a `package.json` that references a local path.
-- The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [config-overrides.js](config-overrides.js) aliases `node-persist` to `false`. Keep that alias when touching the webpack configuration.
+- The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [vite.config.mts](vite.config.mts) stubs `node-persist`. Keep that alias when touching the Vite configuration.
 - The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations, history and deploy pricing. Before adding an application-side workaround, check whether the SDK already exposes the capability.
 - Deploy pricing goes through the SDK. `SdkWalletService.getPhloTerms` reads the bounds from the SDK network session and the reserve from `Client.getTransferGasReserve`. If the SDK returns price 1 from its cache or as a fallback, the service may recheck the validator status through the SDK and refresh the session. Phlo limit and price checks wrap the SDK `validatePhloSettings` in [src/utils/deployFees.ts](src/utils/deployFees.ts), so the form shows the same messages the SDK uses when it signs.
 - Read the transfer reserve through `getPhloTerms` so that the SDK loads the validator bounds first. On Rust, the synchronous `Client.getTransferGasReserve` can otherwise compute the reserve using the fallback price of 1 (`DEFAULT_PHLO_PRICE`). On Scala, the SDK returns its fixed `GasFee.MAX` reserve.
-- The wallet relies on SDK defaults where it does not configure them, notably the signing session auto-lock (see [The password is requested again after a while](#the-password-is-requested-again-after-a-while)). When upgrading the SDK, update `package.json` and check those defaults against the session notes in the README and in this guide.
+- The wallet relies on SDK defaults where it does not configure them, notably the signing session auto-lock (see [The password is requested again after a while](#the-password-is-requested-again-after-a-while)). When upgrading the SDK, update `package.json` and `package-lock.json` and check those defaults against the session notes in the README and in this guide.
+
+### Requests and deploy monitoring
+
+- Scope [cached reads](src/store/WalletsStore/api.ts) to the account and network revision that started them. Pre-submit balance checks bypass the [UI queue](src/store/WalletsStore/balanceReads.ts).
+- Reuse the [refresh intervals](CONFIGURATION.md#polling-and-refresh-intervals) and SDK retry deadlines.
+- Register each [deploy watch](src/store/WalletsStore/thunks.ts) before subscribing because the SDK can report a result synchronously.
+- Check the [transfer journal](src/bridge/activity.ts) before resuming an [ASI lock watch](src/bridge/asiMonitor.ts). Source confirmation and destination delivery are separate.
 
 ## Available Scripts
 
@@ -81,51 +85,31 @@ Working scripts:
 
 | Script | Command | Notes |
 | --- | --- | --- |
-| `npm start` | `react-app-rewired start` | Dev server with hot reload |
-| `npm run build` | `react-app-rewired build` | Production build into `build/` |
+| `npm start` | `vite` | Dev server with hot reload |
+| `npm run build` | `npm run lint && npm run type-check && vite build` | Production build into `build/` |
 | `npm run lint` | `eslint src --ext .ts,.tsx` | Currently reports warnings only |
-| `npm run type-check` | `tsc --noEmit` | Passes without errors (`target` is `es2020`) |
-| `npm test -- --watchAll=false --runInBand` | `react-scripts test` | Runs all unit tests once without watch mode |
-| `npm run serve` | `npx serve -s build` | Serves an existing build |
-| `npm run analyze` | `source-map-explorer 'build/static/js/*.js'` | Requires a build with source maps |
+| `npm run type-check` | `tsc --noEmit && tsc --noEmit -p tsconfig.node.json` | Checks the wallet and the Vite config |
+| `npm run knip` | `knip` | Checks unused files, exports and dependencies using [knip.json](knip.json) |
+| `npm run gate` | `npm run type-check && npm run lint && npm run knip` | Runs static checks in order. Run tests and the build separately. |
+| `npm test -- --watchAll=false --runInBand` | `jest --watchAll=false --runInBand` | Runs all unit tests once without watch mode |
+| `npm run serve` | `vite preview` | Serves an existing build |
+| `npm run analyze` | `vite build --sourcemap` and `source-map-explorer` | Builds with source maps and analyzes `build/assets/` |
 | `npm run deploy:gh` | `gh-pages -d build` | Publishes `build/` to GitHub Pages |
 
 Scripts that do not work in the current tree:
 
 | Script | Why |
 | --- | --- |
-| `npm run deploy:ipfs` | Points at `scripts/deploy-ipfs.js`; there is no `scripts/` directory |
 | `npm run wdio`, `npm run TA`, `npm run TA-lambda` | Point at `wdio.conf.js`, `index.js` and `wdio.lambdatest.conf.js` in the repository root; none of them exist |
 | `npm run test:lt:web`, `test:lt:web:homePage`, `test:lt:android`, `test:lt:ios` | The referenced configs are either missing (`wdio.android.conf.js`, `wdio.ios.conf.js`) or live in `tests-automation/` and must be run from there. The `homePageTests` suite is not defined in any config |
-| `npm run eject` | Not usable: the build runs through `react-app-rewired` |
-
-### About `npm run type-check`
-
-`tsc --noEmit` exits cleanly. `tsconfig.json` targets `es2020`, which also covers the BigInt literals and iteration in the TypeScript sources that `viem` pulls in through `ox`; under the former ES5 target those sources produced errors in `node_modules`. `__mocks__`, `__tests__`, `*.test.ts(x)` and `src/setupTests.ts` are excluded from the check.
-
-The production build does not depend on it: [config-overrides.js](config-overrides.js) relaxes the checker for production builds so that type errors do not fail the build. Run `npm run type-check` before pushing.
 
 ## Build Configuration
 
-[config-overrides.js](config-overrides.js) (react-app-rewired) is where the non-default build behaviour lives:
-
-- parses `.env.local` or `.env` and inlines `NETWORKS` and `NODE_ENV` through `DefinePlugin`
-- validates `NETWORKS` with [src/config/networksEnv.ts](src/config/networksEnv.ts), loaded through `ts-node`, and throws on any error (for example duplicate networks), which aborts `npm start` and `npm run build`
-- excludes `__mocks__`, `__tests__`, `*.test.*`, `*.spec.*` and `setupTests.ts` from the compiled bundle
-- provides browser polyfills for `crypto`, `stream`, `assert`, `buffer` and `process`, and disables Node-only modules
-- aliases `node-persist` to `false` for the SDK
-- enables `asyncWebAssembly` and `topLevelAwait` for the Cardano libraries, which ship WebAssembly
-- splits Monaco, ethers, WalletConnect, Ledger, Trezor, React, Redux and crypto libraries into separate chunks in production
-- in production, relaxes the TypeScript checker so that type errors do not fail the build
+[vite.config.mts](vite.config.mts) validates the existing `NETWORKS` configuration, resolves imports relative to `src` and provides browser polyfills. The production build checks TypeScript before emitting assets and a service worker into `build/`.
 
 ### Build-Time Modules In `src/config`
 
-[src/config/](src/config) holds TypeScript modules that `config-overrides.js` loads through `ts-node` before webpack starts, and that the application imports as well (as `config/<module>`). They run in plain Node, without webpack or the `baseUrl: src` alias resolution, so every module in this folder:
-
-- imports other application code through relative paths only (`../utils/guards`, `../sdk/SdkWalletService`), never through aliases such as `utils/guards`
-- imports types with `import type`, so that `ts-node` in `transpileOnly` mode drops those imports
-- does not touch `window`, `localStorage` or other browser APIs, and has no side effects on import, such as logging
-- imports only modules that also load in plain Node, including everything they import at runtime. `@asichain/asi-wallet-sdk` is fine, because Node loads its CommonJS build. [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts) is fine too: its only alias import, `types/wallet`, brings in types alone and is dropped during transpilation. Check this before adding a new import
+The network parser runs in both Node and the browser. Keep its runtime imports relative and independent of browser APIs.
 
 ## Docker
 
@@ -146,32 +130,19 @@ docker build -t asi-chain-wallet .
 docker run -d -p 3000:80 asi-chain-wallet    # wallet at http://localhost:3000
 ```
 
-The build stage runs `npm install --legacy-peer-deps` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
+The Node.js build stage runs `npm ci` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
 
-`start-wallet.sh` is outdated: it builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name, and its messages still mention decommissioned endpoints.
+`start-wallet.sh` is outdated. It builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name.
 
-### docker-entrypoint.sh
-
-The entrypoint writes a `window._env_` block and runs `envsubst` over the nginx template. Neither reaches the application any more; see [CONFIGURATION.md](CONFIGURATION.md#docker-entrypointsh).
+Nginx serves the configuration embedded in the image at build time.
 
 ## Testing
 
 ### Unit Tests
 
-Use Node.js 24 and the existing Create React App/Jest runner:
+After [installation](#installation), run `npm test -- --watchAll=false --runInBand`. The tests use mocked services and require no wallet credentials or live nodes.
 
-```bash
-npm install --legacy-peer-deps --no-audit --no-fund --package-lock=false
-npm test -- --watchAll=false --runInBand
-```
-
-The suite covers account name validation, URL parameter encoding, exact BigInt
-serialization and byte-array copying. It uses `src/setupTests.ts` and needs no
-wallet credentials, LambdaTest account or running node/API services.
-
-Unit tests belong in `src/**/*.test.ts` or `src/**/*.test.tsx`; `.gitignore`
-explicitly allows these files. The runner discovers all matching tests, and an
-empty suite fails instead of silently passing.
+Place new tests in `src/**/*.test.ts` or `src/**/*.test.tsx`.
 
 ### E2E Tests
 
@@ -187,9 +158,6 @@ Adding specs under that pattern is not enough, because the root `.gitignore` exc
 
 - add an exception to `.gitignore`, for example `!tests-automation/**/*.test.js` after the existing rules;
 - or rename the spec pattern, for example `tests-automation/TestSuites/**/*.e2e.js`, and update `specs` in `wdio.web.conf.js` and `wdio.mobile.conf.js` accordingly.
-
-Unit tests in `src` have explicit exceptions to these ignore rules; E2E specs
-still need their own exception or a different naming convention.
 
 Credentials are loaded from the **repository root** `.env`. `tests-automation/.env.example` lists the same variables plus a few more (`PROJECT_NAME`, `LT_API_URL`, `PRIVATE_KEY`), but neither config reads a `.env` inside `tests-automation/`:
 
@@ -213,13 +181,13 @@ The page objects address elements through the `id` attributes set in the applica
 
 Workflows live in `.github/workflows/`.
 
+### Static checks and production build
+
+[gate.yml](.github/workflows/gate.yml) runs on pushes and pull requests targeting `dev` or `main`. It installs dependencies from the committed lockfile with `npm ci`, runs `npm run gate`, then builds with `CI=false` and a placeholder Rust network with 18 decimals.
+
 ### Pull Request Tests
 
-**File**: `tests.yml`, **trigger**: `pull_request` targeting `dev` only.
-
-Installs the application dependencies with the documented legacy peer dependency
-setting and runs the complete unit suite once. There are no path filters, push
-triggers or deployment steps. The job uses a read-only GitHub token.
+[tests.yml](.github/workflows/tests.yml) installs dependencies from the committed lockfile with `npm ci` and runs Jest for pull requests targeting `dev`.
 
 ### Development Deployment
 
@@ -239,7 +207,7 @@ Same steps against the CodeBuild project `asi-chain-wallet-prod-frontend`. The p
 
 ### AWS CodeBuild
 
-The actual build and the S3 and CloudFront deployment happen in CodeBuild. `buildspec.example.yml` selects the project’s Node.js version and installs dependencies with `--legacy-peer-deps`. Its sample environment contains only `NETWORKS`. Supply the network profiles and bridge settings described in [CONFIGURATION.md](CONFIGURATION.md) for your deployment.
+CodeBuild runs the build and publishes to S3 and CloudFront. The [example buildspec](buildspec.example.yml) selects Node.js `26.x` and runs `npm ci`. Configure the build environment with the same `NETWORKS` and `REACT_APP_*` variables used locally.
 
 ## Building For Production
 
@@ -254,27 +222,17 @@ The build is code split, minified and tree shaken, generates the PWA service wor
 
 ### `Cannot find module '@asichain/asi-wallet-sdk'` or stale SDK behaviour
 
-The dependencies are not installed or the install failed. Run `npm install --legacy-peer-deps` again and restart the dev server. When the wallet is temporarily linked to a local SDK checkout (see [Working With The SDK](#working-with-the-sdk)), check that its `dist/` is built and up to date; a running dev server sometimes keeps the old SDK bundle cached, and restarting it is the reliable fix.
+The dependencies are not installed or the install failed. Run `npm ci` again and restart the dev server. When the wallet is temporarily linked to a local SDK checkout (see [Working With The SDK](#working-with-the-sdk)), check that its `dist/` is built and up to date; a running dev server sometimes keeps the old SDK bundle cached, and restarting it is the reliable fix.
 
-### Peer dependency conflicts during install
+Keep the tracked lockfile. The clean install replaces the existing dependency tree. If npm reports a mismatch, check whether a dependency change omitted its lockfile update.
 
-```bash
-npm install --legacy-peer-deps
-```
+### Wallet storage upgrade waits for another tab
 
-If the tree is already broken, remove `node_modules` and `package-lock.json` and install again with the same flag.
-
-### `Module not found: Can't resolve '@harmoniclabs/crypto'`
-
-Raised by `@harmoniclabs/uplc`, a transitive dependency of the Cardano libraries, during `npm run build`. The package does not get that dependency installed in a `--legacy-peer-deps` tree, and the copy that npm does install ends up nested under `@harmoniclabs/plutus-data`, where `uplc` cannot resolve it. Adding `@harmoniclabs/crypto` explicitly, or aliasing it in `config-overrides.js`, resolves it; both change the dependency set, so agree on the approach before applying it.
-
-### Blank page and `Env variable with key REACT_APP_... not found` in the console
-
-A bridge variable is missing from `.env`. The bridge constants are evaluated at module load, so the throw happens before React mounts and no error screen is rendered. Fill the variable in and restart.
+Close other ASI Wallet tabs using the same origin. The waiting tab continues automatically once IndexedDB can upgrade `asi_wallet_db` to version 4. The upgrade drops the old `sessions` store. Avoid clearing site data because it also removes local wallets.
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 
-`config-overrides.js` validates `NETWORKS` before webpack starts and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+`vite.config.mts` validates `NETWORKS` before compilation and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[vite.config]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 
 ### The app shows a configuration message instead of the UI
 
@@ -290,7 +248,7 @@ Expected. The authenticated state is held in Redux memory and the SDK reopens wi
 
 ### Balance or history does not update
 
-Both are refreshed every 30 seconds through RTK Query and invalidated after a deploy. Check that the selected network has an `IndexerURL` (history is unavailable without it), that the observer endpoint answers `/api/status` (the header shows the connection state), and look for SDK errors in the console.
+Open the relevant page in a visible tab. Dashboard refreshes the selected balance and History loads its own records. Check the read-only endpoint and the history indexer. If the header reports rate limiting, allow the SDK retry window to expire. See [Polling And Refresh Intervals](CONFIGURATION.md#polling-and-refresh-intervals).
 
 ### Send, Max or Deploy is unavailable while loading fees
 

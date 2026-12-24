@@ -10,6 +10,7 @@ import {
 
 interface IAccountBalanceProps {
     balance?: string;
+    updatedAt?: number;
     loading?: boolean;
     onRefresh?: () => void;
     isSelected?: boolean;
@@ -94,6 +95,7 @@ const CustomReloadIcon = styled(ReloadIcon)<{ $isSelected: boolean }>`
 
 export const AccountBalance = ({
     balance,
+    updatedAt,
     loading = false,
     onRefresh,
     isSelected = false,
@@ -146,7 +148,7 @@ export const AccountBalance = ({
             </AmountBalanceWrapper>
 
             <LabelFirst $isSelected={isSelected} $compact={compactLabel}>
-                Balance
+                Balance{balance !== undefined && updatedAt ? ` · ${new Date(updatedAt).toLocaleTimeString()}` : ""}
             </LabelFirst>
         </AmountBalanceCard>
     );
