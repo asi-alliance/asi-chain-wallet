@@ -4,6 +4,8 @@
 
 This guide covers setup, the SDK dependency, the available scripts, Docker, CI/CD and troubleshooting.
 
+Use `dev` for current development. For the published testnet container's registry and runtime settings, see [Branches and Testnet Image](README.md#branches-and-testnet-image).
+
 For configuration details, see the [Configuration Guide](CONFIGURATION.md).
 
 ## Table of Contents
@@ -24,14 +26,14 @@ For configuration details, see the [Configuration Guide](CONFIGURATION.md).
 - **Node.js** 22.12 or later. The gate and build run on Node.js 22. The unit test workflow runs on Node.js 24.
 - **npm** 10 or later
 - **Git**
-- **Docker** (optional): only needed to run the published image
+- **Docker** (optional) for running the published image or building a local image
 
 ## Installation
 
 ### 1. Clone The Repository
 
 ```bash
-git clone https://github.com/asi-alliance/asi-chain-wallet.git
+git clone --branch dev https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 ```
 
@@ -120,7 +122,7 @@ docker-compose logs -f asi-chain-wallet
 docker-compose down
 ```
 
-The service is named `asi-chain-wallet` and is published on `http://localhost:3000`.
+The `asi-chain-wallet` service maps `http://localhost:3000` to port 80 in the published image. The [Compose file](docker-compose.yml) has no local build step or environment overrides.
 
 ### Building An Image From This Repository
 
@@ -129,11 +131,9 @@ docker build -t asi-chain-wallet .
 docker run -d -p 3000:80 asi-chain-wallet    # wallet at http://localhost:3000
 ```
 
-The Node.js 22 build stage runs `npm ci` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
+The [Dockerfile](Dockerfile) runs `npm ci` and `npm run build` on Node.js 22, then serves `build/` with nginx on port 80. If the build context lacks `.env`, the Dockerfile copies `.env.example`, which leaves `NETWORKS` empty. Set a [valid network configuration](CONFIGURATION.md#validation-rules) in `.env` before building. Changing `NETWORKS` at container startup leaves the compiled bundle unchanged.
 
 `start-wallet.sh` is outdated. It builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name.
-
-Nginx serves the configuration embedded in the image at build time.
 
 ## Testing
 
