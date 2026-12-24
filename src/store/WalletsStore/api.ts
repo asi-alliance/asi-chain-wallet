@@ -14,7 +14,12 @@ import {
     UNUSED_CACHE_SECONDS,
 } from "constants/polling";
 import { NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
-import { Transaction } from "types/transactions";
+import {
+    HISTORY_PAGE_SIZE,
+    IHistoryCursor,
+    IHistoryPage,
+    readIndexedHistory,
+} from "services/indexerHistory";
 import { IPhloTerms, WalletStoreState } from "types/wallet";
 import type { NodeStatus } from "sdk/SdkWalletService";
 import { RootState } from "store";
@@ -26,8 +31,6 @@ import {
     getUnlockedWalletAndAccountFromWalletsMeta,
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
-
-export const HISTORY_LIMIT = 50;
 
 export enum WalletsApiTags {
     BALANCE = "Balance",
@@ -59,6 +62,7 @@ export const getAccountKey = ({
 
 export interface IHistoryQueryArgs extends IAccountQueryArgs {
     source: THistorySourceFilter;
+    cursor?: IHistoryCursor;
 }
 
 // A deferred retry targets one cache entry, even when several history
@@ -220,16 +224,17 @@ export const walletsApi = createApi({
                 { type: WalletsApiTags.BALANCE, id: args.accountId },
             ],
         }),
-        getTransactionHistory: build.query<Transaction[], IHistoryQueryArgs>({
+        getTransactionHistory: build.query<IHistoryPage, IHistoryQueryArgs>({
             forceRefetch: retryInterruptedRead,
             queryFn: async (
-                { accountId, source, networkRevision },
-                { getState, extra },
+                { accountId, source, networkRevision, cursor },
+                { getState, extra, signal },
             ) => {
                 if (!isSelectedNetworkRevision(getState, networkRevision)) {
                     return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                 }
-                const { wallets } = (getState() as RootState).walletsStore;
+                const { wallets, sessionRevision, selectedNetwork } =
+                    (getState() as { walletsStore: WalletStoreState }).walletsStore;
 
                 const walletAndAccount: IUnlockedWalletAndAccountPathFromMeta | null =
                     getUnlockedWalletAndAccountFromWalletsMeta(
@@ -243,9 +248,11 @@ export const walletsApi = createApi({
                     };
                 }
 
-                const { wallet } = walletAndAccount;
+                const { wallet, account } = walletAndAccount;
                 const walletService = getWalletService(extra);
                 const isCurrent = () =>
+                    !signal.aborted &&
+                    (getState() as RootState).walletsStore.sessionRevision === sessionRevision &&
                     isSelectedNetworkRevision(getState, networkRevision) &&
                     getNetworkRevision(walletService.getActiveNetwork()) === networkRevision;
 
@@ -254,14 +261,21 @@ export const walletsApi = createApi({
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
 
-                    const historyOptions: ITransactionsHistoryOptions = {
-                        pagination: { limit: HISTORY_LIMIT },
-                    };
+                    const { indexerUrl, nativeTokenDecimals } = selectedNetwork;
+                    const page: IHistoryPage | null = source !== "pending" && indexerUrl
+                        ? await readIndexedHistory(indexerUrl, account.address, nativeTokenDecimals, cursor, signal)
+                        : null;
 
-                    if (!!HISTORY_SOURCES[source]) {
-                        historyOptions.sources = HISTORY_SOURCES[source];
+                    if (!isCurrent()) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
+                    if (page && (cursor || source === "executed")) return { data: page };
 
+                    // Pending reservations are local to the SDK. Only read them
+                    // alongside the first page, never for a cursor request.
+                    const historyOptions: ITransactionsHistoryOptions = page
+                        ? { sources: ["pending"] }
+                        : { pagination: { limit: HISTORY_PAGE_SIZE }, sources: HISTORY_SOURCES[source] };
                     const history = await walletService.getTransactionsHistory(
                         wallet.id,
                         accountId,
@@ -272,23 +286,26 @@ export const walletsApi = createApi({
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
 
+                    const transactions = history.map((tx) => ({
+                        id: tx.id,
+                        deployId: tx.deployId ?? tx.id,
+                        from: tx.from,
+                        to: tx.to ?? "",
+                        amount: tx.amount ?? "",
+                        nativeTokenDecimals:
+                            tx.nativeTokenDecimals ??
+                            walletService.getNetworkNativeTokenDecimals(
+                                tx.networkId,
+                            ),
+                        // Prefer ISO so client-side Date filters parse reliably.
+                        timestamp: serializeHistoryTimestamp(tx.timestamp),
+                        status: tx.status,
+                        type: tx.type,
+                    }));
                     return {
-                        data: history.map((tx) => ({
-                            id: tx.id,
-                            deployId: tx.deployId ?? tx.id,
-                            from: tx.from,
-                            to: tx.to ?? "",
-                            amount: tx.amount ?? "",
-                            nativeTokenDecimals:
-                                tx.nativeTokenDecimals ??
-                                walletService.getNetworkNativeTokenDecimals(
-                                    tx.networkId,
-                                ),
-                            // Prefer ISO so client-side Date filters parse reliably.
-                            timestamp: serializeHistoryTimestamp(tx.timestamp),
-                            status: tx.status,
-                            type: tx.type,
-                        })),
+                        data: page
+                            ? { ...page, transactions: [...transactions, ...page.transactions] }
+                            : { transactions, nextCursor: null, limited: source !== "pending" },
                     };
                 } catch (error: unknown) {
                     return {
@@ -299,7 +316,8 @@ export const walletsApi = createApi({
                     };
                 }
             },
-            providesTags: (_result, _error, args) => [
+            // Older pages are snapshots. Only the first page is polled or invalidated.
+            providesTags: (_result, _error, args) => args.cursor ? [] : [
                 getReadTag(args),
                 { type: WalletsApiTags.HISTORY, id: getAccountKey(args) },
                 { type: WalletsApiTags.HISTORY, id: args.accountId },

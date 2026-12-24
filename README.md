@@ -44,7 +44,7 @@ Part of the [**Artificial Superintelligence Alliance**](https://superintelligenc
 
 ASI Chain Wallet is a web wallet for ASI Chain, built with React and TypeScript. It runs entirely in the browser: there is no backend of its own, and it talks directly to the configured validator, read-only and indexer endpoints.
 
-Every wallet operation - key generation, storage, unlocking, balances, transfers, Rholang deploys and transaction history - is served by the [ASI Wallet SDK](#built-on-the-asi-wallet-sdk) (`@asichain/asi-wallet-sdk`). The application layer owns the UI, the Redux state and the cross-chain bridge flow.
+The [ASI Wallet SDK](#built-on-the-asi-wallet-sdk) handles keys, storage, unlocking, balances, transfers and Rholang deploys. The wallet reads the indexed transaction timeline and adds pending transactions from the SDK.
 
 The wallet also supports Rholang deployment in Lite and Pro modes and two-way transfers between ASI Chain and configured EVM networks.
 
@@ -58,7 +58,7 @@ The wallet also supports Rholang deployment in Lite and Pro modes and two-way tr
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
 - **Node refusals with a reason** - when the node refuses a transaction, the wallet shows the reason or a standard error message
-- **Transaction history** - auto-refreshed every two minutes while History is visible, with Date, Type, Status, From, To, Amount and Details column filters, a transaction details modal and deploy id copying (see [Known Limitations](#known-limitations))
+- **Transaction history** - [load older transactions](#transaction-history) on supported indexers, filter loaded rows by Date, Type, Status, From, To, Amount and Details, view transaction details and copy deploy IDs
 - **Multiple networks** - networks from the `NETWORKS` environment variable plus custom networks added at runtime, each with its node API profile (`scala` or `rust`) and native token decimals, with busy networks disabled in the selector
 - **Wallet session with SDK auto-lock** - the password is requested again as soon as the signing session expires
 - **Dark and light theme**
@@ -139,7 +139,6 @@ The SDK provides mnemonic generation and validation, wallet creation, opening an
 
 | Item | Where | Condition for restoring it |
 | --- | --- | --- |
-| History pagination and the load more control | [src/pages/History/History.tsx](src/pages/History/History.tsx), `HISTORY_LIMIT` in [src/store/WalletsStore/api.ts](src/store/WalletsStore/api.ts) | An indexer root field that returns the combined ordered timeline under one offset and limit, and an SDK `getTransactionsHistory` built on it (see [Known Limitations](#known-limitations)) |
 | CSV and JSON export of history | [src/pages/History/History.tsx](src/pages/History/History.tsx) | The SDK exposes a history download flow |
 | ETH address format on the Receive page | [src/pages/Receive/Receive.tsx](src/pages/Receive/Receive.tsx) | The SDK exposes the Ethereum address of an account |
 
@@ -154,15 +153,15 @@ The SDK provides mnemonic generation and validation, wallet creation, opening an
 
 ## Known Limitations
 
-### Transaction History Has No Pagination
+### Transaction History
 
-History loads one page of pending and executed transactions. Filters apply only to loaded rows. Older transactions may be missing without warning.
+Open **Transactions** to see pending reservations from the SDK and the first 50 indexed rows. Select **Load more** to request older rows. Filters apply to loaded rows only. Export is disabled.
 
-The wallet requests 50 records. SDK 2.4.0 applies the limit separately to transfers and deployments, so the merged list can exceed 50 rows. When merging pending records, the SDK caps the combined page at 50. A shared offset cannot reliably paginate both lists. See [asi-chain-wallet-sdk#178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178).
+The [history query](src/services/indexerHistory.ts) reads `transaction_history_view` in descending block number, deploy ID and transfer ID order. A deployment with multiple transfers can span pages. The cursor identifies the last indexed row, so pending reservations and client-supplied timestamps do not affect page boundaries.
 
-**Blocked by:** Devnet migration to the Rust indexer, a single indexer root field returning the combined ordered timeline under one offset and limit, and an updated `getTransactionsHistory` in the SDK built on that root field.
+While Transactions is visible, the wallet refreshes the first page every two minutes. If new activity displaces the entire previous page, use **Load more** again to continue from the new boundary. Changing account or network starts a separate history.
 
-**Once unblocked:** restore pagination or a load more control in the history page, move the column filters to the server side query so they cover the full timeline, re-enable CSV and JSON export, and update this section.
+If the indexer lacks the combined view, the wallet displays a notice and falls back to one SDK window. SDK 2.4.0 requests up to 50 transfers and 50 deployments separately. The merged window can be incomplete, ordered differently from the chain or missing deployment details at the boundary. A shared offset can skip or repeat rows, so pagination is disabled for this fallback. See [SDK issue #178](https://github.com/asi-alliance/asi-chain-wallet-sdk/issues/178).
 
 ### Other Limitations
 

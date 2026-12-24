@@ -8,10 +8,8 @@ import {
     selectSelectedAccount,
     selectSelectedNetworkRevision,
 } from "store/WalletsStore/";
-import {
-    IHistoryQueryArgs,
-    useGetTransactionHistoryQuery,
-} from "store/WalletsStore/api";
+import type { IHistoryQueryArgs } from "store/WalletsStore/api";
+import { useHistoryPages } from "./useHistoryPages";
 import {
     Button,
     Card,
@@ -182,6 +180,14 @@ const ExportButtonsWrapper = styled.div`
     display: flex;
 `;
 
+const LoadMoreRow = styled.div`
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: ${({ theme }) => theme.spacing.md};
+    margin-top: ${({ theme }) => theme.spacing["2xl"]};
+`;
+
 const ExportButton = styled(Button)`
     padding: 10px 24px;
     width: 100%;
@@ -229,21 +235,16 @@ export const History: React.FC = () => {
             ? {
                   accountId: selectedAccount.id,
                   networkRevision,
-                  // Status is filtered on the transaction model, so every source stays loaded.
                   source: "all",
               }
             : skipToken;
 
     const {
-        currentData: transactions = EMPTY_TRANSACTIONS,
-        isFetching,
-        isError,
-        fulfilledTimeStamp,
-    } = useGetTransactionHistoryQuery(historyArgs, {
-        pollingInterval: HISTORY_INTERVAL_MS,
-    });
-
-    const hasLoadedTransactions = transactions !== EMPTY_TRANSACTIONS;
+        page, isFetching, isError, fulfilledTimeStamp,
+        loadMore, isLoadingMore, loadMoreError,
+    } = useHistoryPages(historyArgs);
+    const transactions = page?.transactions ?? EMPTY_TRANSACTIONS;
+    const hasLoadedTransactions = page !== undefined;
 
     useEffect(() => {
         const now = Date.now();
@@ -346,6 +347,13 @@ export const History: React.FC = () => {
                         </ErrorMessage>
                     )}
 
+                    {page?.limited && (
+                        <p role="status">
+                            This indexer does not support pagination. History is
+                            limited to one page and may be incomplete.
+                        </p>
+                    )}
+
                     {showTransactionTable && (
                         <TransactionTable data-testid="history-transaction-table">
                             <Table>
@@ -403,6 +411,25 @@ export const History: React.FC = () => {
                                 </TableBody>
                             </Table>
                         </TransactionTable>
+                    )}
+
+                    {page?.nextCursor && (
+                        <LoadMoreRow>
+                            {loadMoreError && (
+                                <ErrorMessage role="alert">
+                                    Could not load older transactions. Please try again.
+                                </ErrorMessage>
+                            )}
+                            <Button
+                                id="history-load-more-button"
+                                type="button"
+                                variant="secondary"
+                                disabled={isLoadingMore}
+                                onClick={() => void loadMore()}
+                            >
+                                {isLoadingMore ? "Loading…" : "Load more"}
+                            </Button>
+                        </LoadMoreRow>
                     )}
 
                     {hasVisibleTransactions && (

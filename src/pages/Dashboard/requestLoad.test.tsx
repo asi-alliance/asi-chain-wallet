@@ -78,7 +78,8 @@ const statusService = () => {
 
 const mount = async (count: number, page = <Dashboard />) => {
     const initial = walletsStore(undefined, { type: "init" });
-    const network = { ...initial.selectedNetwork, nodeApiProfile: "rust" as const, observerUrl: observer };
+    // Use the fixture SDK unless a test explicitly supplies an indexer.
+    const network = { ...initial.selectedNetwork, nodeApiProfile: "rust" as const, observerUrl: observer, indexerUrl: "" };
     const accounts = Array.from({ length: count }, (_, index) => ({
         id: String(index), name: "Account " + index, index,
         address: "1111" + String(index).padStart(48, "2"), publicKey: "test",
@@ -452,6 +453,101 @@ test("changing sessions while hidden defers status and fee reads", async () => {
     await visibility(false);
     expect(attempts(status)).toBe(1);
     expect(attempts("https://validator.invalid/api/status")).toBe(1);
+});
+
+const historyRow = (id: number) => ({
+    transfer_id: null, deploy_id: "deploy-" + id, type: "not_transfer",
+    block_number: String(id), timestamp: String(1700000000000 - id),
+    deployer_address: "1111" + "0".padStart(48, "2"),
+    from_address: null, to_address: null, amount_asi: null, status: null,
+});
+const historyRows = (start: number, count: number) => ({
+    ok: true,
+    text: async () => JSON.stringify({
+        data: { transaction_history_view: Array.from({ length: count }, (_, i) => historyRow(start - i)) },
+    }),
+});
+const mountIndexedHistory = async (respond: () => unknown) => {
+    const fixture = await mount(2);
+    const network = { ...fixture.network, indexerUrl: history };
+    const sdk = jest.spyOn(fixture.walletService, "getTransactionsHistory").mockResolvedValue([]);
+    transport.mockImplementation(async (url: string) => url === history ? respond() : { ok: true });
+    await act(async () => { fixture.store.dispatch(networkSnapshot(network)); });
+    await fixture.navigate(<History />);
+    return { ...fixture, network, sdk };
+};
+const loadMore = () => fireEvent.click(screen.getByText("Load more"));
+const historyRowIds = () => within(screen.getByTestId("history-transaction-table"))
+    .getAllByRole("row", { hidden: true }).slice(1).map((row) => row.id);
+
+test("History pages in indexer order and keeps displaced rows across a refresh", async () => {
+    const respond = jest.fn()
+        .mockReturnValueOnce(historyRows(60, 50))
+        .mockReturnValueOnce(historyRows(10, 10))
+        .mockReturnValueOnce(historyRows(61, 50));
+    const { sdk, settle } = await mountIndexedHistory(respond);
+    const first = historyRowIds();
+    expect(first).toHaveLength(50);
+    expect(first[0]).toBe("history-transaction-row-deploy-60");
+    loadMore();
+    await settle();
+    expect(historyRowIds()).toHaveLength(60);
+    expect(screen.queryByText("Load more")).toBeNull();
+    expect(sdk).toHaveBeenCalledTimes(1);
+    expect(sdk).toHaveBeenCalledWith("wallet", "0", { sources: ["pending"] });
+    await advance(120_000);
+    await settle();
+    expect(historyRowIds()).toEqual(Array.from({ length: 61 }, (_, i) =>
+        "history-transaction-row-deploy-" + (61 - i)));
+    expect(respond).toHaveBeenCalledTimes(3);
+    expect(sdk).toHaveBeenCalledTimes(2);
+});
+
+test.each(["account", "network"])("ignores an older page after changing %s", async (change) => {
+    let finish!: () => void;
+    const older = new Promise((resolve) => { finish = () => resolve(historyRows(1, 1)); });
+    const respond = jest.fn().mockReturnValueOnce(historyRows(51, 50)).mockReturnValueOnce(older)
+        .mockReturnValue(historyRows(101, 1));
+    const { store, network, settle } = await mountIndexedHistory(respond);
+    loadMore();
+    expect(respond).toHaveBeenCalledTimes(2);
+    await act(async () => {
+        if (change === "account") await store.dispatch(selectAccount("1"));
+        else store.dispatch(networkSnapshot({ ...network, observerUrl: "https://next.invalid" }));
+    });
+    await act(async () => { finish(); });
+    await settle();
+    expect(historyRowIds()).toEqual(["history-transaction-row-deploy-101"]);
+    expect(screen.queryByText(/Could not load older/)).toBeNull();
+});
+
+test("only an absent history view uses the capped SDK window", async () => {
+    const { sdk } = await mountIndexedHistory(() => ({
+        ok: true, text: async () => JSON.stringify({
+            errors: [{ message: "field 'transaction_history_view' not found in type: 'query_root'" }],
+        }),
+    }));
+    expect(sdk).toHaveBeenCalledWith("wallet", "0", { pagination: { limit: 50 } });
+    expect(screen.getByText(/limited to one page/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
+test("an indexer outage preserves the last page and allows retrying the cursor", async () => {
+    const offline = { ok: false, status: 503 };
+    const respond = jest.fn().mockReturnValueOnce(historyRows(51, 50))
+        .mockReturnValueOnce(offline).mockReturnValueOnce(offline).mockReturnValueOnce(historyRows(1, 1));
+    const { settle, sdk } = await mountIndexedHistory(respond);
+    await advance(120_000);
+    await settle();
+    expect(screen.getByText(/Could not refresh/)).toBeTruthy();
+    loadMore();
+    await settle();
+    expect(screen.getByText(/Could not load older/)).toBeTruthy();
+    expect(historyRowIds()).toHaveLength(50);
+    loadMore();
+    await settle();
+    expect(historyRowIds()).toHaveLength(51);
+    expect(sdk).toHaveBeenCalledTimes(1);
 });
 
 test("replaying a stale history read leaves other sources alone", async () => {
