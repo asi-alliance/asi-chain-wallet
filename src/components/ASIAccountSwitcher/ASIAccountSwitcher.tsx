@@ -47,7 +47,7 @@ export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
     );
 
     const handleSelect = (accountId: string) => {
-        if (accountId === selectedAccountId || isNetworkBusy || isNetworkOperationPending) return;
+        if (isNetworkBusy || isNetworkOperationPending) return;
 
         dispatch(selectAccount(accountId));
     };
