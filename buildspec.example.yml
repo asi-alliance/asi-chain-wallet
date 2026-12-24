@@ -3,7 +3,7 @@ version: 0.2
 phases:
   install:
     runtime-versions:
-      nodejs: 22
+      nodejs: 26.x
     commands:
       # Set NETWORKS and the deployment-specific REACT_APP_* variables in CodeBuild.
       - npm ci

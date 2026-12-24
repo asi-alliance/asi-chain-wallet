@@ -31,7 +31,7 @@
     "@reduxjs/toolkit": "^1.9.5",
     "@tanstack/react-query": "^5.101.2",
     "@types/crypto-js": "^4.2.2",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.0.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "ajv": "^8.17.1",
@@ -147,6 +147,6 @@
     ]
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^26.15.1"
   }
 }

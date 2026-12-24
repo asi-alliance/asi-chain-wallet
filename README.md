@@ -182,7 +182,8 @@ The ASI Wallet SDK is installed from the npm registry together with the other de
 git clone https://github.com/asi-alliance/asi-chain-wallet.git
 cd asi-chain-wallet
 
-# 2. Install dependencies
+# 2. Select Node.js 26 LTS and install dependencies
+nvm install  # If you use nvm, this reads .nvmrc
 npm ci
 
 # 3. Configure the environment

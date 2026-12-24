@@ -21,8 +21,8 @@ For configuration details, see the [Configuration Guide](CONFIGURATION.md).
 
 ## Prerequisites
 
-- **Node.js** 22.12 or later. The gate and build run on Node.js 22. The unit test workflow runs on Node.js 24.
-- **npm** 10 or later
+- **Node.js** 26.15.1 or later in the 26.x LTS line. The Docker builder and both CI workflows use the version in [`.nvmrc`](.nvmrc).
+- **npm** bundled with Node.js (11.21.3 with Node.js 26.15.1)
 - **Git**
 - **Docker** (optional): only needed to run the published image
 
@@ -38,6 +38,7 @@ cd asi-chain-wallet
 ### 2. Install Dependencies
 
 ```bash
+nvm install  # Skip if you already have the required Node.js version
 npm ci
 ```
 
@@ -129,7 +130,7 @@ docker build -t asi-chain-wallet .
 docker run -d -p 3000:80 asi-chain-wallet    # wallet at http://localhost:3000
 ```
 
-The Node.js 22 build stage runs `npm ci` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
+The Node.js build stage runs `npm ci` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
 
 `start-wallet.sh` is outdated. It builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name.
 
@@ -182,11 +183,11 @@ Workflows live in `.github/workflows/`.
 
 ### Static checks and production build
 
-[gate.yml](.github/workflows/gate.yml) runs on pushes and pull requests targeting `dev` or `main`. It installs dependencies from the committed lockfile with `npm ci` on Node.js 22, runs `npm run gate`, then builds with `CI=false` and a placeholder Rust network with 18 decimals.
+[gate.yml](.github/workflows/gate.yml) runs on pushes and pull requests targeting `dev` or `main`. It installs dependencies from the committed lockfile with `npm ci`, runs `npm run gate`, then builds with `CI=false` and a placeholder Rust network with 18 decimals.
 
 ### Pull Request Tests
 
-[tests.yml](.github/workflows/tests.yml) installs dependencies from the committed lockfile with `npm ci` and runs Jest on Node.js 24 for pull requests targeting `dev`.
+[tests.yml](.github/workflows/tests.yml) installs dependencies from the committed lockfile with `npm ci` and runs Jest for pull requests targeting `dev`.
 
 ### Development Deployment
 
@@ -206,7 +207,7 @@ Same steps against the CodeBuild project `asi-chain-wallet-prod-frontend`. The p
 
 ### AWS CodeBuild
 
-CodeBuild runs the build and publishes to S3 and CloudFront. Configure the build environment with the same NETWORKS and REACT_APP_* variables used locally.
+CodeBuild runs the build and publishes to S3 and CloudFront. The [example buildspec](buildspec.example.yml) selects Node.js `26.x` and runs `npm ci`. Configure the build environment with the same `NETWORKS` and `REACT_APP_*` variables used locally.
 
 ## Building For Production
 
