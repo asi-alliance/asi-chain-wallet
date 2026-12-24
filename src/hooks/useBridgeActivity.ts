@@ -5,13 +5,18 @@ import {
     transferRoute, updateBridgeTransfer,
 } from "bridge/activity";
 import { BridgeDeliveryScan, getBridgeDelivery } from "bridge/api";
-import { getAsiLockStatus } from "bridge/asi";
-import { getEvmLockStatus } from "bridge/evm";
-import { BridgeEnvironment } from "bridge/routes";
+import { AsiLockMonitor, monitorAsiLock, stopAsiLock } from "bridge/asiMonitor";
+import type { BridgeEnvironment, EvmBridgeChain } from "bridge/routes";
 import { useAppDispatch } from "store/hooks";
 import { releaseAsiBridgeReservation } from "store/WalletsStore/thunks";
 
-async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
+// ASI source recovery runs outside the Bridge page and does not need wagmi.
+async function getEvmLockStatus(chain: EvmBridgeChain, destination: number, item: BridgeTransfer) {
+    const evm = await import("bridge/evm");
+    return evm.getEvmLockStatus(chain, destination, item);
+}
+
+async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan, monitor: (networkId: string) => AsiLockMonitor) {
     if (item.status === "prepared") {
         // The submitter must claim the same row before sending. Whichever update commits first wins.
         if (Date.now() - item.createdAt < 60_000) return;
@@ -21,26 +26,20 @@ async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
     if (!route) throw new Error("This transfer belongs to a different bridge deployment.");
     if (awaitingSource(item.status)) {
         if (route.source.kind === "evm") return getEvmLockStatus(route.source, route.destination.routeId, item);
-        let observerUnavailable = false;
-        const source = item.observerUrl
-            ? await getAsiLockStatus(item.observerUrl, item.txId, item.deployExpiresAfter).catch(() => {
-                observerUnavailable = true;
-                return undefined;
-            })
-            : undefined;
-        if (source?.status === "source-failed" || source?.status === "source-confirmed") return source;
-        const validator = item.validatorUrl && item.validatorUrl !== item.observerUrl ? item.validatorUrl : undefined;
-        const [alternate, delivery] = await Promise.allSettled([
-            validator ? getAsiLockStatus(validator, item.txId, item.deployExpiresAfter) : undefined,
-            getBridgeDelivery(route, item.txId, undefined, scan),
-        ]);
-        const validatorResult = alternate.status === "fulfilled" ? alternate.value : undefined;
-        if (validatorResult?.status === "source-failed" || validatorResult?.status === "source-confirmed") return validatorResult;
-        // Releasing the hold without a source verdict requires a matched delivery with its destination transaction.
-        const message = delivery.status === "fulfilled" ? delivery.value : undefined;
+        let unavailable = false;
+        const lock = await monitor(route.source.networkId).check(item).catch(() => {
+            unavailable = true;
+            return undefined;
+        });
+        if (lock?.status === "source-failed" || lock?.status === "source-confirmed") return lock;
+        // Only a matched delivery with its destination transaction can replace a source verdict.
+        const message = await getBridgeDelivery(route, item.txId, undefined, scan).catch(() => {
+            unavailable = true;
+            return undefined;
+        });
         if (message?.status === "delivered" && message.destinationTx) return message;
-        if (source || validatorResult) return source ?? validatorResult;
-        if (observerUnavailable || alternate.status === "rejected" || delivery.status === "rejected") {
+        if (lock) return lock;
+        if (unavailable) {
             throw new Error("ASI bridge transfer status is temporarily unavailable.");
         }
         return;
@@ -49,7 +48,7 @@ async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan) {
     if (route.environment === "public-testnet" && !item.bridgeGuid) {
         const receipt = route.source.kind === "evm"
             ? await getEvmLockStatus(route.source, route.destination.routeId, item)
-            : item.observerUrl && await getAsiLockStatus(item.observerUrl, item.txId, item.deployExpiresAfter);
+            : await monitor(route.source.networkId).check(item);
         if (receipt && receipt.status === "source-confirmed" && receipt.bridgeGuid) {
             return { status: item.status, bridgeGuid: receipt.bridgeGuid };
         }
@@ -84,6 +83,13 @@ export function useBridgeActivity(
         retry: false,
     });
     const refreshStorage = storage.refetch;
+    useEffect(() => {
+        for (const item of storage.data?.transfers ?? []) {
+            if (!item.observerUrl || !terminalTransfer(item)) continue;
+            const source = transferRoute(item)?.source;
+            if (source?.kind === "asi") dispatch(stopAsiLock(item, source.networkId));
+        }
+    }, [dispatch, storage.data]);
     const visible = storage.data?.transfers ?? [];
     const status = useQuery({
         queryKey: ["bridge-activity-status", bridgeEnvironment, owner, walletId, accountId, evmSourceKey, asiSourceOnly],
@@ -107,14 +113,19 @@ export function useBridgeActivity(
                         scan = { txId: item.txId, guid: item.bridgeGuid, pages: {} };
                         scans.current.set(item.id, scan);
                     }
-                    const observation = await observe(item, scan.pages);
+                    let monitor: AsiLockMonitor | undefined;
+                    const observation = await observe(item, scan.pages, (networkId) => {
+                        monitor = dispatch(monitorAsiLock(item, networkId));
+                        return monitor;
+                    });
                     if (!observation ||
                         Object.entries(observation).every(([key, value]) => item[key as keyof BridgeTransfer] === value)) return;
                     if (!await updateBridgeTransfer(item, { detail: undefined, ...observation }, false)) return;
                     changed = true;
+                    if (!awaitingSource(observation.status)) monitor?.dispose();
                     if (awaitingSource(item.status) && !awaitingSource(observation.status) &&
                         (item.reservedAmount || item.reservationId) && walletId && accountId) {
-                        await dispatch(releaseAsiBridgeReservation(walletId, accountId, item.reservationId));
+                        await dispatch(releaseAsiBridgeReservation(walletId, accountId, item.reservationId, item.networkRevision));
                     }
                 } catch {
                     unavailable = true;
@@ -123,7 +134,9 @@ export function useBridgeActivity(
             if (changed) await refreshStorage({ cancelRefetch: false });
             return { unavailable };
         },
-        enabled: visible.some((item) => !terminalTransfer(item)) || !!storage.data?.evmPending.length,
+        // The cached page can still show pending after background settlement.
+        enabled: storage.isFetchedAfterMount && !storage.isError &&
+            (visible.some((item) => !terminalTransfer(item)) || !!storage.data?.evmPending.length),
         refetchInterval: asiSourceOnly ? 15_000 : 6_000,
         retry: false,
     });

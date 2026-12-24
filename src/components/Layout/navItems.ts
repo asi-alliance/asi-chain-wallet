@@ -19,12 +19,11 @@ const walletNavItems = (includeBridge: boolean): NavItem[] => [
     { path: "/settings", label: "Network Settings" },
 ];
 
-export const authenticatedNavItems: NavItem[] = walletNavItems(bridgeConfigured);
+const accountlessNavItems = [ACCOUNTS_NAV_ITEM];
+const withBridge = walletNavItems(true);
+const withoutBridge = walletNavItems(false);
 
-export const accountlessNavItems: NavItem[] = [ACCOUNTS_NAV_ITEM];
-
-export const navItemsFor = (hasAccounts: boolean, bridgeEnabled: boolean = bridgeConfigured): NavItem[] =>
-    hasAccounts ? walletNavItems(bridgeEnabled) : accountlessNavItems;
-
-export const getNavItems = (hasAccounts: boolean): NavItem[] =>
-    navItemsFor(hasAccounts);
+export const getNavItems = (hasAccounts: boolean, includeBridge = bridgeConfigured): NavItem[] => {
+    if (!hasAccounts) return accountlessNavItems;
+    return includeBridge ? withBridge : withoutBridge;
+};

@@ -1,7 +1,7 @@
-import { navItemsFor } from "../navItems";
+import { getNavItems } from "../navItems";
 
 const paths = (hasAccounts: boolean, bridgeEnabled: boolean): string[] =>
-    navItemsFor(hasAccounts, bridgeEnabled).map(({ path }) => path);
+    getNavItems(hasAccounts, bridgeEnabled).map(({ path }) => path);
 
 test("hides Bridge when it is not configured", () => {
     expect(paths(true, false)).not.toContain("/bridge");
