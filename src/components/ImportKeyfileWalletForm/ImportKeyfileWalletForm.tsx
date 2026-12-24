@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { useSelector } from "react-redux";
 import styled from "styled-components";
 import {
     CustomErrorCode,
@@ -17,6 +18,7 @@ import {
     PasswordInput,
 } from "components";
 import { useAppDispatch } from "store/hooks";
+import { selectHasActiveWallet } from "store/WalletsStore";
 import { importKeyfileWallet } from "store/Auth/thunks";
 import {
     importKeyfileAccounts,
@@ -174,6 +176,7 @@ export const ImportKeyfileWalletForm: React.FC<
     ImportKeyfileWalletFormProps
 > = ({ onWalletImported, onAccountsImported, onCancel }) => {
     const dispatch = useAppDispatch();
+    const hasActiveWallet = useSelector(selectHasActiveWallet);
     const submissionRef = useRef(false);
 
     const [selectedKeyfile, setSelectedKeyfile] =
@@ -469,6 +472,16 @@ export const ImportKeyfileWalletForm: React.FC<
                     {preview.isExistingWalletOpen
                         ? "The wallet is unlocked, so the accounts appear right after the import."
                         : "The wallet stays locked and its own password is not required. The accounts are saved to it and appear the next time you unlock it."}
+                </Notice>
+            )}
+
+            {hasActiveWallet && !preview.existingSignerId && canImport && (
+                <Notice tone="warning" icon="⚠️">
+                    This keyfile contains a different wallet. After the import
+                    the app switches to it, and the accounts of your current
+                    wallet are hidden until you open it again. Your current
+                    wallet is not deleted: log out and select it on the login
+                    screen to switch back.
                 </Notice>
             )}
 

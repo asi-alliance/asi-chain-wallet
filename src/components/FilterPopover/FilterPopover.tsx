@@ -104,13 +104,16 @@ const DropdownContent = styled.div`
     max-width: min(360px, 90vw);
     box-sizing: border-box;
     padding: ${({ theme }) => theme.spacing.xl};
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     border: ${({ theme }) => theme.control.borderWidth} solid
         ${({ theme }) => theme.control.fieldBorder};
     border-radius: ${({ theme }) => theme.radii.md};
     background: ${({ theme }) => theme.control.fieldBackground};
     box-shadow: ${({ theme }) => theme.shadowLarge};
 `;
+
+const DROPDOWN_MAX_HEIGHT_PX = 640;
 
 const getPanelWidth = (): number =>
     Math.min(320, Math.max(260, window.innerWidth - 32));
@@ -153,7 +156,9 @@ export const FilterPopover: FC<IFilterPopoverProps> = ({
             anchorRef: buttonRef,
             floatingRef: dropdownRef,
             isOpen: isDropdownOpen,
+            direction: "auto",
             getWidth: getPanelWidth,
+            maxHeight: DROPDOWN_MAX_HEIGHT_PX,
         });
 
     useLayoutEffect(() => {

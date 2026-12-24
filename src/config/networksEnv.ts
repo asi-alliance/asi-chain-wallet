@@ -1,6 +1,7 @@
 import {
-    DEFAULT_NODE_API_PROFILE,
+    INetworkConfig,
     INetworkEndpoints,
+    INetworkServiceUrls,
     isNativeTokenDecimals,
     isNodeApiProfile,
     isSameNetworkConfig,
@@ -8,9 +9,10 @@ import {
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
-import { SdkWalletService } from "../sdk/SdkWalletService";
-import type { Network } from "../types/wallet";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
+import type { INetworkSettings, Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
+import { readBridgeApiBase } from "./bridgeUrls";
 
 type TNetworkEnvEntry = Record<string, unknown>;
 
@@ -74,7 +76,7 @@ const readEntryString = (
 
 const readNetworkUrl = (
     entry: TNetworkEnvEntry,
-    field: keyof INetworkEndpoints,
+    field: keyof (INetworkEndpoints & Omit<INetworkServiceUrls, "BridgeBackendURL">),
     networkId: string,
     issues: INetworksEnvIssue[],
 ): string => {
@@ -99,6 +101,26 @@ const readNetworkUrl = (
     return url;
 };
 
+const readBridgeBackendUrl = (
+    entry: TNetworkEnvEntry,
+    networkId: string,
+    issues: INetworksEnvIssue[],
+): string | undefined => {
+    const url = readEntryString(entry, "BridgeBackendURL", networkId, issues);
+    if (!url) return;
+
+    const apiBase = readBridgeApiBase(url);
+    if (!apiBase) {
+        issues.push({
+            level: "warning",
+            networkId,
+            message: "BridgeBackendURL was ignored. Use a same-origin path or an HTTP(S) URL without credentials, query parameters or a fragment.",
+        });
+    }
+
+    return apiBase;
+};
+
 const readNodeApiProfile = (
     entry: TNetworkEnvEntry,
     networkId: string,
@@ -107,27 +129,27 @@ const readNodeApiProfile = (
     const profile = readEntryString(entry, "nodeApiProfile", networkId, issues);
 
     if (profile === null) {
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!profile) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is missing: falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is missing: falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!isNodeApiProfile(profile)) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     return profile;
@@ -157,11 +179,25 @@ const readNativeTokenDecimals = (
     return decimals;
 };
 
+export const toSdkNetworkConfig = (
+    network: INetworkSettings,
+): INetworkConfig => ({
+    ValidatorURL: network.validatorUrl,
+    ReadOnlyURL: network.observerUrl,
+    IndexerURL: network.indexerUrl,
+    // Relative bridge paths are used by the wallet. The SDK accepts absolute URLs.
+    BridgeBackendURL: network.bridgeBackendUrl?.startsWith("/")
+        ? undefined
+        : network.bridgeBackendUrl,
+    ExplorerURL: network.explorerUrl,
+    FaucetURL: network.faucetUrl,
+    nodeApiProfile: network.nodeApiProfile,
+    shardId: network.shardId,
+    nativeTokenDecimals: network.nativeTokenDecimals,
+});
+
 const isSameNetworkEndpoints = (first: Network, second: Network): boolean =>
-    isSameNetworkConfig(
-        SdkWalletService.toNetworkConfig(first),
-        SdkWalletService.toNetworkConfig(second),
-    );
+    isSameNetworkConfig(toSdkNetworkConfig(first), toSdkNetworkConfig(second));
 
 const isSameNetworkName = (first: Network, second: Network): boolean =>
     first.name.toLowerCase() === second.name.toLowerCase();
@@ -325,6 +361,16 @@ export const parseNetworksEnv = (
             return;
         }
 
+        const { shardId } = entry;
+        if (shardId !== undefined && (typeof shardId !== "string" || !shardId.trim())) {
+            issues.push({
+                level: "error",
+                networkId,
+                message: "shardId must be a non-empty string when set",
+            });
+            return;
+        }
+
         networks.push({
             id: networkId,
             name:
@@ -332,7 +378,15 @@ export const parseNetworksEnv = (
             validatorUrl,
             observerUrl,
             indexerUrl,
+            bridgeBackendUrl: readBridgeBackendUrl(entry, networkId, issues),
+            explorerUrl:
+                readNetworkUrl(entry, "ExplorerURL", networkId, issues) ||
+                undefined,
+            faucetUrl:
+                readNetworkUrl(entry, "FaucetURL", networkId, issues) ||
+                undefined,
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
+            shardId: shardId?.trim(),
             nativeTokenDecimals,
             isDefault: true,
         });

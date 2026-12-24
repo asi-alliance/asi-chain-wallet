@@ -14,7 +14,6 @@ import { getInitialNetwork, NETWORKS } from "constants/networks";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     importKeyfileAccounts,
-    deployContract,
     loadWalletsFromStorage,
     removeAccount,
     removeWallet,
@@ -26,11 +25,12 @@ import {
     addWalletToWalletsStore,
     applyActiveWalletSession,
     applyNetworksState,
+    getNetworkExternalLinks,
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
     toLockedWalletMeta,
 } from "./helpers";
-import { walletsApi } from "./api";
+import { getAccountKey, IAccountQueryArgs, walletsApi } from "./api";
 import {
     createHdWallet,
     deriveHdAccount,
@@ -47,7 +47,10 @@ const initialState: WalletStoreState = {
     networks: [...NETWORKS],
     selectedNetwork: getInitialNetwork(),
     networkSettingsWarning: null,
+    sessionRevision: 0,
+    networkGeneration: 0,
     deployWatches: {},
+    balanceRefreshRequests: {},
     isLoading: false,
     isInitialLoadComplete: false,
 };
@@ -76,13 +79,27 @@ const walletsStoreSlice = createSlice({
     name: "wallets-store",
     initialState,
     reducers: {
+        balanceRefreshRequired: (
+            state,
+            { payload }: PayloadAction<IAccountQueryArgs & { requestId: string | null }>,
+        ) => {
+            state.balanceRefreshRequests[getAccountKey(payload)] = payload.requestId;
+        },
+        balanceRefreshCompleted: (state, { payload: key }: PayloadAction<string>) => {
+            delete state.balanceRefreshRequests[key];
+        },
+        deployWatchStarted: (state, { payload }: PayloadAction<string>) => {
+            state.deployWatches[payload] = { status: DeployStatus.DEPLOYING };
+        },
         deployStatusChanged: (
             state,
             action: PayloadAction<IDeployStatusChangedPayload>,
         ) => {
             const { deployId, status } = action.payload;
 
-            state.deployWatches[deployId] = { status };
+            if (state.deployWatches[deployId]) {
+                state.deployWatches[deployId] = { status };
+            }
         },
         deployWatchUnresolved: (
             state,
@@ -206,19 +223,11 @@ const walletsStoreSlice = createSlice({
             .addCase(sendTransaction.pending, (state) => {
                 state.isLoading = true;
             })
-            .addCase(sendTransaction.fulfilled, (state, action) => {
+            .addCase(sendTransaction.fulfilled, (state) => {
                 state.isLoading = false;
-                state.deployWatches[action.payload.deployId] = {
-                    status: DeployStatus.DEPLOYING,
-                };
             })
             .addCase(sendTransaction.rejected, (state) => {
                 state.isLoading = false;
-            })
-            .addCase(deployContract.fulfilled, (state, action) => {
-                state.deployWatches[action.payload.deployId] = {
-                    status: DeployStatus.DEPLOYING,
-                };
             })
             .addCase(createHdWallet.fulfilled, (state, action) => {
                 applyActiveWalletSession(state, action.payload);
@@ -239,6 +248,8 @@ const walletsStoreSlice = createSlice({
                 applyActiveWalletSession(state, action.payload);
             })
             .addCase(logout.fulfilled, (state) => {
+                state.sessionRevision += 1;
+                state.balanceRefreshRequests = {};
                 state.wallets = state.wallets.map(toLockedWalletMeta);
                 state.selectedAccountId = null;
             });
@@ -273,6 +284,8 @@ export const selectActiveWallet = createSelector(
                 walletMeta.isUnlocked && walletMeta.signerId === activeSignerId,
         ) ?? null,
 );
+export const selectHasActiveWallet = (state: RootState) =>
+    selectActiveWallet(state) !== null;
 
 export const selectAccounts = createSelector(
     [selectActiveWallet],
@@ -291,6 +304,15 @@ export const selectNetworkSettingsWarning = (state: RootState) =>
     state.walletsStore.networkSettingsWarning;
 export const selectSelectedNetwork = (state: RootState) =>
     state.walletsStore.selectedNetwork;
+
+export const selectNetworkExternalLinks = createSelector(
+    [
+        (state: RootState) => selectSelectedNetwork(state).explorerUrl,
+        (state: RootState) => selectSelectedNetwork(state).faucetUrl,
+    ],
+    getNetworkExternalLinks,
+);
+
 export const selectSelectedNetworkId = (state: RootState) =>
     state.walletsStore.selectedNetwork.id;
 export const selectSelectedNetworkNativeTokenDecimals = (state: RootState) =>
@@ -299,6 +321,8 @@ export const selectSelectedNetworkRevision = createSelector(
     [selectSelectedNetwork],
     getNetworkRevision,
 );
+export const selectPhloTermsRevision = (state: RootState): number =>
+    state.walletsStore.networkGeneration;
 export const selectIsNetworkSettingsLocked = (
     state: RootState,
     networkId: NetworkId,
@@ -325,15 +349,6 @@ export const selectIsAnyAccountBalanceFetching = (
             })(state).isLoading,
     );
 };
-
-export const selectUnlockedWallets = createSelector(
-    [selectWallets],
-    (wallets: IWalletMeta[]): IUnlockedWalletMeta[] =>
-        wallets.filter(
-            (walletMeta: IWalletMeta): walletMeta is IUnlockedWalletMeta =>
-                walletMeta.isUnlocked,
-        ),
-);
 export const selectHasWallets = (state: RootState) =>
     state.walletsStore.wallets.length > 0;
 export const selectWalletsInitialLoadComplete = (state: RootState) =>
@@ -348,7 +363,16 @@ export const selectDeployWatch = (
 ): IDeployWatchState | null =>
     state.walletsStore.deployWatches[deployId] ?? null;
 
+export const selectBalanceRefreshRequest = (
+    state: RootState,
+    args: IAccountQueryArgs,
+): string | null | undefined =>
+    state.walletsStore.balanceRefreshRequests[getAccountKey(args)];
+
 export const {
+    balanceRefreshRequired,
+    balanceRefreshCompleted,
+    deployWatchStarted,
     deployStatusChanged,
     deployWatchUnresolved,
     deployWatchFailed,

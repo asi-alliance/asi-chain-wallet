@@ -1,17 +1,18 @@
 import React, { useState, Fragment, useEffect } from "react";
 import { useSelector } from "react-redux";
 import styled from "styled-components";
-import { useAppDispatch } from "store/hooks";
+import { useAppDispatch, useAppSelector } from "store/hooks";
 import {
     selectAccounts,
     selectActiveWallet,
     selectIsAnyAccountBalanceFetching,
+    selectSelectedNetworkRevision,
 } from "store/WalletsStore";
-import { walletsApi, WalletsApiTags } from "store/WalletsStore/api";
+import { refreshAccountBalances } from "store/WalletsStore/thunks";
 import { Card, CardHeader, CardTitle, CardContent, Button } from "components";
 import { ReloadIcon } from "components/Icons";
 import { AccountCard, ACCOUNT_CARD_WIDTH_PX } from "components/AccountCard";
-import { IUnlockedAccountMeta, IUnlockedWalletMeta } from "types/wallet";
+import { IUnlockedWalletMeta } from "types/wallet";
 import { useSearchParams } from "react-router-dom";
 import { DeriveAccountModal } from "components/DeriveAccountModal";
 import { ExportWalletKeyfileModal } from "components/ExportWalletKeyfileModal";
@@ -29,6 +30,7 @@ import {
 } from "hooks/";
 import { FirstHdWalletCreatingWidget } from "components/FirstHdWalletCreatingWidget";
 import { WalletTypes } from "@asichain/asi-wallet-sdk";
+import { useCardObserver } from "./useCardObserver";
 
 type ImportMode = "wallet" | "private-key" | "keyfile";
 
@@ -122,6 +124,10 @@ export const Accounts: React.FC = () => {
     const accounts = useSelector(selectAccounts);
     const activeWallet: IUnlockedWalletMeta | null =
         useSelector(selectActiveWallet);
+    const observeCard = useCardObserver();
+    const session = useAppSelector((state) => state.walletsStore.sessionRevision);
+    const revision = useSelector(selectSelectedNetworkRevision);
+    const visit = JSON.stringify([session, activeWallet?.id, revision]);
     const isLoading = useSelector(selectIsAnyAccountBalanceFetching);
     const deleteWallet = useDeleteActiveWallet();
     const deleteAccount = useDeleteAccount();
@@ -162,14 +168,7 @@ export const Accounts: React.FC = () => {
     }, [canDeriveAccount, showCreateModal]);
 
     const handleRefreshBalances = () => {
-        dispatch(
-            walletsApi.util.invalidateTags(
-                accounts.map((account: IUnlockedAccountMeta) => ({
-                    type: WalletsApiTags.BALANCE,
-                    id: account.id,
-                })),
-            ),
-        );
+        void dispatch(refreshAccountBalances());
     };
 
     const handleRequestDelete = (request: TRemoveAccountRequest): void => {
@@ -235,7 +234,8 @@ export const Accounts: React.FC = () => {
                             {primaryAccount && (
                                 <AccountsGrid className="accounts-grid">
                                     <AccountCard
-                                        key={primaryAccount.id}
+                                        key={visit + primaryAccount.id}
+                                        observeCard={observeCard}
                                         account={primaryAccount}
                                         onRequestDelete={handleRequestDelete}
                                     />
@@ -249,7 +249,8 @@ export const Accounts: React.FC = () => {
                                     <AccountsGrid className="accounts-grid">
                                         {subAccounts.map((account) => (
                                             <AccountCard
-                                                key={account.id}
+                                                key={visit + account.id}
+                                                observeCard={observeCard}
                                                 account={account}
                                                 onRequestDelete={
                                                     handleRequestDelete

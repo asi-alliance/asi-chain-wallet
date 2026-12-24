@@ -5,6 +5,7 @@ import {
     DeploymentConfirmationModal,
     PasswordModal,
 } from "components";
+import { HELLO_CONTRACT } from "constants/helloContract";
 import { DeleteIcon, PreviewIcon } from "components/Icons";
 import {
     DeployEventTypes,
@@ -185,11 +186,6 @@ const LoadingMessage = styled.div`
     }
 `;
 
-export const exampleContract = `new stdout(\`rho:io:stdout\`), deployerId(\`rho:rchain:deployerId\`) in {
-  stdout!("Hello from ASI Wallet!") |
-  deployerId!("Deploy successful")
-}`;
-
 const SENT_STATUS_LABEL = "Sent";
 
 const DEPLOY_UNRESOLVED_TITLE =
@@ -238,7 +234,7 @@ const DeployLiteModeWidgetRoot: React.FC<IDeployLiteModeWidgetProps> = ({
     phloPrice,
     children,
 }) => {
-    const [code, setCode] = useState(exampleContract);
+    const [code, setCode] = useState(HELLO_CONTRACT);
     const [error, setError] = useState("");
     const [errorDeployId, setErrorDeployId] = useState("");
     const [unresolvedReason, setUnresolvedReason] = useState("");
@@ -324,7 +320,7 @@ const DeployLiteModeWidgetRoot: React.FC<IDeployLiteModeWidgetProps> = ({
         deployStatus,
         phloLimit,
         phloPrice,
-        loadExample: () => setCode(exampleContract),
+        loadExample: () => setCode(HELLO_CONTRACT),
         clearCode: () => setCode(""),
         handleDeployClick,
         handleExploreClick,
@@ -377,7 +373,7 @@ const DeployLiteModeBoard: React.FC = () => {
     const {
         account,
         isBalanceReady,
-        isPhloLimitValid,
+        isPhloSettingsValid,
         isBlockedByAnotherChainOperation,
         code,
         setCode,
@@ -526,7 +522,7 @@ const DeployLiteModeBoard: React.FC = () => {
                             !code.trim() ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloSettingsValid
                         }
                     >
                         <h3>Deploy</h3>

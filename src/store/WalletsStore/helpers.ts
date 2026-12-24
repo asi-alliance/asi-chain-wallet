@@ -1,5 +1,7 @@
+import { isValidUrl } from "@asichain/asi-wallet-sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { NETWORKS } from "constants/networks";
+import { getNetworkRevision } from "utils/networkRevision";
 import {
     IAccountMeta,
     IActiveWalletSession,
@@ -11,55 +13,30 @@ import {
     Network,
     WalletStoreState,
 } from "types/wallet";
-import { Transaction } from "types/transactions";
-import { TransactionStatus } from "@asichain/asi-wallet-sdk";
 
 export interface IUnlockedWalletAndAccountPathFromMeta {
     wallet: IUnlockedWalletMeta;
     account: IUnlockedAccountMeta;
 }
 
-export interface ITransactionStatusUpdate {
-    deployId: string;
-    status: TransactionStatus;
-    error?: string;
-}
+export { getNetworkRevision };
 
-export const updateTransactionStatus = (
-    transactions: Transaction[],
-    { deployId, status, error }: ITransactionStatusUpdate,
-): void => {
-    const targetTransaction: Transaction | undefined = transactions.find(
-        (transaction: Transaction) => transaction.deployId === deployId,
-    );
+export const getNetworkExternalLinks = (
+    explorerUrl?: string,
+    faucetUrl?: string,
+): { label: string; path: string }[] => {
+    const links: { label: string; path: string }[] = [];
 
-    if (!targetTransaction) {
-        return;
+    if (typeof explorerUrl === "string" && isValidUrl(explorerUrl)) {
+        links.push({ label: "Explorer", path: explorerUrl });
     }
 
-    targetTransaction.status = status;
-
-    if (error) {
-        targetTransaction.error = error;
+    if (typeof faucetUrl === "string" && isValidUrl(faucetUrl)) {
+        links.push({ label: "Faucet", path: faucetUrl });
     }
+
+    return links;
 };
-
-export const getNetworkRevision = ({
-    id,
-    validatorUrl,
-    observerUrl,
-    indexerUrl,
-    nodeApiProfile,
-    nativeTokenDecimals,
-}: Network): string =>
-    JSON.stringify([
-        id,
-        validatorUrl,
-        observerUrl,
-        indexerUrl,
-        nodeApiProfile,
-        nativeTokenDecimals,
-    ]);
 
 export const getUnlockedWalletAndAccountFromWalletsMeta = (
     walletsMeta: IWalletMeta[],
@@ -142,6 +119,11 @@ export const applyActiveWalletSession = (
     state: WalletStoreState,
     { wallet, selectedAccountId }: IActiveWalletSession,
 ): void => {
+    const active = state.wallets.find((item) => item.isUnlocked);
+    if (active && (active.id !== wallet.id || active.signerId !== wallet.signerId)) {
+        state.sessionRevision += 1;
+        state.balanceRefreshRequests = {};
+    }
     addWalletToWalletsStore(state.wallets, wallet);
     lockOtherWallets(state.wallets, wallet.signerId);
     state.selectedAccountId = selectedAccountId;
@@ -174,6 +156,9 @@ const restoreSelectedAccountId = (
 const isSameNetwork = (network: Network, otherNetwork: Network): boolean =>
     network.name === otherNetwork.name &&
     network.isDefault === otherNetwork.isDefault &&
+    network.bridgeBackendUrl === otherNetwork.bridgeBackendUrl &&
+    network.explorerUrl === otherNetwork.explorerUrl &&
+    network.faucetUrl === otherNetwork.faucetUrl &&
     getNetworkRevision(network) === getNetworkRevision(otherNetwork);
 
 const withConfiguredNetworkName = (network: Network): Network => {
@@ -209,11 +194,30 @@ export const applyNetworksState = (
         ),
     );
 
-    state.networks = nextNetworks;
-    state.selectedNetwork = reuseUnchangedNetwork(
+    const nextSelectedNetwork = reuseUnchangedNetwork(
         nextNetworks,
         withConfiguredNetworkName(selectedNetwork),
     );
+
+    if (
+        nextNetworks.length !== state.networks.length ||
+        nextNetworks.some((network, index) => network !== state.networks[index])
+    ) {
+        state.networks = nextNetworks;
+    }
+
+    if (isSameNetwork(state.selectedNetwork, nextSelectedNetwork)) {
+        return;
+    }
+
+    if (
+        getNetworkRevision(state.selectedNetwork) !==
+        getNetworkRevision(nextSelectedNetwork)
+    ) {
+        state.networkGeneration += 1;
+    }
+
+    state.selectedNetwork = nextSelectedNetwork;
 };
 
 export const toActiveWalletSession = (

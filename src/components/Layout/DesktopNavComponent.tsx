@@ -6,6 +6,7 @@ import { useSelector } from "react-redux";
 import { VisuallyHidden } from "components/Foundation";
 import { NetworkSelector } from "components/NetworkSelector";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
+import { selectNetworkExternalLinks } from "store/WalletsStore";
 
 const DesktopNavStyled = styled.nav`
     height: ${({ theme }) => theme.layout.navigationHeight};
@@ -121,14 +122,21 @@ const LastUpdated = styled.span`
     text-wrap: nowrap;
 `;
 
-const StatusDot = styled.div<{ $connected: boolean }>`
+const statusLabels = {
+    checking: "Checking...",
+    connected: "Connected",
+    limited: "Rate limited",
+    disconnected: "Disconnected",
+};
+
+const StatusDot = styled.div<{ $status: keyof typeof statusLabels }>`
     width: 8px;
     height: 8px;
     border-radius: 50%;
     flex-shrink: 0;
 
-    background: ${({ $connected, theme }) =>
-        $connected ? theme.success : theme.danger};
+    background: ${({ $status, theme }) =>
+        $status === "connected" ? theme.success : $status === "disconnected" ? theme.danger : theme.warning};
 `;
 
 const DelimiterIcon = () => (
@@ -161,17 +169,6 @@ const formatRelativeTime = (date: Date) => {
     return `${Math.floor(seconds / 86400)} days ago`;
 };
 
-const externalLinksSet = [
-    {
-        path: `${process.env.REACT_APP_EXPLORER_URL}`,
-        label: "Explorer",
-    },
-    {
-        path: `${process.env.REACT_APP_FAUCET_URL}`,
-        label: "Faucet",
-    },
-];
-
 const openExternalLink = (url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
 };
@@ -183,8 +180,8 @@ interface NavItem {
 
 interface DesktopNavComponentProps {
     navItems: NavItem[];
-    networkStatus: "connected" | "disconnected" | "checking";
-    lastRefresh: Date;
+    networkStatus: keyof typeof statusLabels;
+    lastRefresh?: number;
 }
 
 export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
@@ -194,6 +191,7 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
 }) => {
     const navigate = useNavigate();
     const location = useLocation();
+    const externalLinks = useSelector(selectNetworkExternalLinks);
     const isNetworkOperationPending = useSelector(
         selectIsNetworkOperationPending,
     );
@@ -217,12 +215,12 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
                     </NavLink>
                 ))}
 
-                <DelimiterIcon />
+                {externalLinks.length > 0 && <DelimiterIcon />}
 
-                {externalLinksSet.map((item) => (
+                {externalLinks.map((item) => (
                     <ExternalNavLink
                         $active={false}
-                        key={item.path}
+                        key={item.label}
                         type="button"
                         className="text-1"
                         aria-label={`${item.label} (opens in a new tab)`}
@@ -235,7 +233,7 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
             </NavLinks>
 
             <RightSection>
-                <StatusDot $connected={networkStatus === "connected"} />
+                <StatusDot $status={networkStatus} />
                 <VisuallyHidden id="header-network-selector-label">
                     Network
                 </VisuallyHidden>
@@ -251,19 +249,15 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
                     <NetworkInfo id="dashboard-network-info">
                         <DelimiterIcon />
 
-                        <span>
-                            {networkStatus === "checking"
-                                ? "Checking..."
-                                : networkStatus === "connected"
-                                  ? "Connected"
-                                  : "Disconnected"}
-                        </span>
-
-                        <DelimiterIcon />
-
-                        <LastUpdated>
-                            Updated {formatRelativeTime(lastRefresh)}
-                        </LastUpdated>
+                        <span>{statusLabels[networkStatus]}</span>
+                        {lastRefresh !== undefined && <>
+                            <DelimiterIcon />
+                            <LastUpdated>
+                                Updated {networkStatus === "limited"
+                                    ? new Date(lastRefresh).toLocaleTimeString()
+                                    : formatRelativeTime(new Date(lastRefresh))}
+                            </LastUpdated>
+                        </>}
                     </NetworkInfo>
                 </NetworkStatusBar>
             </RightSection>

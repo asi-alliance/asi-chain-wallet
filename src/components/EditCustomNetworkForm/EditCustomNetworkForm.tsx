@@ -4,11 +4,11 @@ import { Button } from "components";
 import { FileIcon } from "components/Icons";
 import { useDispatch, useSelector } from "react-redux";
 import { AppDispatch, RootState } from "store";
+import { SdkWalletService } from "sdk";
 import { selectNetworks } from "store/WalletsStore";
 import { updateCustomNetwork } from "store/WalletsStore/thunks";
 import { Network } from "types/wallet";
 import { selectIsNetworkBusy } from "store/NetworkActivity";
-import { SdkWalletService } from "sdk";
 import { getErrorMessage } from "@asichain/asi-wallet-sdk";
 import {
     getNetworkFormFieldErrors,
@@ -57,7 +57,7 @@ const CustomNetworkActionsButtons = styled.div`
 
 const toFormValues = (network: Network): INetworkFormValues => ({
     name: network.name,
-    config: SdkWalletService.toNetworkConfig(network),
+    config: network,
 });
 
 interface EditCustomNetworkFormProps {
@@ -148,7 +148,7 @@ export const EditCustomNetworkForm: React.FC<EditCustomNetworkFormProps> = ({
                     id: network.id,
                     update: {
                         name,
-                        config,
+                        config: SdkWalletService.toNetworkConfig(config),
                     },
                 }),
             ).unwrap();
