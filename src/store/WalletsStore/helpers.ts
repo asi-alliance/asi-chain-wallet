@@ -1,3 +1,4 @@
+import { isValidUrl } from "@asichain/asi-wallet-sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import {
     IAccountMeta,
@@ -6,60 +7,15 @@ import {
     IUnlockedAccountMeta,
     IUnlockedWalletMeta,
     IWalletMeta,
-    Network,
     WalletStoreState,
 } from "types/wallet";
-import { Transaction } from "types/transactions";
-import { isValidUrl, TransactionStatus } from "@asichain/asi-wallet-sdk";
 
 export interface IUnlockedWalletAndAccountPathFromMeta {
     wallet: IUnlockedWalletMeta;
     account: IUnlockedAccountMeta;
 }
 
-export interface ITransactionStatusUpdate {
-    deployId: string;
-    status: TransactionStatus;
-    error?: string;
-}
-
-export const updateTransactionStatus = (
-    transactions: Transaction[],
-    { deployId, status, error }: ITransactionStatusUpdate,
-): void => {
-    const targetTransaction: Transaction | undefined = transactions.find(
-        (transaction: Transaction) => transaction.deployId === deployId,
-    );
-
-    if (!targetTransaction) {
-        return;
-    }
-
-    targetTransaction.status = status;
-
-    if (error) {
-        targetTransaction.error = error;
-    }
-};
-
-export const getNetworkRevision = ({
-    id,
-    validatorUrl,
-    observerUrl,
-    indexerUrl,
-    nodeApiProfile,
-    shardId,
-    nativeTokenDecimals,
-}: Network): string =>
-    JSON.stringify([
-        id,
-        validatorUrl,
-        observerUrl,
-        indexerUrl,
-        nodeApiProfile,
-        shardId,
-        nativeTokenDecimals,
-    ]);
+export { getNetworkRevision } from "utils/networkRevision";
 
 export const getNetworkExternalLinks = (
     explorerUrl?: string,
@@ -159,6 +115,11 @@ export const applyActiveWalletSession = (
     state: WalletStoreState,
     { wallet, selectedAccountId }: IActiveWalletSession,
 ): void => {
+    const active = state.wallets.find((item) => item.isUnlocked);
+    if (active && (active.id !== wallet.id || active.signerId !== wallet.signerId)) {
+        state.sessionRevision += 1;
+        state.balanceRefreshRequests = {};
+    }
     addWalletToWalletsStore(state.wallets, wallet);
     lockOtherWallets(state.wallets, wallet.signerId);
     state.selectedAccountId = selectedAccountId;

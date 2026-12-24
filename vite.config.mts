@@ -208,7 +208,7 @@ export default defineConfig(({ mode, isPreview }) => {
             react(),
             wasm(),
             nodePolyfills({
-                include: ["buffer", "process", "crypto", "stream", "assert"],
+                include: ["buffer", "process", "crypto", "stream", "string_decoder", "assert"],
                 globals: { Buffer: true, process: true, global: true },
             }),
             serviceWorker(),
@@ -217,7 +217,6 @@ export default defineConfig(({ mode, isPreview }) => {
             preserveSymlinks: true,
         },
         optimizeDeps: {
-            exclude: ["@emurgo/cardano-serialization-lib-browser"],
             rolldownOptions: {
                 plugins: [nodePersistStub()],
             },
