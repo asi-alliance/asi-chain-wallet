@@ -54,7 +54,7 @@ The wallet also supports Rholang deployment in Lite and Pro modes and two-way tr
 - **Keyfile export and import** - export the open wallet as an encrypted keyfile, import a keyfile as a new wallet or import selected accounts from it into an existing one
 - **Private key wallets** - generate a new private key or import an existing one; either way the result is a single-account wallet that cannot derive further accounts
 - **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve
-- **Bridge** - transfer ASI in either direction between a supported ASI network and Sepolia or Base Sepolia, and track delivery in [Bridge](#bridge)
+- **Optional Bridge** - transfer ASI in either direction between a supported ASI network and Sepolia or Base Sepolia, and track delivery in [Bridge](#bridge)
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
 - **Node refusals with a reason** - when the node refuses a transaction, the wallet shows the reason or a standard error message
@@ -113,6 +113,8 @@ Validators can require a minimum phlo price above 1 and cap the phlo limit; the 
 - **Node refusals.** When the node refuses a transaction, the wallet shows the node's reason for some errors and a standard message for others. For some temporary refusals it suggests retrying later. If the submission outcome is unknown, the wallet asks the user to check transaction history before retrying.
 
 ## Bridge
+
+For a wallet without Bridge, configure only `NETWORKS`. If no built-in network has a usable local route, the wallet hides Bridge from navigation and redirects `/bridge` to the dashboard or login page. The wallet loads the Bridge page and its EVM provider on demand.
 
 Bridge shows the directions that match both the [local configuration](CONFIGURATION.md#bridge-configuration) and the Bridge API. Transfers require a built-in ASI network (`testnet` or `internal-dev`) with the Rust API and 18 decimals, a configured ASI shard, a Sepolia or Base Sepolia route and `REACT_APP_BRIDGE_ENABLED=true`.
 
@@ -374,7 +376,8 @@ If you encounter a problem that is not listed, please open a new issue and provi
 
 ## Quick Troubleshooting
 
-- **No Bridge routes appear**. Check the network ID and contracts against [Bridge configuration](CONFIGURATION.md#bridge-configuration). Confirm that the Bridge API lists the requested direction and does not mark either bridge application as unavailable.
+- **Bridge is missing from navigation**. Check the network profile, `BridgeBackendURL` and contracts against [Bridge configuration](CONFIGURATION.md#bridge-configuration). Rebuild after changing these settings.
+- **Bridge opens but no directions appear**. Confirm that the Bridge API lists the requested direction and does not mark either bridge application as unavailable.
 - **`npm start` or `npm run build` stops with `[vite.config] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
 - **`@asichain/asi-wallet-sdk` cannot be resolved**: dependencies are not installed or the install failed; run `npm ci` again.

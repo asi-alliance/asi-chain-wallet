@@ -49,7 +49,9 @@ The lockfile includes the published ASI Wallet SDK.
 cp .env.example .env
 ```
 
-Set `NETWORKS` to include at least one complete network. Follow the [validation rules](CONFIGURATION.md#validation-rules). Bridge settings are optional.
+Set `NETWORKS` to include at least one complete network. Follow the [validation rules](CONFIGURATION.md#validation-rules). For a wallet-only build, leave the Bridge variables empty.
+
+To test [Bridge configuration](CONFIGURATION.md#bridge-configuration), add a compatible built-in network with `BridgeBackendURL` and configure its ASI contract and at least one EVM address pair. Keep `REACT_APP_BRIDGE_ENABLED` unset to inspect the page with transfers paused.
 
 See [CONFIGURATION.md](CONFIGURATION.md) for every variable and for what each one does.
 

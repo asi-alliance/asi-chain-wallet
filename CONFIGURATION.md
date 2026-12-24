@@ -51,7 +51,7 @@ Users can dismiss the feedback challenge with **Close CAPTCHA** or Escape and re
 
 ### Bridge routes
 
-Set `REACT_APP_BRIDGE_ENABLED=true` to allow writes. For each deployment, configure the ASI route and at least one EVM address pair. [Route construction](src/bridge/routes.ts) skips incomplete routes. The rest of the wallet can start without them.
+Bridge is optional. For each deployment, configure the ASI route and at least one EVM address pair. [Route construction](src/bridge/routes.ts) skips incomplete routes. The rest of the wallet can start without them.
 
 | Purpose | Testnet | Internal Dev |
 | --- | --- | --- |
@@ -159,7 +159,9 @@ Networks that the SDK reports as busy are disabled in the network selector; the 
 
 ## Bridge Configuration
 
-The Bridge page supports the built-in `testnet` and `internal-dev` networks with the Rust node API and 18 native token decimals. Set `BridgeBackendURL` for each network that should appear in the Bridge selector and use the contract settings in [.env.example](.env.example) for its routes. Set `REACT_APP_BRIDGE_ENABLED=true` to enable transfers.
+Bridge appears in navigation for wallets with accounts when at least one built-in network (`testnet` or `internal-dev`) has the Rust node API, 18 native token decimals, validator and read-only endpoints, a valid `BridgeBackendURL` and a complete [local route](#bridge-routes). Only matching networks appear in the Bridge selector. Without one, `/bridge` redirects to the dashboard for signed-in users or to `/login` otherwise.
+
+Set `REACT_APP_BRIDGE_ENABLED=true` to allow transfers. Leaving it unset or false keeps a configured Bridge visible with transfers paused. Rebuild the wallet after changing these settings.
 
 The selector shows only directions enabled by [Bridge API v2](src/bridge/api.ts) with matching route IDs, chain types, decimals and contracts. It hides a direction if the API marks either bridge application as unavailable (`available: false`).
 

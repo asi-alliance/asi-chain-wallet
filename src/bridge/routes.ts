@@ -151,9 +151,13 @@ export const bridgeDeployments = {
     }),
 };
 
+// Only offer networks with a local route the Bridge page can actually use.
 export const configuredBridgeNetworkIds = Object.values(bridgeDeployments)
-    .filter(({ apiBase }) => !!apiBase)
+    .filter(({ routes }) => routes.some(({ source }) =>
+        source.kind === "asi" && NETWORKS.some((network) => asiNetworkMatches(source, network))))
     .map(({ environment }) => asiDeployments[environment].networkId);
+
+export const bridgeConfigured = configuredBridgeNetworkIds.length > 0;
 
 export function bridgeDeploymentForNetwork(network: Network): BridgeDeployment | undefined {
     if (!network.isDefault) return;

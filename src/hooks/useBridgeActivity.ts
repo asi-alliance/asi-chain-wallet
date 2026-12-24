@@ -6,10 +6,15 @@ import {
 } from "bridge/activity";
 import { BridgeDeliveryScan, getBridgeDelivery } from "bridge/api";
 import { AsiLockMonitor, monitorAsiLock, stopAsiLock } from "bridge/asiMonitor";
-import { getEvmLockStatus } from "bridge/evm";
-import { BridgeEnvironment } from "bridge/routes";
+import type { BridgeEnvironment, EvmBridgeChain } from "bridge/routes";
 import { useAppDispatch } from "store/hooks";
 import { releaseAsiBridgeReservation } from "store/WalletsStore/thunks";
+
+// ASI source recovery runs outside the Bridge page and does not need wagmi.
+async function getEvmLockStatus(chain: EvmBridgeChain, destination: number, item: BridgeTransfer) {
+    const evm = await import("bridge/evm");
+    return evm.getEvmLockStatus(chain, destination, item);
+}
 
 async function observe(item: BridgeTransfer, scan: BridgeDeliveryScan, monitor: (networkId: string) => AsiLockMonitor) {
     if (item.status === "prepared") {
