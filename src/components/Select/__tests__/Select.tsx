@@ -62,12 +62,12 @@ describe("Select current value reselection", () => {
 
     it("also ignores an unchanged value from the native form control", () => {
         const onChange = jest.fn();
-        const { container } = render(
+        render(
             <ThemeProvider theme={lightTheme}>
                 <Select name="mode" value="lite" options={options} onChange={onChange} />
             </ThemeProvider>,
         );
-        const control = container.querySelector("select")!;
+        const control = screen.getByDisplayValue("Lite mode");
 
         fireEvent.change(control, { target: { value: "lite" } });
         expect(onChange).not.toHaveBeenCalled();
