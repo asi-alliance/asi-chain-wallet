@@ -13,12 +13,13 @@ import auth from "store/Auth";
 import { loginWithPassword, logout } from "store/Auth/thunks";
 import networkActivity from "store/NetworkActivity";
 import theme from "store/themeSlice";
-import walletsStore from "store/WalletsStore";
+import walletsStore, { networksStateChanged } from "store/WalletsStore";
 import { getNetworkRevision } from "store/WalletsStore/helpers";
 import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
-import { deployContract, selectAccount, selectNetwork, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
+import { deployContract, selectAccount, sendTransaction, updateAccountName } from "store/WalletsStore/thunks";
 import { Deploy } from "pages/Deploy";
+import type { Network } from "../../types/wallet";
 import { Send } from "pages/Send";
 import { ASIAccountBalance } from "components/ASIAccountBalance";
 import { useBridgeTerms } from "hooks/useBridgeTerms";
@@ -39,6 +40,8 @@ const status = observer + "/api/status";
 const history = "https://indexer.invalid/graphql";
 const transport = jest.fn();
 const attempts = (url: string) => transport.mock.calls.filter(([path]) => path === url).length;
+const networkSnapshot = (selectedNetwork: Network) =>
+    networksStateChanged({ networks: [selectedNetwork], selectedNetwork });
 
 beforeEach(() => {
     jest.useFakeTimers();
@@ -178,7 +181,7 @@ test("same network ID with a new observer and logout isolate cached balances", a
     const { store, network } = await mount(10);
     const observerUrl = "https://other.invalid";
     await act(async () => {
-        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+        store.dispatch(networkSnapshot({ ...network, observerUrl }));
     });
     expect(attempts(observerUrl + "/api/explore-deploy")).toBe(1);
     expect(attempts(observerUrl + "/api/status")).toBe(1);
@@ -229,7 +232,7 @@ test("changing the network stops the queue and isolates late results", async () 
     expect(pending).toHaveLength(3);
     const observerUrl = "https://other.invalid";
     await act(async () => {
-        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+        store.dispatch(networkSnapshot({ ...network, observerUrl }));
     });
     await act(async () => { pending.forEach((finish) => finish()); });
     expect(attempts(balance)).toBe(4);
@@ -473,7 +476,7 @@ test("replaying a stale history read leaves other sources alone", async () => {
 test("returning to Send retries a discarded read immediately, but not a rate limit", async () => {
     const { store, network } = await mount(1, <Send />);
     const changeNetwork = (observerUrl: string) => act(async () => {
-        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+        store.dispatch(networkSnapshot({ ...network, observerUrl }));
     });
     const refresh = () => fireEvent.click(screen.getByRole("button", { name: "Refresh balance, Account 0" }));
     const finish = holdNextRead();
@@ -630,7 +633,7 @@ test("returning to the original network does not restart a stopped bulk refresh"
     expect(attempts(balance)).toBe(4);
     for (const observerUrl of ["https://other.invalid", observer]) {
         await act(async () => {
-            store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+            store.dispatch(networkSnapshot({ ...network, observerUrl }));
         });
     }
     for (const finish of pending) await finish();
@@ -647,7 +650,7 @@ test("Send and Deploy reuse terms for the same revision, but tab switches do not
     expect(attempts(url)).toBe(1);
     await visibility(true);
     await act(async () => {
-        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, validatorUrl: "https://next.invalid" } });
+        store.dispatch(networkSnapshot({ ...network, validatorUrl: "https://next.invalid" }));
     });
     expect(attempts(url)).toBe(1);
     transport.mockImplementation(async path => {
@@ -954,7 +957,7 @@ test("a network revision drops both cached previews and late results", async () 
     await advance(300);
     const observerUrl = "https://new.invalid";
     await act(async () => {
-        store.dispatch({ type: selectNetwork.fulfilled.type, payload: { ...network, observerUrl } });
+        store.dispatch(networkSnapshot({ ...network, observerUrl }));
     });
     await finish();
     expect(within(card(1)).queryByTitle(/^101 /)).toBeNull();

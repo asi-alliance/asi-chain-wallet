@@ -1,12 +1,16 @@
 import { isValidUrl } from "@asichain/asi-wallet-sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
+import { NETWORKS } from "constants/networks";
+import { getNetworkRevision } from "utils/networkRevision";
 import {
     IAccountMeta,
     IActiveWalletSession,
     ILockedWalletMeta,
+    INetworksStateMeta,
     IUnlockedAccountMeta,
     IUnlockedWalletMeta,
     IWalletMeta,
+    Network,
     WalletStoreState,
 } from "types/wallet";
 
@@ -15,7 +19,7 @@ export interface IUnlockedWalletAndAccountPathFromMeta {
     account: IUnlockedAccountMeta;
 }
 
-export { getNetworkRevision } from "utils/networkRevision";
+export { getNetworkRevision };
 
 export const getNetworkExternalLinks = (
     explorerUrl?: string,
@@ -147,6 +151,73 @@ const restoreSelectedAccountId = (
     }
 
     return selectedAccountId;
+};
+
+const isSameNetwork = (network: Network, otherNetwork: Network): boolean =>
+    network.name === otherNetwork.name &&
+    network.isDefault === otherNetwork.isDefault &&
+    network.bridgeBackendUrl === otherNetwork.bridgeBackendUrl &&
+    network.explorerUrl === otherNetwork.explorerUrl &&
+    network.faucetUrl === otherNetwork.faucetUrl &&
+    getNetworkRevision(network) === getNetworkRevision(otherNetwork);
+
+const withConfiguredNetworkName = (network: Network): Network => {
+    if (!network.isDefault) {
+        return network;
+    }
+
+    const configuredNetwork: Network | undefined = NETWORKS.find(
+        (networkMeta: Network) => networkMeta.id === network.id,
+    );
+
+    return configuredNetwork
+        ? { ...network, name: configuredNetwork.name }
+        : network;
+};
+
+const reuseUnchangedNetwork = (
+    currentNetworks: Network[],
+    network: Network,
+): Network =>
+    currentNetworks.find((currentNetwork: Network) =>
+        isSameNetwork(currentNetwork, network),
+    ) ?? network;
+
+export const applyNetworksState = (
+    state: WalletStoreState,
+    { networks, selectedNetwork }: INetworksStateMeta,
+): void => {
+    const nextNetworks: Network[] = networks.map((network: Network) =>
+        reuseUnchangedNetwork(
+            state.networks,
+            withConfiguredNetworkName(network),
+        ),
+    );
+
+    const nextSelectedNetwork = reuseUnchangedNetwork(
+        nextNetworks,
+        withConfiguredNetworkName(selectedNetwork),
+    );
+
+    if (
+        nextNetworks.length !== state.networks.length ||
+        nextNetworks.some((network, index) => network !== state.networks[index])
+    ) {
+        state.networks = nextNetworks;
+    }
+
+    if (isSameNetwork(state.selectedNetwork, nextSelectedNetwork)) {
+        return;
+    }
+
+    if (
+        getNetworkRevision(state.selectedNetwork) !==
+        getNetworkRevision(nextSelectedNetwork)
+    ) {
+        state.networkGeneration += 1;
+    }
+
+    state.selectedNetwork = nextSelectedNetwork;
 };
 
 export const toActiveWalletSession = (

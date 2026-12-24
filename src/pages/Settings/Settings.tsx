@@ -4,7 +4,12 @@ import { useDispatch, useSelector } from "react-redux";
 import { CustomNetworkCard } from "components/CustomNetworkCard";
 import { AppDispatch } from "store";
 import { SdkWalletService } from "sdk";
-import { selectCustomNetworks, selectNetworks } from "store/WalletsStore";
+import {
+    networkSettingsWarningChanged,
+    selectCustomNetworks,
+    selectNetworks,
+    selectNetworkSettingsWarning,
+} from "store/WalletsStore";
 import { addCustomNetwork } from "store/WalletsStore/thunks";
 import { Network } from "types/wallet";
 import { getErrorMessage } from "@asichain/asi-wallet-sdk";
@@ -88,6 +93,7 @@ export const Settings = (): ReactElement => {
 
     const networks = useSelector(selectNetworks);
     const customNetworks = useSelector(selectCustomNetworks);
+    const networkSettingsWarning = useSelector(selectNetworkSettingsWarning);
 
     const [values, setValues] = useState<INetworkFormValues>(
         createEmptyNetworkFormValues(),
@@ -221,6 +227,18 @@ export const Settings = (): ReactElement => {
                 </CardHeader>
 
                 <CardContent>
+                    {networkSettingsWarning && (
+                        <NetworkFormError role="alert">
+                            <p>{networkSettingsWarning}</p>
+                            <Button
+                                onClick={() =>
+                                    dispatch(networkSettingsWarningChanged(null))
+                                }
+                            >
+                                Dismiss
+                            </Button>
+                        </NetworkFormError>
+                    )}
                     {!customNetworks.length && (
                         <EmptyState>
                             No custom networks configured yet.

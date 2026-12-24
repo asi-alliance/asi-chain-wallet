@@ -183,7 +183,8 @@ export const walletsApi = createApi({
                 const isCurrent = (): boolean => {
                     const state = (getState() as RootState).walletsStore;
                     return state.sessionRevision === sessionRevision &&
-                        getNetworkRevision(state.selectedNetwork) === networkRevision;
+                        getNetworkRevision(state.selectedNetwork) === networkRevision &&
+                        getNetworkRevision(service.getActiveNetwork()) === networkRevision;
                 };
                 const assertReadable = (sdkRevision = networkRevision): void => {
                     if (
@@ -243,8 +244,16 @@ export const walletsApi = createApi({
                 }
 
                 const { wallet } = walletAndAccount;
+                const walletService = getWalletService(extra);
+                const isCurrent = () =>
+                    isSelectedNetworkRevision(getState, networkRevision) &&
+                    getNetworkRevision(walletService.getActiveNetwork()) === networkRevision;
 
                 try {
+                    if (!isCurrent()) {
+                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    }
+
                     const historyOptions: ITransactionsHistoryOptions = {
                         pagination: { limit: HISTORY_LIMIT },
                     };
@@ -253,14 +262,13 @@ export const walletsApi = createApi({
                         historyOptions.sources = HISTORY_SOURCES[source];
                     }
 
-                    const walletService = getWalletService(extra);
                     const history = await walletService.getTransactionsHistory(
                         wallet.id,
                         accountId,
                         historyOptions,
                     );
 
-                    if (!isSelectedNetworkRevision(getState, networkRevision)) {
+                    if (!isCurrent()) {
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
 

@@ -24,6 +24,11 @@ export interface Network extends INetworkSettings {
     isDefault: boolean;
 }
 
+export interface INetworksStateMeta {
+    networks: Network[];
+    selectedNetwork: Network;
+}
+
 export type TCustomNetworkRecord = Omit<INetworkRecord, "isDefault"> & {
     isDefault: false;
 };
@@ -49,6 +54,7 @@ export interface WalletStoreState {
     selectedAccountId: string | null;
     networks: Network[];
     selectedNetwork: Network;
+    networkSettingsWarning: string | null;
     sessionRevision: number;
     // Unlike the cache key, this changes even when switching A → B → A.
     networkGeneration: number;

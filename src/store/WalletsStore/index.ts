@@ -6,31 +6,25 @@ import {
     IAccountMeta,
     IDeployWatchState,
     IUnlockedWalletMeta,
+    INetworksStateMeta,
     Network,
-    TCustomNetwork,
 } from "types/wallet";
 import { RootState } from "store";
 import { getInitialNetwork, NETWORKS } from "constants/networks";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     importKeyfileAccounts,
-    addCustomNetwork,
-    IInitializeNetworksResponse,
-    initializeNetworks,
-    IRemoveNetworkResponse,
     loadWalletsFromStorage,
     removeAccount,
-    removeCustomNetwork,
     removeWallet,
     selectAccount,
-    selectNetwork,
     sendTransaction,
     updateAccountName,
-    updateCustomNetwork,
 } from "./thunks";
 import {
     addWalletToWalletsStore,
     applyActiveWalletSession,
+    applyNetworksState,
     getNetworkExternalLinks,
     getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
@@ -52,19 +46,13 @@ const initialState: WalletStoreState = {
     selectedAccountId: null,
     networks: [...NETWORKS],
     selectedNetwork: getInitialNetwork(),
+    networkSettingsWarning: null,
     sessionRevision: 0,
     networkGeneration: 0,
     deployWatches: {},
     balanceRefreshRequests: {},
     isLoading: false,
     isInitialLoadComplete: false,
-};
-
-const setSelectedNetwork = (state: WalletStoreState, network: Network): void => {
-    if (getNetworkRevision(state.selectedNetwork) !== getNetworkRevision(network)) {
-        state.networkGeneration += 1;
-    }
-    state.selectedNetwork = network;
 };
 
 export interface IAccountDefaultUpdateFieldsPayload {
@@ -141,6 +129,18 @@ const walletsStoreSlice = createSlice({
         },
         deployWatchCleared: (state, action: PayloadAction<string>) => {
             delete state.deployWatches[action.payload];
+        },
+        networksStateChanged: (
+            state,
+            action: PayloadAction<INetworksStateMeta>,
+        ) => {
+            applyNetworksState(state, action.payload);
+        },
+        networkSettingsWarningChanged: (
+            state,
+            action: PayloadAction<string | null>,
+        ) => {
+            state.networkSettingsWarning = action.payload;
         },
     },
     extraReducers: (builder) => {
@@ -220,88 +220,6 @@ const walletsStoreSlice = createSlice({
             .addCase(updateAccountName.rejected, (state) => {
                 state.isLoading = false;
             })
-            .addCase(
-                initializeNetworks.fulfilled,
-                (state, action: PayloadAction<IInitializeNetworksResponse>) => {
-                    const { customNetworks, selectedNetwork } = action.payload;
-
-                    state.networks = [
-                        ...state.networks.filter(
-                            (network: Network) => network.isDefault,
-                        ),
-                        ...customNetworks,
-                    ];
-
-                    if (selectedNetwork) {
-                        setSelectedNetwork(state, selectedNetwork);
-                    }
-                },
-            )
-            .addCase(
-                selectNetwork.fulfilled,
-                (state, action: PayloadAction<Network>) => {
-                    setSelectedNetwork(state, action.payload);
-                },
-            )
-            .addCase(
-                addCustomNetwork.fulfilled,
-                (state, action: PayloadAction<TCustomNetwork>) => {
-                    state.networks.push(action.payload);
-                },
-            )
-            .addCase(
-                updateCustomNetwork.fulfilled,
-                (state, action: PayloadAction<TCustomNetwork>) => {
-                    const updatedNetwork = action.payload;
-
-                    const targetNetworkIndex = state.networks.findIndex(
-                        (network: Network) => network.id === updatedNetwork.id,
-                    );
-
-                    if (targetNetworkIndex === -1) {
-                        console.error(
-                            "walletsStoreSlice.updateCustomNetwork: Incorrect network id",
-                        );
-
-                        return;
-                    }
-
-                    state.networks[targetNetworkIndex] = updatedNetwork;
-
-                    if (state.selectedNetwork.id === updatedNetwork.id) {
-                        state.selectedNetwork = updatedNetwork;
-                        state.networkGeneration += 1;
-                    }
-                },
-            )
-            .addCase(
-                removeCustomNetwork.fulfilled,
-                (state, action: PayloadAction<IRemoveNetworkResponse>) => {
-                    const { id, selectedNetworkId } = action.payload;
-
-                    state.networks = state.networks.filter(
-                        (network: Network) => network.id !== id,
-                    );
-
-                    if (state.selectedNetwork.id !== id) {
-                        return;
-                    }
-
-                    const currentNetwork = state.networks.find(
-                        (network: Network) => network.id === selectedNetworkId,
-                    );
-
-                    if (!currentNetwork) {
-                        console.error(
-                            "walletsStoreSlice.removeCustomNetwork: SDK switched to an unknown network",
-                        );
-
-                        return;
-                    }
-
-                    setSelectedNetwork(state, currentNetwork);
-                },
-            )
             .addCase(sendTransaction.pending, (state) => {
                 state.isLoading = true;
             })
@@ -382,6 +300,8 @@ export const selectSelectedAccount = (state: RootState) => {
 };
 
 export const selectNetworks = (state: RootState) => state.walletsStore.networks;
+export const selectNetworkSettingsWarning = (state: RootState) =>
+    state.walletsStore.networkSettingsWarning;
 export const selectSelectedNetwork = (state: RootState) =>
     state.walletsStore.selectedNetwork;
 
@@ -457,6 +377,8 @@ export const {
     deployWatchUnresolved,
     deployWatchFailed,
     deployWatchCleared,
+    networksStateChanged,
+    networkSettingsWarningChanged,
 } = walletsStoreSlice.actions;
 
 export default walletsStoreSlice.reducer;
