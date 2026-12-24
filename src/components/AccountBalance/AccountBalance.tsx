@@ -1,9 +1,7 @@
 import { CSSProperties, ReactElement, useRef, useState } from "react";
-import { useSelector } from "react-redux";
 import styled, { css } from "styled-components";
 import { Button } from "components/Button";
 import { ReloadIcon } from "components/Icons";
-import { selectSelectedNetworkNativeTokenDecimals } from "store/WalletsStore";
 import {
     BALANCE_PLACEHOLDER,
     formatBalanceCard,
@@ -13,6 +11,7 @@ import {
 
 interface IAccountBalanceProps {
     balance?: string;
+    updatedAt?: number;
     loading?: boolean;
     onRefresh?: () => void;
     isSelected?: boolean;
@@ -22,8 +21,8 @@ interface IAccountBalanceProps {
     style?: CSSProperties;
     refreshButtonId?: string;
     refreshAriaLabel?: string;
-    /** Enables the click-to-expand full precision toggle (ASI balances). */
-    showFullPrecision?: boolean;
+    /** Supply the ASI network precision to enable the balance toggle. */
+    nativeTokenDecimals?: number;
 }
 
 const AmountBalanceCard = styled.div<{ $showFullPrecision: boolean }>`
@@ -89,7 +88,7 @@ const amountTextStyles = css<{
 }>`
     display: inline;
     margin-right: 4px;
-    // Fit the 18-decimal value on one line; the clamp shrinks it on narrow screens.
+    /* Fit the expanded value on narrow screens. */
     font-size: ${({ $isExpanded, theme }) =>
         $isExpanded
             ? `clamp(11px, 3.4vw, ${theme.typography.size.lg})`
@@ -182,6 +181,7 @@ const CustomReloadIcon = styled(ReloadIcon)<{ $isSelected: boolean }>`
 
 export const AccountBalance = ({
     balance,
+    updatedAt,
     loading = false,
     onRefresh,
     isSelected = false,
@@ -190,49 +190,42 @@ export const AccountBalance = ({
     style,
     refreshButtonId,
     refreshAriaLabel = "Refresh Balance",
-    showFullPrecision = false,
+    nativeTokenDecimals,
 }: IAccountBalanceProps): ReactElement => {
-    const nativeTokenDecimals = useSelector(
-        selectSelectedNetworkNativeTokenDecimals,
-    );
     const [isFullBalanceShown, setIsFullBalanceShown] = useState(false);
     const balanceInfoRef = useRef<HTMLDivElement>(null);
     const isBalanceLoaded = balance !== undefined;
-    const isPrecisionToggleAvailable = showFullPrecision && isBalanceLoaded;
     const { amount, currency } = formatBalanceCard(balance ?? "0");
-    const fullAmount = isBalanceLoaded
+    const isPrecisionToggleAvailable =
+        nativeTokenDecimals !== undefined && isBalanceLoaded && amount !== BALANCE_PLACEHOLDER;
+    const expanded = isPrecisionToggleAvailable && isFullBalanceShown;
+    const displayedAmount = expanded
         ? formatBalanceFullAmount(balance, nativeTokenDecimals)
-        : BALANCE_PLACEHOLDER;
-    const displayedAmount = isFullBalanceShown ? fullAmount : amount;
-    const toggleLabel = isFullBalanceShown
-        ? "Show compact balance"
-        : "Show full balance";
-    const amountContent = isBalanceLoaded ? displayedAmount : BALANCE_PLACEHOLDER;
+        : amount;
 
     return (
         <AmountBalanceCard
             className="account-balance-card"
             style={style}
-            $showFullPrecision={showFullPrecision}
+            $showFullPrecision={nativeTokenDecimals !== undefined}
         >
             <AmountBalanceWrapper className="amount-balance-wrapper">
                 <AmountBalanceInfo
                     ref={balanceInfoRef}
                     className="amount-balance-info-wrapper"
                     $scrollable={isPrecisionToggleAvailable}
-                    data-expanded={isFullBalanceShown}
+                    data-expanded={expanded}
                 >
                     {isPrecisionToggleAvailable ? (
                         <AccountBalanceToggle
                             type="button"
                             $isSelected={isSelected}
                             $neutralAmount={neutralAmount}
-                            $isExpanded={isFullBalanceShown}
+                            $isExpanded={expanded}
                             className="account-balance-amount"
-                            title={
-                                isFullBalanceShown ? `${fullAmount} ${currency}` : toggleLabel
-                            }
-                            aria-label={`${displayedAmount} ${currency}. ${toggleLabel}`}
+                            title={formatBalanceExact(balance)}
+                            aria-label={`${displayedAmount} ${currency}. Full precision`}
+                            aria-pressed={expanded}
                             onClick={(event) => {
                                 event.stopPropagation();
                                 if (balanceInfoRef.current) {
@@ -241,7 +234,7 @@ export const AccountBalance = ({
                                 setIsFullBalanceShown((isShown) => !isShown);
                             }}
                         >
-                            {amountContent}
+                            {displayedAmount}
                         </AccountBalanceToggle>
                     ) : (
                         <AccountBalanceAmount
@@ -255,7 +248,7 @@ export const AccountBalance = ({
                                     : undefined
                             }
                         >
-                            {amountContent}
+                            {isBalanceLoaded ? amount : BALANCE_PLACEHOLDER}
                         </AccountBalanceAmount>
                     )}
                     <AccountCurrency
@@ -288,7 +281,7 @@ export const AccountBalance = ({
             </AmountBalanceWrapper>
 
             <LabelFirst $isSelected={isSelected} $compact={compactLabel}>
-                Balance
+                Balance{balance !== undefined && updatedAt ? ` · ${new Date(updatedAt).toLocaleTimeString()}` : ""}
             </LabelFirst>
         </AmountBalanceCard>
     );

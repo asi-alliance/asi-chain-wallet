@@ -28,6 +28,6 @@ jobs:
         with:
           node-version: '24'
       - name: Install dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund --package-lock=false
+        run: npm ci
       - name: Run unit tests
         run: npm test -- --watchAll=false --runInBand

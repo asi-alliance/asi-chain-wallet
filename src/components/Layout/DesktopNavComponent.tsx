@@ -122,14 +122,21 @@ const LastUpdated = styled.span`
     text-wrap: nowrap;
 `;
 
-const StatusDot = styled.div<{ $connected: boolean }>`
+const statusLabels = {
+    checking: "Checking...",
+    connected: "Connected",
+    limited: "Rate limited",
+    disconnected: "Disconnected",
+};
+
+const StatusDot = styled.div<{ $status: keyof typeof statusLabels }>`
     width: 8px;
     height: 8px;
     border-radius: 50%;
     flex-shrink: 0;
 
-    background: ${({ $connected, theme }) =>
-        $connected ? theme.success : theme.danger};
+    background: ${({ $status, theme }) =>
+        $status === "connected" ? theme.success : $status === "disconnected" ? theme.danger : theme.warning};
 `;
 
 const DelimiterIcon = () => (
@@ -173,8 +180,8 @@ interface NavItem {
 
 interface DesktopNavComponentProps {
     navItems: NavItem[];
-    networkStatus: "connected" | "disconnected" | "checking";
-    lastRefresh: Date;
+    networkStatus: keyof typeof statusLabels;
+    lastRefresh?: number;
 }
 
 export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
@@ -226,7 +233,7 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
             </NavLinks>
 
             <RightSection>
-                <StatusDot $connected={networkStatus === "connected"} />
+                <StatusDot $status={networkStatus} />
                 <VisuallyHidden id="header-network-selector-label">
                     Network
                 </VisuallyHidden>
@@ -242,19 +249,15 @@ export const DesktopNavComponent: React.FC<DesktopNavComponentProps> = ({
                     <NetworkInfo id="dashboard-network-info">
                         <DelimiterIcon />
 
-                        <span>
-                            {networkStatus === "checking"
-                                ? "Checking..."
-                                : networkStatus === "connected"
-                                  ? "Connected"
-                                  : "Disconnected"}
-                        </span>
-
-                        <DelimiterIcon />
-
-                        <LastUpdated>
-                            Updated {formatRelativeTime(lastRefresh)}
-                        </LastUpdated>
+                        <span>{statusLabels[networkStatus]}</span>
+                        {lastRefresh !== undefined && <>
+                            <DelimiterIcon />
+                            <LastUpdated>
+                                Updated {networkStatus === "limited"
+                                    ? new Date(lastRefresh).toLocaleTimeString()
+                                    : formatRelativeTime(new Date(lastRefresh))}
+                            </LastUpdated>
+                        </>}
                     </NetworkInfo>
                 </NetworkStatusBar>
             </RightSection>

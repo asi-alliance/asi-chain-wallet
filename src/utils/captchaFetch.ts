@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 type CaptchaFetch = (path: RequestInfo | URL, init: RequestInit) => Promise<Response>;
 
 type CaptchaSdk = {
@@ -217,8 +218,8 @@ const createCaptchaFetchHandler = (
 
 export const getCaptchaFetch = () => {
     const keys = {
-        JSAPI_URL: process.env.REACT_APP_JSAPI_URL,
-        CAPTCHA_TOKEN: process.env.REACT_APP_CAPTCHA_TOKEN
+        JSAPI_URL: walletEnv.REACT_APP_JSAPI_URL,
+        CAPTCHA_TOKEN: walletEnv.REACT_APP_CAPTCHA_TOKEN
     }
 
     if (!keys.CAPTCHA_TOKEN || !keys.JSAPI_URL) {
