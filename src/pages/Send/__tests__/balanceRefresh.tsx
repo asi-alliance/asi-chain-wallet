@@ -6,6 +6,7 @@ import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import authReducer from "store/Auth";
 import networkActivityReducer from "store/NetworkActivity";
 import walletsReducer from "store/WalletsStore";
+import { walletReadLifecycle } from "store/WalletsStore/middleware";
 import { walletsApi } from "store/WalletsStore/api";
 import { ThemeProvider } from "styled-components";
 import { lightTheme } from "styles/theme";
@@ -76,7 +77,7 @@ const renderSend = () => {
             },
         },
         middleware: (defaults) => defaults({ thunk: { extraArgument: { walletService } } })
-            .concat(walletsApi.middleware),
+            .concat(walletReadLifecycle, walletsApi.middleware),
     });
     const view = render(
         <Provider store={store}>
@@ -101,6 +102,21 @@ const renderSend = () => {
         },
     };
 };
+
+test("explains the ASI Chain prefix for an unrecognized recipient", async () => {
+    const { dispose } = renderSend();
+    try {
+        fillDraft("1");
+        await waitFor(() => expect(sendButton()).toBeEnabled());
+        fireEvent.change(screen.getByLabelText("Recipient Address"), {
+            target: { value: `04${"a".repeat(128)}` },
+        });
+        expect(screen.getByText('Invalid recipient address: ASI Chain addresses start with "1111".')).toBeInTheDocument();
+        expect(sendButton()).toBeDisabled();
+    } finally {
+        dispose();
+    }
+});
 
 test("waits for a new balance after returning to Send while a pre-submission request is pending", async () => {
     const { walletService, dispose } = renderSend();

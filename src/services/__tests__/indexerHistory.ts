@@ -6,8 +6,8 @@ import {
     mapHistoryRow,
     parseHistoryCursor,
     parseHistoryRows,
+    readIndexedHistory,
 } from "../indexerHistory";
-import type { Transaction } from "types/transactions";
 
 const address = "11112LGXSXY6tiKPM7k2vuWFnHcV5mRwHPKoTykAXYW755Rv7JMq9c";
 const otherAddress = "11114G38dQADKcXqA8hugPKHANWkU3jrprNYN4X2zdnTVrzecXtzE";
@@ -15,7 +15,6 @@ const otherAddress = "11114G38dQADKcXqA8hugPKHANWkU3jrprNYN4X2zdnTVrzecXtzE";
 const row = (overrides: Partial<IHistoryRow> = {}): IHistoryRow => ({
     transfer_id: "56",
     deploy_id: "30440220abcd",
-    block_hash: "aa".repeat(32),
     block_number: "12570",
     timestamp: "1795907815648",
     type: "transfer",
@@ -30,8 +29,8 @@ const row = (overrides: Partial<IHistoryRow> = {}): IHistoryRow => ({
 describe("indexer transaction history", () => {
     it("keeps a GraphQL endpoint and expands a bare indexer root", () => {
         expect(
-            historyEndpoint("https://explorer.testnet.asichain.io/v1/graphql"),
-        ).toBe("https://explorer.testnet.asichain.io/v1/graphql");
+            historyEndpoint("https://indexer.invalid/v1/graphql"),
+        ).toBe("https://indexer.invalid/v1/graphql");
         expect(historyEndpoint("https://hasura.example/")).toBe(
             "https://hasura.example/v1/graphql",
         );
@@ -40,8 +39,13 @@ describe("indexer transaction history", () => {
     it("requests the first page without a cursor", () => {
         const request = buildTransactionHistoryRequest(address, 50);
 
-        expect(request.query).toContain("WalletHistoryFirstPage");
-        expect(request.variables).toEqual({ address, limit: 50 });
+        expect(request.query).toContain("transaction_history_view");
+        expect(request.query).toMatch(/block_number: desc[\s\S]*deploy_id: desc[\s\S]*transfer_id: desc_nulls_last/);
+        expect(request.variables).toEqual({ where: { _or: [
+            { from_address: { _eq: address } },
+            { to_address: { _eq: address } },
+            { deployer_address: { _eq: address } },
+        ] }, limit: 50 });
     });
 
     it("requests the next page after the last row", () => {
@@ -51,13 +55,24 @@ describe("indexer transaction history", () => {
             transferId: "56",
         });
 
-        expect(request.query).toContain("WalletHistoryNextPage");
-        expect(request.variables).toEqual({
-            address,
-            limit: 50,
-            cursorBlock: "12570",
-            cursorDeploy: "30440220abcd",
-            cursorTransfer: "56",
+        expect(request.variables.where).toMatchObject({
+            _and: [expect.anything(), { _or: [
+                { block_number: { _lt: "12570" } },
+                { block_number: { _eq: "12570" }, deploy_id: { _lt: "30440220abcd" } },
+                { block_number: { _eq: "12570" }, deploy_id: { _eq: "30440220abcd" }, transfer_id: { _lt: "56" } },
+            ] }],
+        });
+    });
+
+    it("resumes after a standalone deployment without a null comparison", () => {
+        const { variables } = buildTransactionHistoryRequest(address, 50, {
+            blockNumber: "12570", deployId: "standalone", transferId: null,
+        });
+        expect(variables.where).toMatchObject({
+            _and: [expect.anything(), { _or: [
+                { block_number: { _lt: "12570" } },
+                { block_number: { _eq: "12570" }, deploy_id: { _lt: "standalone" } },
+            ] }],
         });
     });
 
@@ -152,13 +167,46 @@ describe("indexer transaction history", () => {
         expect(() => parseHistoryRows({})).toThrow();
         expect(() => parseHistoryRows(null)).toThrow();
         expect(parseHistoryRows([])).toEqual([]);
-        expect(parseHistoryRows([row(), { bad: true }])).toHaveLength(1);
+        expect(() => parseHistoryRows([row(), { bad: true }])).toThrow();
 
-        const transaction = mapHistoryRow(row(), address, 18) as Transaction;
+        const transaction = mapHistoryRow(row(), address, 18)!;
         const duplicate = { ...transaction, amount: "1" };
 
         expect(dedupeTransactions([transaction, duplicate])).toEqual([
             transaction,
         ]);
+    });
+
+    it("replaces a pending reservation with all transfers from that deploy", () => {
+        const first = mapHistoryRow(row(), address, 18)!;
+        const second = mapHistoryRow(row({ transfer_id: "55" }), address, 18)!;
+        const pending = { ...first, id: first.deployId, status: "pending" as const };
+        expect(dedupeTransactions([pending, first, second, first])).toEqual([first, second]);
+    });
+
+    it("does not label a third-party transfer in an account's deploy as incoming", () => {
+        const thirdParty = mapHistoryRow(
+            row({ from_address: otherAddress, to_address: address.toLowerCase() }),
+            address, 18,
+        );
+        expect(thirdParty).toMatchObject({ type: "deploy", from: address, to: "", amount: "" });
+    });
+
+    it("preserves exact amounts and transfer IDs in a numeric GraphQL response", async () => {
+        const fetchBefore = global.fetch;
+        const data = JSON.stringify({ data: { transaction_history_view: [row()] } })
+            .replace('"56"', '9007199254740993')
+            .replace(/"100\.0+"/, '100.000000000000000001');
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => data });
+        try {
+            const page = await readIndexedHistory(
+                "https://indexer.invalid/graphql", address, 18, undefined, new AbortController().signal,
+            );
+            expect(page?.transactions[0]).toMatchObject({
+                id: "30440220abcd:9007199254740993", amount: "100.000000000000000001",
+            });
+        } finally {
+            global.fetch = fetchBefore;
+        }
     });
 });

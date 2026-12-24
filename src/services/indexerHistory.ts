@@ -1,12 +1,11 @@
 import type { Transaction } from "types/transactions";
 
 export const HISTORY_PAGE_SIZE = 50;
-export const HISTORY_VIEW = "transaction_history_view";
+const HISTORY_VIEW = "transaction_history_view";
 
 export interface IHistoryRow {
     transfer_id: string | number | null;
     deploy_id: string;
-    block_hash: string | null;
     block_number: string | number;
     timestamp: string | number;
     type: string;
@@ -26,39 +25,15 @@ export interface IHistoryCursor {
 export interface IHistoryPage {
     transactions: Transaction[];
     nextCursor: IHistoryCursor | null;
+    limited?: boolean;
 }
 
-export interface IHistoryRequest {
-    query: string;
-    variables: Record<string, string | number | null>;
-}
-
-const HISTORY_FIELDS = `
-    transfer_id
-    deploy_id
-    block_hash
-    block_number
-    timestamp
-    type
-    deployer_address
-    from_address
-    to_address
-    amount_asi
-    status
-`;
-
-// A single ordered root field: the indexer view already joins deployments
-// with their transfers, so one offset-free cursor walks the merged timeline.
-const FIRST_PAGE_QUERY = `
-query WalletHistoryFirstPage($address: String!, $limit: Int!) {
+// The indexer joins deployments to transfers. Both the cursor and the
+// ordering must use the same three columns, including ties within a block.
+const HISTORY_QUERY = `
+query WalletHistory($where: transaction_history_view_bool_exp!, $limit: Int!) {
     transaction_history_view(
-        where: {
-            _or: [
-                { from_address: { _eq: $address } }
-                { to_address: { _eq: $address } }
-                { deployer_address: { _eq: $address } }
-            ]
-        }
+        where: $where
         order_by: [
             { block_number: desc }
             { deploy_id: desc }
@@ -66,57 +41,8 @@ query WalletHistoryFirstPage($address: String!, $limit: Int!) {
         ]
         limit: $limit
     ) {
-        ${HISTORY_FIELDS}
-    }
-}
-`;
-
-const NEXT_PAGE_QUERY = `
-query WalletHistoryNextPage(
-    $address: String!
-    $limit: Int!
-    $cursorBlock: bigint!
-    $cursorDeploy: String!
-    $cursorTransfer: bigint
-) {
-    transaction_history_view(
-        where: {
-            _and: [
-                {
-                    _or: [
-                        { from_address: { _eq: $address } }
-                        { to_address: { _eq: $address } }
-                        { deployer_address: { _eq: $address } }
-                    ]
-                }
-                {
-                    _or: [
-                        { block_number: { _lt: $cursorBlock } }
-                        {
-                            _and: [
-                                { block_number: { _eq: $cursorBlock } }
-                                { deploy_id: { _lt: $cursorDeploy } }
-                            ]
-                        }
-                        {
-                            _and: [
-                                { block_number: { _eq: $cursorBlock } }
-                                { deploy_id: { _eq: $cursorDeploy } }
-                                { transfer_id: { _lt: $cursorTransfer } }
-                            ]
-                        }
-                    ]
-                }
-            ]
-        }
-        order_by: [
-            { block_number: desc }
-            { deploy_id: desc }
-            { transfer_id: desc_nulls_last }
-        ]
-        limit: $limit
-    ) {
-        ${HISTORY_FIELDS}
+        transfer_id deploy_id block_number timestamp type
+        deployer_address from_address to_address amount_asi status
     }
 }
 `;
@@ -129,9 +55,10 @@ const asString = (value: string | number | null | undefined): string =>
  * older/custom entries may point at the Hasura root.
  */
 export const historyEndpoint = (indexerUrl: string): string => {
-    const trimmed = indexerUrl.trim().replace(/\/+$/, "");
-
-    return /\/graphql$/.test(trimmed) ? trimmed : `${trimmed}/v1/graphql`;
+    const url = new URL(indexerUrl.trim());
+    const path = url.pathname.replace(/\/+$/, "");
+    url.pathname = path.endsWith("/graphql") ? path : path + "/v1/graphql";
+    return url.toString();
 };
 
 const decimalOrNull = (value: string | null): string | null => {
@@ -150,21 +77,27 @@ export const buildTransactionHistoryRequest = (
     address: string,
     limit: number,
     cursor?: IHistoryCursor | null,
-): IHistoryRequest => {
-    const variables: Record<string, string | number | null> = {
-        address: address.trim(),
-        limit,
+) => {
+    const match = { _eq: address.trim() };
+    const account = {
+        _or: [{ from_address: match }, { to_address: match }, { deployer_address: match }],
     };
+    if (!cursor) return { query: HISTORY_QUERY, variables: { where: account, limit } };
 
-    if (!cursor) {
-        return { query: FIRST_PAGE_QUERY, variables };
-    }
-
-    variables.cursorBlock = cursor.blockNumber;
-    variables.cursorDeploy = cursor.deployId;
-    variables.cursorTransfer = cursor.transferId;
-
-    return { query: NEXT_PAGE_QUERY, variables };
+    const { blockNumber, deployId, transferId } = cursor;
+    // A deployment without transfers has just one row. Hasura rejects
+    // "_lt: null", so resume at the next deployment in that case.
+    const older = [
+        { block_number: { _lt: blockNumber } },
+        { block_number: { _eq: blockNumber }, deploy_id: { _lt: deployId } },
+        ...(transferId === null ? [] : [{
+            block_number: { _eq: blockNumber },
+            deploy_id: { _eq: deployId },
+            transfer_id: { _lt: transferId },
+        }]),
+    ];
+    const where = { _and: [account, { _or: older }] };
+    return { query: HISTORY_QUERY, variables: { where, limit } };
 };
 
 export const parseHistoryRows = (data: unknown): IHistoryRow[] => {
@@ -172,12 +105,20 @@ export const parseHistoryRows = (data: unknown): IHistoryRow[] => {
         throw new Error("The indexer returned an unreadable history page");
     }
 
-    return data.filter(
-        (row): row is IHistoryRow =>
-            typeof row === "object" &&
-            row !== null &&
-            typeof (row as IHistoryRow).deploy_id === "string",
-    );
+    for (const row of data) {
+        const validTransfer = row?.type === "transfer" && /^\d+$/.test(row.transfer_id) &&
+            typeof row.from_address === "string" && !!row.from_address &&
+            typeof row.to_address === "string" && !!row.to_address &&
+            typeof row.amount_asi === "string" && decimalOrNull(row.amount_asi) !== null;
+        const validDeploy = row?.type === "not_transfer" && row.transfer_id === null;
+        if ((!validTransfer && !validDeploy) ||
+            typeof row.deploy_id !== "string" || !row.deploy_id ||
+            typeof row.deployer_address !== "string" || !row.deployer_address ||
+            !/^\d+$/.test(row.block_number)) {
+            throw new Error("The indexer returned an invalid history row");
+        }
+    }
+    return data;
 };
 
 export const parseHistoryCursor = (
@@ -197,9 +138,6 @@ export const parseHistoryCursor = (
     };
 };
 
-const isSameAddress = (left: string, right: string): boolean =>
-    left.trim().toLowerCase() === right.trim().toLowerCase();
-
 export const mapHistoryRow = (
     row: IHistoryRow,
     accountAddress: string,
@@ -213,22 +151,23 @@ export const mapHistoryRow = (
     }
 
     const to = asString(row.to_address);
-    const isTransfer = row.type === "transfer" && !!to;
-    const timestamp = Number(row.timestamp);
+    const isTransfer = row.type === "transfer" && !!to &&
+        (from === accountAddress || to === accountAddress);
+    const timestamp = new Date(Number(row.timestamp));
 
     return {
         id: asString(row.transfer_id)
             ? `${deployId}:${asString(row.transfer_id)}`
             : deployId,
         deployId,
-        from,
+        from: isTransfer ? from : asString(row.deployer_address),
         to: isTransfer ? to : "",
         amount: isTransfer ? decimalOrNull(row.amount_asi) ?? "" : "",
         nativeTokenDecimals,
-        timestamp: new Date(Number.isFinite(timestamp) ? timestamp : 0).toISOString(),
+        timestamp: Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : "",
         status: row.status === "failed" ? "failed" : "completed",
         type: isTransfer
-            ? isSameAddress(from, accountAddress)
+            ? from === accountAddress
                 ? "send"
                 : "receive"
             : "deploy",
@@ -250,10 +189,14 @@ export const mapHistoryRows = (
 export const dedupeTransactions = (
     transactions: Transaction[],
 ): Transaction[] => {
+    const executed = new Set(transactions
+        .filter((tx) => tx.status !== "pending")
+        .map((tx) => tx.deployId));
     const seen = new Set<string>();
 
     return transactions.filter((transaction) => {
-        if (seen.has(transaction.id)) {
+        if (seen.has(transaction.id) ||
+            (transaction.status === "pending" && executed.has(transaction.deployId))) {
             return false;
         }
 
@@ -261,3 +204,62 @@ export const dedupeTransactions = (
         return true;
     });
 };
+
+// Hasura may encode numeric columns as JSON numbers or as strings.
+// Preserve the original decimal token when the browser exposes it.
+function readNumber(key: string, value: unknown, context?: { source?: string }) {
+    if (typeof value !== "number" || !["block_number", "transfer_id", "amount_asi"].includes(key)) {
+        return value;
+    }
+    if (context?.source) return context.source;
+    if (Number.isSafeInteger(value)) return String(value);
+    throw new Error("The indexer must return exact history numbers as strings");
+}
+
+function missingHistoryView(error: { message?: unknown } | null): boolean {
+    const message = error?.message;
+    return typeof message === "string" &&
+        (/field ['"]?transaction_history_view['"]? (?:not found|does not exist)/i.test(message) ||
+            /cannot query field ['"]transaction_history_view['"]/i.test(message) ||
+            /(?:unknown type|no type named) ['"]?transaction_history_view_bool_exp\b/i.test(message));
+}
+
+// Only an absent view on the first request can use the SDK fallback.
+// A failed or partial response must not replace a previously valid timeline.
+export async function readIndexedHistory(
+    indexerUrl: string,
+    address: string,
+    nativeTokenDecimals: number,
+    cursor: IHistoryCursor | undefined,
+    signal: AbortSignal,
+): Promise<IHistoryPage | null> {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort);
+    const timeout = setTimeout(abort, 15_000);
+    try {
+        const response = await fetch(historyEndpoint(indexerUrl), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildTransactionHistoryRequest(address, HISTORY_PAGE_SIZE, cursor)),
+            signal: controller.signal,
+        });
+        if (!response.ok && response.status !== 400) {
+            throw new Error(`Indexer history request failed (HTTP ${response.status})`);
+        }
+        const payload = JSON.parse(await response.text(), readNumber);
+        const errors = payload?.errors;
+        if (!cursor && Array.isArray(errors) && errors.length > 0 && errors.every(missingHistoryView)) {
+            return null;
+        }
+        if (!response.ok || errors?.length) throw new Error("Indexer history query failed");
+        const rows = parseHistoryRows(payload?.data?.[HISTORY_VIEW]);
+        return {
+            transactions: mapHistoryRows(rows, address, nativeTokenDecimals),
+            nextCursor: parseHistoryCursor(rows, HISTORY_PAGE_SIZE),
+        };
+    } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abort);
+    }
+}

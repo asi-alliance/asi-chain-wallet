@@ -164,48 +164,6 @@ const formatKnownBalance = (
 export const formatBalanceExact = (balance: string | number): string =>
     `${parseBalance(balance) ?? BALANCE_PLACEHOLDER} ${getTokenDisplayName()}`;
 
-const getBalanceFractionDigits = (value: string): number => {
-    if (!isBalanceBelow(value, "1")) {
-        return 2;
-    }
-
-    if (!isBalanceBelow(value, "0.01")) {
-        return 4;
-    }
-
-    if (!isBalanceBelow(value, "0.0001")) {
-        return 6;
-    }
-
-    return 8;
-};
-
-export const formatBalance = (
-    balance: string | number,
-    options: {
-        showCurrency?: boolean;
-        maxDecimals?: number;
-        minDecimals?: number;
-    } = {},
-): string => {
-    const { showCurrency = true, maxDecimals = 8, minDecimals = 0 } = options;
-
-    const amount: string = formatKnownBalance(balance, (value: string) => {
-        if (isBalanceBelow(value, "0.000001")) {
-            return "<0.000001";
-        }
-
-        const fractionDigits: number = Math.max(
-            minDecimals,
-            Math.min(maxDecimals, getBalanceFractionDigits(value)),
-        );
-
-        return formatDecimalAmount(value, minDecimals, fractionDigits)!;
-    });
-
-    return showCurrency ? `${amount} ${getTokenDisplayName()}` : amount;
-};
-
 const formatCompactPositiveBalance = (value: string): string => {
     if (isBalanceBelow(value, "0.0001")) {
         return "<0.0001";
@@ -247,22 +205,3 @@ export const formatBalanceCard = (
     amount: formatKnownBalance(balance, formatCardPositiveBalance),
     currency: getTokenDisplayName(),
 });
-
-const formatDashboardPositiveBalance = (value: string): string => {
-    if (isBalanceBelow(value, "0.00000001")) {
-        return "<0.00000001";
-    }
-
-    if (!isBalanceBelow(value, "1")) {
-        return formatFixedBalance(value, 4);
-    }
-
-    if (!isBalanceBelow(value, "0.01")) {
-        return formatFixedBalance(value, 6);
-    }
-
-    return formatFixedBalance(value, 8);
-};
-
-export const formatBalanceDashboard = (balance: string | number): string =>
-    `${formatKnownBalance(balance, formatDashboardPositiveBalance)} ${getTokenDisplayName()}`;

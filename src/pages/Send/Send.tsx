@@ -23,6 +23,7 @@ import {
 } from "store/WalletsStore/api";
 import {
     getActiveNetworkRevision,
+    refreshBalanceOnce,
     sendTransaction,
 } from "store/WalletsStore/thunks";
 import {
@@ -51,7 +52,7 @@ import {
 import { ModalWindow } from "components/ModalWindow";
 import { useCopyToClipboard, useWalletSessionAction } from "hooks";
 import { getGasFeeRangeLabel } from "../../constants/gas";
-import { ACCOUNT_DATA_POLLING_INTERVAL_MS } from "constants/polling";
+import { SEND_BALANCE_INTERVAL_MS } from "constants/polling";
 import {
     getAmountValidationError,
     getMaxSendableAmount,
@@ -350,12 +351,13 @@ export const Send: React.FC = () => {
     );
     const {
         currentData: currentBalance,
+        isUninitialized,
         requestId: balanceRequestId,
         isFetching,
         isError: isBalanceError,
         refetch: refetchBalance,
     } = useGetBalanceQuery(balanceArgs, {
-        pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
+        pollingInterval: SEND_BALANCE_INTERVAL_MS,
     });
 
     const balance = currentBalance ?? "0";
@@ -407,10 +409,10 @@ export const Send: React.FC = () => {
 
     useEffect(() => {
         // Invalidation can be skipped while a pre-submission query is running.
-        if (!isFetching && balanceRefreshRequest === (balanceRequestId ?? null)) {
+        if (!isUninitialized && !isFetching && balanceRefreshRequest === (balanceRequestId ?? null)) {
             void refetchBalance();
         }
-    }, [balanceRefreshRequest, balanceRequestId, isFetching, refetchBalance]);
+    }, [balanceRefreshRequest, balanceRequestId, isFetching, isUninitialized, refetchBalance]);
 
     const sendAction = useWalletSessionAction({
         walletId: pendingTransfer?.walletId ?? walletId,
@@ -931,7 +933,9 @@ export const Send: React.FC = () => {
                                             : currentBalance
                                     }
                                     loading={isFetching}
-                                    onRefresh={() => void refetchBalance()}
+                                    onRefresh={() => {
+                                        if (balanceArgs !== skipToken) void dispatch(refreshBalanceOnce(balanceArgs));
+                                    }}
                                     refreshButtonId={`refresh-balance-account-${selectedAccount.id}`}
                                     refreshAriaLabel={`Refresh balance, ${selectedAccount.name}`}
                                     compactLabel
