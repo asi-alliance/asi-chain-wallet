@@ -757,6 +757,27 @@ test.each([1, 10, 100])("only missing balances in the first six cards load with 
     for (const id of ids) expect(within(card(id)).getByTitle(new RegExp("^" + (100 + id) + " "))).toBeInTheDocument();
 });
 
+test("toggling balance precision keeps the selected account and reuses the loaded balance", async () => {
+    const { show } = observeCards();
+    const { network } = await mount(2, <Accounts />);
+    show(true, 1);
+    await advance(300);
+
+    const toggle = within(card(1)).getByRole("button", { name: /Full precision/ });
+    const compact = toggle.textContent;
+    const reads = attempts(balance);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle.title).toMatch(/^101 /);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const fraction = "0".repeat(network.nativeTokenDecimals);
+    expect(toggle.textContent).toBe(fraction ? "101." + fraction : "101");
+    fireEvent.click(toggle);
+    expect(toggle.textContent).toBe(compact);
+    expect(card(0)).toHaveAttribute("aria-current", "true");
+    expect(attempts(balance)).toBe(reads);
+});
+
 test("a card reuses zero and older balances until eviction, then subscribes again", async () => {
     const { show } = observeCards();
     const { walletService, settle } = await mount(6, <Accounts />);

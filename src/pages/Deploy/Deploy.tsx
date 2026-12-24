@@ -17,7 +17,6 @@ import {
     CardTitle,
     CardContent,
     Button,
-    Input,
 } from "components";
 import { Select } from "components/Select";
 import { ISelectOption } from "components/Select/Select";
@@ -29,6 +28,14 @@ import {
     getPhloPriceError,
     getPhloSettingsError,
 } from "utils/deployFees";
+import {
+    formatGroupedInteger,
+    parseGroupedInteger,
+} from "utils/formatNumbers";
+import { PhloInput } from "./PhloInput";
+
+const PHLO_INTEGER_ERROR =
+    "Enter a whole number using commas or spaces to group thousands.";
 
 const DeployContainer = styled.div`
     width: 100%;
@@ -181,10 +188,13 @@ export const Deploy: React.FC = () => {
         ? PHLO_TERMS_UNAVAILABLE_ERROR
         : PHLO_TERMS_LOADING_MESSAGE;
 
+    const phloLimitValue = parseGroupedInteger(phloLimit);
     const phloLimitError: string | undefined =
-        phloTerms && !isPhloTermsError
-            ? getPhloLimitError(phloLimit, phloTerms, nodeApiProfile)
-            : undefined;
+        phloLimitValue === null
+            ? PHLO_INTEGER_ERROR
+            : phloTerms && !isPhloTermsError
+                ? getPhloLimitError(phloLimitValue, phloTerms, nodeApiProfile)
+                : undefined;
 
     const getModePhloPrice = (mode: string): string =>
         mode === DeployPageMods.PRO ? proModePhloPrice : minPhloPrice;
@@ -192,17 +202,20 @@ export const Deploy: React.FC = () => {
     const getPhloPriceFieldError = (
         modePhloPrice: string,
     ): string | undefined => {
+        const phloPriceValue = parseGroupedInteger(modePhloPrice);
+        if (phloPriceValue === null) return PHLO_INTEGER_ERROR;
+
         if (isPhloTermsError) {
             return PHLO_TERMS_UNAVAILABLE_ERROR;
         }
 
         if (!phloTerms) return undefined;
 
-        return phloLimitError
-            ? getPhloPriceError(modePhloPrice, phloTerms, nodeApiProfile)
+        return phloLimitError || phloLimitValue === null
+            ? getPhloPriceError(phloPriceValue, phloTerms, nodeApiProfile)
             : getPhloSettingsError(
-                  phloLimit,
-                  modePhloPrice,
+                  phloLimitValue,
+                  phloPriceValue,
                   phloTerms,
                   nodeApiProfile,
               );
@@ -241,8 +254,8 @@ export const Deploy: React.FC = () => {
                         aria-hidden={selectedMode !== mode}
                     >
                         <ModeWidget
-                            phloLimit={phloLimit}
-                            phloPrice={getModePhloPrice(mode)}
+                            phloLimit={phloLimitValue ?? ""}
+                            phloPrice={parseGroupedInteger(getModePhloPrice(mode)) ?? ""}
                             isActive={selectedMode === mode}
                         >
                             <Card>
@@ -266,7 +279,7 @@ export const Deploy: React.FC = () => {
                                                     options={deployPageModsOptions}
                                                 />
                                             </FormGroup>
-                                            <Input
+                                            <PhloInput
                                                 id={mode === DeployPageMods.LITE ? "deploy-phlo-limit-input" : "deploy-phlo-limit-input-pro"}
                                                 className="deploy-phlo-limit-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
@@ -274,10 +287,10 @@ export const Deploy: React.FC = () => {
                                                 value={phloLimit}
                                                 error={phloLimitError}
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
-                                                type="number"
+                                                onValueChange={setPhloLimit}
+                                                autoComplete="off"
                                             />
-                                            <Input
+                                            <PhloInput
                                                 id={mode === DeployPageMods.LITE ? "deploy-phlo-price-input" : "deploy-phlo-price-input-pro"}
                                                 className="deploy-phlo-price-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
@@ -288,12 +301,10 @@ export const Deploy: React.FC = () => {
                                                 )}
                                                 helperText={
                                                     minPhloPrice
-                                                        ? `Validator minimum: ${minPhloPrice}`
+                                                        ? `Validator minimum: ${formatGroupedInteger(minPhloPrice)}`
                                                         : phloTermsMessage
                                                 }
                                                 fullWidth={isTablet}
-                                                type="text"
-                                                inputMode="numeric"
                                                 readOnly={
                                                     mode === DeployPageMods.LITE
                                                 }
@@ -301,11 +312,8 @@ export const Deploy: React.FC = () => {
                                                     !minPhloPrice ||
                                                     isChainOperationPending
                                                 }
-                                                onChange={(event) =>
-                                                    setProPhloPrice({
-                                                        phloTermsRevision,
-                                                        value: event.target.value,
-                                                    })
+                                                onValueChange={(value) =>
+                                                    setProPhloPrice({ phloTermsRevision, value })
                                                 }
                                             />
                                         </FormRow>

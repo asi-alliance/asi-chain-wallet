@@ -1,11 +1,12 @@
-import { CSSProperties, ReactElement } from "react";
-import styled from "styled-components";
+import { CSSProperties, ReactElement, useRef, useState } from "react";
+import styled, { css } from "styled-components";
 import { Button } from "components/Button";
 import { ReloadIcon } from "components/Icons";
 import {
     BALANCE_PLACEHOLDER,
     formatBalanceCard,
     formatBalanceExact,
+    formatBalanceFullAmount,
 } from "utils/balanceUtils";
 
 interface IAccountBalanceProps {
@@ -20,20 +21,45 @@ interface IAccountBalanceProps {
     style?: CSSProperties;
     refreshButtonId?: string;
     refreshAriaLabel?: string;
+    /** Supply the ASI network precision to enable the balance toggle. */
+    nativeTokenDecimals?: number;
 }
 
-const AmountBalanceCard = styled.div`
+const AmountBalanceCard = styled.div<{ $showFullPrecision: boolean }>`
     margin-bottom: 24px;
+
+    ${({ $showFullPrecision }) =>
+        $showFullPrecision &&
+        css`
+            width: 100%;
+            min-width: 0;
+            container-type: inline-size;
+        `}
 `;
 
 const AmountBalanceWrapper = styled.div`
     display: flex;
     align-items: center;
+    min-height: ${({ theme }) => theme.sizes.iconButton.large};
+`;
 
-    .amount-balance-info-wrapper {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
+// Keep the row height stable and allow either precision to scroll when needed.
+const AmountBalanceInfo = styled.div<{ $scrollable: boolean }>`
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    min-height: ${({ theme }) => theme.sizes.iconButton.large};
+
+    ${({ $scrollable }) =>
+        $scrollable &&
+        css`
+            height: ${({ theme }) => theme.sizes.iconButton.large};
+            line-height: ${({ theme }) => theme.typography.lineHeight.lg};
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: thin;
+        `}
 `;
 
 const amountColor = ({
@@ -55,14 +81,74 @@ const amountColor = ({
     return $neutralAmount ? theme.control.neutralText : theme.colors.primary;
 };
 
-const AccountBalanceBlock = styled.span<{
+const amountTextStyles = css<{
     $isSelected: boolean;
     $neutralAmount: boolean;
+    $isExpanded: boolean;
 }>`
-    font-size: ${({ theme }) => theme.typography.size.displayLarge};
-    font-weight: 700;
-    color: ${amountColor};
+    display: inline;
     margin-right: 4px;
+    /* Fit the expanded value on narrow screens. */
+    font-size: ${({ $isExpanded, theme }) =>
+        $isExpanded
+            ? `clamp(11px, 3.4vw, ${theme.typography.size.lg})`
+            : `var(--account-balance-compact-max-size, ${theme.typography.size.displayLarge})`};
+    font-weight: 700;
+    line-height: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    color: ${amountColor};
+`;
+
+const AccountBalanceAmount = styled.span<{
+    $isSelected: boolean;
+    $neutralAmount: boolean;
+    $isExpanded: boolean;
+}>`
+    ${amountTextStyles}
+    overflow-wrap: anywhere;
+`;
+
+const AccountBalanceToggle = styled.button<{
+    $isSelected: boolean;
+    $neutralAmount: boolean;
+    $isExpanded: boolean;
+}>`
+    ${amountTextStyles}
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: ${({ $isExpanded, theme }) =>
+        $isExpanded
+            ? theme.typography.lineHeight.lg
+            : `clamp(${theme.typography.lineHeight.lg}, 0.9em, ${theme.typography.lineHeight.xl})`};
+
+    ${({ $isExpanded }) =>
+        !$isExpanded &&
+        css`
+            /* Leave room for Refresh and ASI before sizing the compact amount. */
+            font-size: ${({ theme }) => `clamp(
+                ${theme.typography.size.xs},
+                calc((100cqi - ${theme.sizes.iconButton.large} - 3rem) / 6.25),
+                var(--account-balance-compact-max-size, ${theme.typography.size.displayLarge})
+            )`};
+        `}
+
+    &:hover {
+        text-decoration: underline;
+        text-decoration-thickness: 2px;
+        text-underline-offset: 4px;
+    }
+
+    &:focus-visible {
+        outline: 2px solid ${({ theme }) => theme.focusRing};
+        outline-offset: -2px;
+        border-radius: ${({ theme }) => theme.radii.xs};
+    }
 `;
 
 const AccountCurrency = styled.span<{
@@ -104,27 +190,74 @@ export const AccountBalance = ({
     style,
     refreshButtonId,
     refreshAriaLabel = "Refresh Balance",
+    nativeTokenDecimals,
 }: IAccountBalanceProps): ReactElement => {
+    const [isFullBalanceShown, setIsFullBalanceShown] = useState(false);
+    const balanceInfoRef = useRef<HTMLDivElement>(null);
+    const isBalanceLoaded = balance !== undefined;
     const { amount, currency } = formatBalanceCard(balance ?? "0");
+    const isPrecisionToggleAvailable =
+        nativeTokenDecimals !== undefined && isBalanceLoaded && amount !== BALANCE_PLACEHOLDER;
+    const expanded = isPrecisionToggleAvailable && isFullBalanceShown;
+    const displayedAmount = expanded
+        ? formatBalanceFullAmount(balance, nativeTokenDecimals)
+        : amount;
 
     return (
-        <AmountBalanceCard className="account-balance-card" style={style}>
+        <AmountBalanceCard
+            className="account-balance-card"
+            style={style}
+            $showFullPrecision={nativeTokenDecimals !== undefined}
+        >
             <AmountBalanceWrapper className="amount-balance-wrapper">
-                <div className="amount-balance-info-wrapper">
-                    <AccountBalanceBlock
-                        $isSelected={isSelected}
-                        $neutralAmount={neutralAmount}
-                        title={balance === undefined ? undefined : formatBalanceExact(balance)}
-                    >
-                        {balance === undefined ? BALANCE_PLACEHOLDER : amount}
-                    </AccountBalanceBlock>
+                <AmountBalanceInfo
+                    ref={balanceInfoRef}
+                    className="amount-balance-info-wrapper"
+                    $scrollable={isPrecisionToggleAvailable}
+                    data-expanded={expanded}
+                >
+                    {isPrecisionToggleAvailable ? (
+                        <AccountBalanceToggle
+                            type="button"
+                            $isSelected={isSelected}
+                            $neutralAmount={neutralAmount}
+                            $isExpanded={expanded}
+                            className="account-balance-amount"
+                            title={formatBalanceExact(balance)}
+                            aria-label={`${displayedAmount} ${currency}. Full precision`}
+                            aria-pressed={expanded}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                if (balanceInfoRef.current) {
+                                    balanceInfoRef.current.scrollLeft = 0;
+                                }
+                                setIsFullBalanceShown((isShown) => !isShown);
+                            }}
+                        >
+                            {displayedAmount}
+                        </AccountBalanceToggle>
+                    ) : (
+                        <AccountBalanceAmount
+                            $isSelected={isSelected}
+                            $neutralAmount={neutralAmount}
+                            $isExpanded={false}
+                            className="account-balance-amount"
+                            title={
+                                isBalanceLoaded
+                                    ? formatBalanceExact(balance)
+                                    : undefined
+                            }
+                        >
+                            {isBalanceLoaded ? amount : BALANCE_PLACEHOLDER}
+                        </AccountBalanceAmount>
+                    )}
                     <AccountCurrency
                         $isSelected={isSelected}
                         $neutralAmount={neutralAmount}
                     >
                         {currency}
                     </AccountCurrency>
-                </div>
+                </AmountBalanceInfo>
                 <Button
                     type="button"
                     id={refreshButtonId}

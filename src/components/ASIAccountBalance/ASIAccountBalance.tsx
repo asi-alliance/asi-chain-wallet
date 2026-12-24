@@ -1,6 +1,6 @@
 import { CSSProperties, ReactElement } from "react";
 import { useSelector } from "react-redux";
-import { selectSelectedNetworkRevision } from "store/WalletsStore";
+import { selectSelectedNetworkNativeTokenDecimals, selectSelectedNetworkRevision } from "store/WalletsStore";
 import { useAppDispatch } from "store/hooks";
 import { refreshBalanceOnce } from "store/WalletsStore/thunks";
 import { type IQueryOptions, useGetBalanceQuery } from "store/WalletsStore/api";
@@ -27,6 +27,7 @@ export const ASIAccountBalance = ({
     onBalanceUpdate,
 }: IASIAccountBalanceProps): ReactElement => {
     const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const nativeTokenDecimals = useSelector(selectSelectedNetworkNativeTokenDecimals);
     const dispatch = useAppDispatch();
     const args = { accountId: account.id, networkRevision };
     const { currentData, isFetching, fulfilledTimeStamp, refreshPreview } =
@@ -35,6 +36,7 @@ export const ASIAccountBalance = ({
         <AccountBalance
             isSelected={isSelected}
             neutralAmount={neutralAmount}
+            nativeTokenDecimals={nativeTokenDecimals}
             style={style}
             balance={currentData}
             updatedAt={cacheOnly || previewVisible !== undefined ? fulfilledTimeStamp : undefined}

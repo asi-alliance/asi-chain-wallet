@@ -52,6 +52,9 @@
         "styles/*": [
             "src/styles/*"
         ],
+        "utils/*": [
+            "src/utils/*"
+        ],
         "sdk": [
             "src/sdk/index.ts"
         ],
@@ -67,7 +70,6 @@
         "ajv",
         "assert",
         "buffer",
-        "@testing-library/user-event",
         "@wdio/visual-service",
         "chromedriver",
         "selenium-webdriver",

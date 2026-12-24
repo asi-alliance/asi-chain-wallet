@@ -164,6 +164,18 @@ const formatKnownBalance = (
 export const formatBalanceExact = (balance: string | number): string =>
     `${parseBalance(balance) ?? BALANCE_PLACEHOLDER} ${getTokenDisplayName()}`;
 
+export const formatBalanceFullAmount = (
+    balance: string,
+    decimals: number,
+): string => {
+    const amount = parseBalance(balance);
+    if (amount === null) return BALANCE_PLACEHOLDER;
+    if (!Number.isSafeInteger(decimals) || decimals < 0) return amount;
+
+    // Pad to the network precision without discarding significant digits.
+    return formatDecimalAmount(amount, decimals) ?? BALANCE_PLACEHOLDER;
+};
+
 const formatCompactPositiveBalance = (value: string): string => {
     if (isBalanceBelow(value, "0.0001")) {
         return "<0.0001";
