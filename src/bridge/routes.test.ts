@@ -57,6 +57,23 @@ test("keeps bridge disabled when the deployment is incomplete", () => {
     expect(bridgeConfigured).toBe(false);
 });
 
+test.each([{ nativeTokenDecimals: 8 }, { nodeApiProfile: "scala" }])(
+    "hides Bridge when the only deployment has an incompatible network %j",
+    (override) => {
+        const { testnet } = JSON.parse(testnetNetworks);
+        const { bridgeConfigured, configuredBridgeNetworkIds } = loadRoutesModule({
+            NETWORKS: JSON.stringify({ testnet: { ...testnet, ...override } }),
+            REACT_APP_ASI_CHAIN_ID: "1",
+            REACT_APP_ASI_BRIDGE_URI: "rho:id:bridge",
+            REACT_APP_SEPOLIA_BRIDGE_ADDRESS: BRIDGE_ADDRESS,
+            REACT_APP_SEPOLIA_TOKEN_ADDRESS: TOKEN_ADDRESS,
+        });
+
+        expect(bridgeConfigured).toBe(false);
+        expect(configuredBridgeNetworkIds).toEqual([]);
+    },
+);
+
 test("enables bridge when a deployment has routes", () => {
     const { bridgeConfigured, bridgeDeployments } = loadRoutesModule({
         NETWORKS: testnetNetworks,
