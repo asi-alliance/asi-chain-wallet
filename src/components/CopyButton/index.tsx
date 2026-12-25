@@ -68,6 +68,11 @@ const ThemeButton = styled.button`
         outline-offset: 4px;
         border-radius: ${({ theme }) => theme.radii.xs};
     }
+
+    &&[aria-busy="true"] {
+        opacity: 0.5;
+        cursor: progress;
+    }
 `;
 
 const COPIED_ICON_DURATION_MS: number = 3000;
@@ -100,6 +105,7 @@ const CopyButton = ({
                 className="copy-button"
                 title={isCopied ? "Copied" : title || "Copy"}
                 aria-label={isCopied ? "Copied" : title || "Copy"}
+                aria-busy={clipboard.isCopying}
                 style={buttonStyle}
                 disabled={disabled}
             >

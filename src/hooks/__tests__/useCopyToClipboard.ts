@@ -159,4 +159,90 @@ describe("useCopyToClipboard", () => {
 
         expect(result.current.result).toEqual({ value: "B", status: "copied" });
     });
+
+    it("does not queue a plain hook behind channel writes", async () => {
+        const clipboard = installClipboard();
+        const { result } = renderHook(() => ({
+            shared: useCopyToClipboard(1000, "t-plain-queue"),
+            plain: useCopyToClipboard(1000),
+        }));
+
+        act(() => result.current.shared.copy("ADDRESS"));
+        await tick();
+        act(() => result.current.plain.copy("SECRET"));
+        await tick();
+
+        expect(clipboard.calls).toEqual(["ADDRESS", "SECRET"]);
+        clipboard.pending[0].resolve();
+        clipboard.pending[1].resolve();
+        await tick();
+    });
+
+    it("ignores a second plain copy while one is in progress", async () => {
+        const clipboard = installClipboard();
+        const { result } = renderHook(() => useCopyToClipboard(1000));
+
+        act(() => result.current.copy("A"));
+        await tick();
+        act(() => result.current.copy("B"));
+        await tick();
+
+        expect(clipboard.calls).toEqual(["A"]);
+        expect(result.current.isCopying).toBe(true);
+    });
+
+    it("clears a failed status of a channel hook after a while", async () => {
+        jest.useFakeTimers();
+        const clipboard = installClipboard();
+        const { result } = renderHook(() =>
+            useCopyToClipboard(1000, "t-fail-clear"),
+        );
+
+        act(() => result.current.copy("A"));
+        await flush();
+        clipboard.pending[0].reject();
+        await flush();
+
+        expect(result.current.result?.status).toBe("failed");
+
+        await act(async () => {
+            jest.advanceTimersByTime(5000);
+        });
+
+        expect(result.current.result).toBeNull();
+    });
+
+    it("keeps a failed status of a plain hook until the next copy", async () => {
+        jest.useFakeTimers();
+        const clipboard = installClipboard();
+        const { result } = renderHook(() => useCopyToClipboard(1000));
+
+        act(() => result.current.copy("A"));
+        await flush();
+        clipboard.pending[0].reject();
+        await flush();
+        await act(async () => {
+            jest.advanceTimersByTime(60000);
+        });
+
+        expect(result.current.result?.status).toBe("failed");
+    });
+
+    it("shares the copying state between hooks of one channel", async () => {
+        const clipboard = installClipboard();
+        const { result } = renderHook(() => ({
+            button: useCopyToClipboard(1000, "t-pending"),
+            label: useCopyToClipboard(1000, "t-pending"),
+        }));
+
+        act(() => result.current.button.copy("A"));
+        await tick();
+
+        expect(result.current.label.isCopying).toBe(true);
+
+        clipboard.pending[0].resolve();
+        await tick();
+
+        expect(result.current.label.isCopying).toBe(false);
+    });
 });

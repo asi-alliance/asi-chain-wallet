@@ -359,7 +359,11 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
 
     const switcherButtonRef = useRef<HTMLButtonElement>(null);
     const clipboard = useCopyToClipboard(undefined, "copy-button");
-    const copyFeedback =
+    const copyFeedback = isOpen
+        ? null
+        : clipboard.isCopying
+        ? "copying"
+        :
         selectedAccount && clipboard.result?.value === selectedAccount.address
             ? clipboard.result.status
             : null;
@@ -526,6 +530,7 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                         $isError={copyFeedback === "failed"}
                     >
                         {copyFeedback === "copied" && "Address copied"}
+                        {copyFeedback === "copying" && "Copying..."}
                         {copyFeedback === "failed" && "Copy failed"}
                     </CopyStatus>
                 </CopyControl>
