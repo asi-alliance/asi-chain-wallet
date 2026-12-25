@@ -13,50 +13,177 @@ export interface IUseCopyToClipboard {
     copy: (value: string) => void;
 }
 
-const DEFAULT_COPIED_STATUS_DURATION_MS: number = 2000;
+interface ICopyStore {
+    result: ICopyResult | null;
+    listeners: Set<() => void>;
+    timerId: number | undefined;
+    pending: number;
+}
 
-const writeToClipboard = async (value: string): Promise<void> =>
-    navigator.clipboard.writeText(value);
+const DEFAULT_COPIED_STATUS_DURATION_MS: number = 2000;
+const FAILED_STATUS_DURATION_MS: number = 4000;
+
+const channelStores = new Map<string, ICopyStore>();
+let writeQueue: Promise<void> = Promise.resolve();
+let latestRequestId = 0;
+
+const noop = (): void => undefined;
+
+const CLIPBOARD_WRITE_TIMEOUT_MS: number = 3000;
+
+const writeToClipboard = (value: string): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+        const timerId = window.setTimeout(
+            () => reject(new Error("Clipboard write timed out")),
+            CLIPBOARD_WRITE_TIMEOUT_MS,
+        );
+
+        navigator.clipboard
+            .writeText(value)
+            .then(resolve, reject)
+            .finally(() => window.clearTimeout(timerId));
+    });
+
+const createStore = (): ICopyStore => ({
+    result: null,
+    listeners: new Set(),
+    timerId: undefined,
+    pending: 0,
+});
+
+const getStore = (channel?: string): ICopyStore => {
+    if (!channel) {
+        return createStore();
+    }
+
+    let store = channelStores.get(channel);
+
+    if (!store) {
+        store = createStore();
+        channelStores.set(channel, store);
+    }
+
+    return store;
+};
+
+const adjustPending = (store: ICopyStore, delta: number): void => {
+    store.pending += delta;
+    store.listeners.forEach((listener) => listener());
+};
+
+const publish = (
+    store: ICopyStore,
+    result: ICopyResult | null,
+    clearAfterMs: number = DEFAULT_COPIED_STATUS_DURATION_MS,
+    failedClearMs?: number,
+): void => {
+    window.clearTimeout(store.timerId);
+    store.timerId = undefined;
+    store.result = result;
+    store.listeners.forEach((listener) => listener());
+
+    if (result?.status === "copied") {
+        store.timerId = window.setTimeout(
+            () => publish(store, null),
+            clearAfterMs,
+        );
+    } else if (
+        result?.status === "failed" &&
+        failedClearMs !== undefined
+    ) {
+        store.timerId = window.setTimeout(
+            () => publish(store, null),
+            failedClearMs,
+        );
+    }
+};
 
 export const useCopyToClipboard = (
     copiedStatusDurationMs: number = DEFAULT_COPIED_STATUS_DURATION_MS,
+    channel?: string,
 ): IUseCopyToClipboard => {
-    const [result, setResult] = useState<ICopyResult | null>(null);
-    const [isCopying, setIsCopying] = useState(false);
+    const storeRef = useRef<ICopyStore | null>(null);
+
+    if (!storeRef.current) {
+        storeRef.current = getStore(channel);
+    }
+
+    const store = storeRef.current;
+    const [, rerender] = useState(0);
+    const [pendingCount, setPendingCount] = useState(0);
     const isCopyingRef = useRef(false);
 
     useEffect(() => {
-        if (result?.status !== "copied") {
-            return;
-        }
+        const listener = (): void => rerender((count) => count + 1);
 
-        const timeoutId = window.setTimeout(
-            () => setResult(null),
-            copiedStatusDurationMs,
-        );
+        store.listeners.add(listener);
 
-        return () => window.clearTimeout(timeoutId);
-    }, [result, copiedStatusDurationMs]);
+        return () => {
+            store.listeners.delete(listener);
+        };
+    }, [store]);
 
-    const copy = (value: string): void => {
+    const copyDirect = (value: string): void => {
         if (isCopyingRef.current) {
             return;
         }
 
         isCopyingRef.current = true;
-        setIsCopying(true);
-        setResult(null);
+        setPendingCount((count) => count + 1);
+        publish(store, null);
 
-        writeToClipboard(value)
+        navigator.clipboard
+            .writeText(value)
             .then(
-                () => setResult({ value, status: "copied" }),
-                () => setResult({ value, status: "failed" }),
+                () =>
+                    publish(
+                        store,
+                        { value, status: "copied" },
+                        copiedStatusDurationMs,
+                    ),
+                () => publish(store, { value, status: "failed" }),
             )
             .finally(() => {
                 isCopyingRef.current = false;
-                setIsCopying(false);
+                setPendingCount((count) => count - 1);
             });
     };
 
-    return { result, isCopying, copy };
+    const copyQueued = (value: string): void => {
+        const requestId = ++latestRequestId;
+
+        adjustPending(store, 1);
+        publish(store, null);
+
+        const task = writeQueue.then(() => writeToClipboard(value));
+
+        writeQueue = task.then(noop, noop);
+
+        task.then(
+            () => {
+                if (requestId === latestRequestId) {
+                    publish(
+                        store,
+                        { value, status: "copied" },
+                        copiedStatusDurationMs,
+                    );
+                }
+            },
+            () => {
+                if (requestId === latestRequestId) {
+                    publish(
+                        store,
+                        { value, status: "failed" },
+                        undefined,
+                        FAILED_STATUS_DURATION_MS,
+                    );
+                }
+            },
+        ).finally(() => adjustPending(store, -1));
+    };
+
+    const copy = (value: string): void =>
+        channel ? copyQueued(value) : copyDirect(value);
+
+    return { result: store.result, isCopying: pendingCount > 0 || store.pending > 0, copy };
 };

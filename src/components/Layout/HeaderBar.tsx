@@ -198,7 +198,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
                     <HeaderActions>
                         {isAuthenticated && hasWallets && (
-                            <ASIAccountSwitcher />
+                            <ASIAccountSwitcher copyable />
                         )}
                         <IconButton
                             onClick={handleThemeToggle}
