@@ -20,6 +20,7 @@ interface IASIAccountSwitcherProps {
     fullWidth?: boolean;
     listDirection?: "top" | "bottom";
     wrapperStyle?: CSSProperties;
+    copyable?: boolean;
 }
 
 export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
