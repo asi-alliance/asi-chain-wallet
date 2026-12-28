@@ -359,14 +359,17 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
 
     const switcherButtonRef = useRef<HTMLButtonElement>(null);
     const clipboard = useCopyToClipboard(undefined, "copy-button");
-    const copyFeedback = isOpen
-        ? null
-        : clipboard.isCopying
+    const copyFeedback = clipboard.isCopying
         ? "copying"
-        :
-        selectedAccount && clipboard.result?.value === selectedAccount.address
+        : selectedAccount && clipboard.result?.value === selectedAccount.address
             ? clipboard.result.status
             : null;
+
+    useEffect(() => {
+        if (copyFeedback === "failed") {
+            setIsOpen(false);
+        }
+    }, [copyFeedback]);
 
 
     useEffect(() => {
@@ -518,7 +521,7 @@ export const AccountSwitcher: React.FC<IAccountSwitcherProps> = ({
                 </Dropdown>
             )}
             {copyable && selectedAccount && (
-                <CopyControl>
+                <CopyControl onClickCapture={() => setIsOpen(false)}>
                     <CopyButton
                         dataToCopy={selectedAccount.address}
                         title="Copy address"
