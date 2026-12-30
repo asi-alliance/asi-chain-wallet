@@ -53,7 +53,7 @@ The wallet also supports Rholang deployment in Lite and Pro modes and two-way tr
 - **HD wallet model** - one wallet per Secret Recovery Phrase, with multiple accounts derived from it on demand
 - **Keyfile export and import** - export the open wallet as an encrypted keyfile, import a keyfile as a new wallet or import selected accounts from it into an existing one
 - **Private key wallets** - generate a new private key or import an existing one; either way the result is a single-account wallet that cannot derive further accounts
-- **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve
+- **Send and Receive** - address validation, QR code for the account address, QR scanning for the recipient, confirmation modal with the SDK's transfer gas reserve, `.asi` recipient names (resolved on Ethereum mainnet to the ASI Chain address of the key behind the name; names that point at a smart contract wallet are refused)
 - **Bridge** - transfer ASI in either direction between a supported ASI network and Sepolia or Base Sepolia, and track delivery in [Bridge](#bridge)
 - **Rholang deployment** - Lite mode for a single contract, Pro mode with a Monaco editor, file explorer, tabs, workspace import and export, and a console; deploys are signed with the validator minimum phlo price or a higher price set in Pro mode (see [Fees, Deploy Pricing and Node Refusals](#fees-deploy-pricing-and-node-refusals))
 - **Exact amounts** - balances, transfers and fees are exact integers in the smallest unit, up to uint256, for native tokens with up to 18 decimals
