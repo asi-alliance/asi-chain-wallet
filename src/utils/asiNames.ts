@@ -1,3 +1,4 @@
+import { walletEnv } from "config/walletEnv";
 import blakejs from "blakejs";
 import sha3 from "js-sha3";
 import { providers, utils } from "ethers";
@@ -61,7 +62,7 @@ export interface IAsiNameProvider {
 }
 
 export const createAsiNamesProvider = (
-    rpcUrl: string = process.env.REACT_APP_ASI_NAMES_RPC_URL?.trim() ||
+    rpcUrl: string = walletEnv.REACT_APP_ASI_NAMES_RPC_URL?.trim() ||
         DEFAULT_ASI_NAMES_RPC_URL,
 ): IAsiNameProvider =>
     new providers.StaticJsonRpcProvider(rpcUrl, {

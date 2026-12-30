@@ -9,11 +9,11 @@ import walletsReducer from "store/WalletsStore";
 import { walletsApi } from "store/WalletsStore/api";
 import { ThemeProvider } from "styled-components";
 import { lightTheme } from "styles/theme";
-import { AsiNameResolutionError, resolveAsiName } from "utils/asiNames";
+import { AsiNameResolutionError, resolveAsiName } from "../../../utils/asiNames";
 import { Send } from "../Send";
 
-jest.mock("utils/asiNames", () => ({
-    ...jest.requireActual("utils/asiNames"),
+jest.mock("../../../utils/asiNames", () => ({
+    ...jest.requireActual("../../../utils/asiNames"),
     resolveAsiName: jest.fn(),
 }));
 
