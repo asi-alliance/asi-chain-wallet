@@ -15,7 +15,11 @@ jest.mock("./evm", () => ({ getEvmLockStatus: jest.fn() }));
 jest.mock("./asi", () => ({ getAsiLockStatus: jest.fn() }));
 jest.mock("./api", () => ({ getBridgeDelivery: jest.fn() }));
 jest.mock("./routes", () => ({ ...jest.requireActual("./routes"), bridgeRouteById: jest.fn() }));
-jest.mock("store/hooks", () => ({ useAppDispatch: () => jest.fn() }));
+jest.mock("store/hooks", () => ({
+    useAppDispatch: () => (thunk: Function) => thunk?.(undefined, undefined, {
+        walletService: { getReadRateLimiter: () => ({}), matchesBridgeNetwork: () => false },
+    }),
+}));
 jest.mock("store/WalletsStore/thunks", () => ({ releaseAsiBridgeReservation: jest.fn() }));
 
 const route: BridgeRoute = {
@@ -222,10 +226,7 @@ test("resolves an ASI hold in the background from the original validator", async
         validatorUrl: "https://validator.example",
     };
     await saveBridgeTransfer(original, true);
-    (getAsiLockStatus as jest.Mock).mockImplementation(async (url: string) => {
-        if (url === original.validatorUrl) return { status: "source-failed", detail: "ASI deploy status: expired." };
-        throw new Error("Observer unavailable");
-    });
+    (getAsiLockStatus as jest.Mock).mockResolvedValue({ status: "source-failed", detail: "ASI deploy status: Expired." });
     (getBridgeDelivery as jest.Mock).mockResolvedValue(undefined);
     const client = new QueryClient();
     const { unmount } = renderHook(
@@ -236,6 +237,8 @@ test("resolves an ASI hold in the background from the original validator", async
         await waitFor(async () => expect((await readBridgeTransfers(sender, "public-testnet"))[0]).toMatchObject({
             status: "source-failed",
         }));
+        expect(getAsiLockStatus).toHaveBeenCalledWith(expect.anything(), original.observerUrl, original.txId,
+            undefined, undefined, original.validatorUrl);
         await expect(requireClearBridgeSource(original.sourceKey)).resolves.toBeUndefined();
     } finally {
         unmount();
@@ -266,4 +269,23 @@ test("restores a public transfer's missing GUID from its source receipt before c
         unmount();
         client.clear();
     }
+});
+
+test("the first outcome survives a late acknowledgement, competing verdict and journal reopen", async () => {
+    const { recordAsiOutcome } = jest.requireActual<typeof import("./activity")>("./activity");
+    const original = {
+        ...newBridgeTransfer(route, sender, 1n, sender, recipient, "ab".repeat(64)),
+        status: "unknown" as const, networkRevision: "first", observerUrl: "https://observer.example",
+    };
+    await saveBridgeTransfer(original, true);
+    const block = { status: "Finalized" as const, blockHash: "A" };
+    await expect(recordAsiOutcome({ ...original, networkRevision: "other" }, block)).resolves.toBeUndefined();
+    await expect(recordAsiOutcome({ ...original, txId: "other" }, block)).resolves.toBeUndefined();
+    await expect(recordAsiOutcome(original, block)).resolves.toEqual(block);
+    await updateBridgeTransfer(original, { status: "pending" });
+    await expect(recordAsiOutcome(original, { status: "Rejected" })).resolves.toEqual(block);
+    await expect(readPendingBridgeSource(original.sourceKey)).resolves.toEqual([
+        expect.objectContaining({ status: "pending", asiOutcome: block }),
+    ]);
+    await expect(requireClearBridgeSource(original.sourceKey)).rejects.toThrow(/pending source/);
 });

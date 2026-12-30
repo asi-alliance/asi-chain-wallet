@@ -127,51 +127,6 @@ export const ReceiveIcon: React.FC<IconProps> = ({
     </svg>
 );
 
-export const AccountsIcon: React.FC<IconProps> = ({
-    size = 20,
-    color = "currentColor",
-    className,
-}) => (
-    <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        className={className}
-    >
-        <path
-            d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-        <circle
-            cx="9"
-            cy="7"
-            r="4"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-        <path
-            d="M23 21v-2a4 4 0 0 0-3-3.87"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-        <path
-            d="M16 3.13a4 4 0 0 1 0 7.75"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-    </svg>
-);
-
 export const ContractIcon: React.FC<IconProps> = ({
     size = 20,
     color = "currentColor",
@@ -214,45 +169,6 @@ export const ContractIcon: React.FC<IconProps> = ({
         />
         <path
             d="M10 9H9H8"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-    </svg>
-);
-
-export const IDEIcon: React.FC<IconProps> = ({
-    size = 20,
-    color = "currentColor",
-    className,
-}) => (
-    <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        className={className}
-    >
-        <rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="2"
-            ry="2"
-            stroke={color}
-            strokeWidth="2"
-        />
-        <path
-            d="M9 9L12 12L9 15"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        />
-        <path
-            d="M13 15H17"
             stroke={color}
             strokeWidth="2"
             strokeLinecap="round"
@@ -818,33 +734,6 @@ export const ReloadIcon: React.FC<IconProps> = ({
     </svg>
 );
 
-export const LockPassIcon: React.FC<IconProps> = ({
-    size = 24,
-    color = "currentColor",
-    className,
-}) => (
-    <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className={className}
-    >
-        <g clipPath="url(#clip0_97_211)">
-            <path
-                d="M15.207 18.707L13.414 20.5L15.207 22.293L13.793 23.707L12 21.914L10.207 23.707L8.793 22.293L10.586 20.5L8.793 18.707L10.207 17.293L12 19.086L13.793 17.293L15.207 18.707ZM23.207 18.707L21.793 17.293L20 19.086L18.207 17.293L16.793 18.707L18.586 20.5L16.793 22.293L18.207 23.707L20 21.914L21.793 23.707L23.207 22.293L21.414 20.5L23.207 18.707ZM5.793 17.293L4 19.086L2.207 17.293L0.792999 18.707L2.586 20.5L0.792999 22.293L2.207 23.707L4 21.914L5.793 23.707L7.207 22.293L5.414 20.5L7.207 18.707L5.793 17.293ZM6 12V5H8V4C8 1.794 9.794 0 12 0C14.206 0 16 1.794 16 4V5H18V12C18 13.654 16.654 15 15 15H9C7.346 15 6 13.654 6 12ZM13 9H11V11H13V9ZM10 5H14V4C14 2.897 13.103 2 12 2C10.897 2 10 2.897 10 4V5Z"
-                fill={color}
-            />
-        </g>
-        <defs>
-            <clipPath id="clip0_97_211">
-                <rect width="24" height="24" fill="white" />
-            </clipPath>
-        </defs>
-    </svg>
-);
-
 export const VectorIcon: React.FC<IconProps> = ({
     size = 16,
     color = "currentColor",
@@ -1017,33 +906,6 @@ export const VisibilityIcon: React.FC<IconProps> = ({
             d="M12 6a9.77 9.77 0 0 1 8.82 5.5C19.17 14.87 15.79 17 12 17s-7.17-2.13-8.82-5.5A9.77 9.77 0 0 1 12 6m0-2C7 4 2.73 7.11 1 11.5C2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4m0 5a2.5 2.5 0 0 1 0 5a2.5 2.5 0 0 1 0-5m0-2c-2.48 0-4.5 2.02-4.5 4.5S9.52 16 12 16s4.5-2.02 4.5-4.5S14.48 7 12 7"
             fill={color}
         />
-    </svg>
-);
-
-export const ExploreIcon: React.FC<IconProps> = ({
-    size = 24,
-    color = "currentColor",
-    className,
-}) => (
-    <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className={className}
-    >
-        <g clipPath="url(#clip0_964_3412)">
-            <path
-                d="M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2ZM12 20C7.59 20 4 16.41 4 12C4 7.59 7.59 4 12 4C16.41 4 20 7.59 20 12C20 16.41 16.41 20 12 20ZM6.5 17.5L14.01 14.01L17.5 6.5L9.99 9.99L6.5 17.5ZM12 10.9C12.61 10.9 13.1 11.39 13.1 12C13.1 12.61 12.61 13.1 12 13.1C11.39 13.1 10.9 12.61 10.9 12C10.9 11.39 11.39 10.9 12 10.9Z"
-                fill={color}
-            />
-        </g>
-        <defs>
-            <clipPath id="clip0_964_3412">
-                <rect width="24" height="24" fill="white" />
-            </clipPath>
-        </defs>
     </svg>
 );
 

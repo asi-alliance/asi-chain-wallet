@@ -10,12 +10,13 @@ import {
     IDeployRequest,
     IDeployWatchCallbacks,
     IDeployWatchHandle,
-    IDeployWatchOptions,
+    IClientDeployWatchOptions,
     IImportWalletKeyfileOptions,
     IKeyfileAccountsImportResult,
     IKeyfileImportPreview,
     INetworkConfig,
     INetworkRecord,
+    INetworksState,
     INetworkUpdate,
     IReservedOperationResult,
     ISignDeployRequest,
@@ -41,12 +42,17 @@ import {
     Transaction,
     TUnsubscribe,
     TTransactionReservationRequest,
+    ValidatorClient,
+    ReadRateLimitError,
     Wallet,
 } from "@asichain/asi-wallet-sdk";
-import { asiBridgeSourceKey, BridgeTransfer, readPendingBridgeSource, withBridgeSourceLock } from "bridge/activity";
+import { clearAsiMonitors, getAsiLockMonitor } from "bridge/asiMonitor";
+import { asiBridgeSourceKey, BridgeTransfer, readPendingAsiReservations, readPendingBridgeSource, withBridgeSourceLock } from "bridge/activity";
 import { bridgeNetworkIds } from "bridge/routes";
+import { getNetworkRevision, NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
 import { toSdkNetworkConfig } from "config/networksEnv";
 import {
+    INetworksStateMeta,
     IPhloTerms,
     IUnlockedAccountMeta,
     IUnlockedWalletMeta,
@@ -55,6 +61,13 @@ import {
     TCustomNetwork,
     TCustomNetworkRecord,
 } from "types/wallet";
+
+export interface NodeStatus {
+    connected: boolean;
+    body?: unknown;
+    lastSuccessAt?: number;
+    limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
+}
 
 export class SdkWalletService {
     private client: Client | null = null;
@@ -68,6 +81,7 @@ export class SdkWalletService {
     }
 
     public attachClient(client: Client): void {
+        if (this.client && this.client !== client) clearAsiMonitors(this);
         this.client = client;
     }
 
@@ -126,6 +140,16 @@ export class SdkWalletService {
             shardId: record.config.shardId,
             nativeTokenDecimals: record.config.nativeTokenDecimals,
             isDefault: record.isDefault,
+        };
+    }
+
+    private static mapNetworksState({
+        networks,
+        selectedNetwork,
+    }: INetworksState): INetworksStateMeta {
+        return {
+            networks: networks.map(SdkWalletService.mapNetwork),
+            selectedNetwork: SdkWalletService.mapNetwork(selectedNetwork),
         };
     }
 
@@ -234,7 +258,17 @@ export class SdkWalletService {
     ): Promise<IUnlockedWalletMeta> {
         const client: Client = this.requireClient();
 
-        const wallet: Wallet = await client.openWallet(signerId, password);
+        // Restored reservations can finish before openWallet resolves. Join their
+        // active watches synchronously when the SDK publishes the reservations.
+        const pending = await readPendingAsiReservations().catch(() => []);
+        const unsubscribe = pending.length ? client.getEventBus().on(ClientEvent.RESERVATIONS_CHANGED, (wallets) => {
+            for (const { id, networkId, details } of Object.values(wallets).flat()) {
+                const item = pending.find((row) => row.reservationId === id && row.txId === details.deployId &&
+                    row.sourceKey === asiBridgeSourceKey(networkId, details.from));
+                if (item) getAsiLockMonitor(this, item, networkId).start();
+            }
+        }) : undefined;
+        const wallet: Wallet = await client.openWallet(signerId, password).finally(unsubscribe);
         const openedWalletId: string = wallet.getId();
 
         [...client.getWalletManager().getAll()].forEach(
@@ -248,10 +282,6 @@ export class SdkWalletService {
         );
 
         return SdkWalletService.mapWallet(wallet);
-    }
-
-    public getActiveSession(): IUnlockedWalletMeta | null {
-        return this.getUnlockedWallets()[0] ?? null;
     }
 
     public closeSession(): void {
@@ -315,15 +345,6 @@ export class SdkWalletService {
         return SdkWalletService.toClosedWalletMeta(publicWalletMeta);
     }
 
-    public getUnlockedWallets(): IUnlockedWalletMeta[] {
-        return (
-            this.client
-                ?.getWalletManager()
-                .getAll()
-                .map(SdkWalletService.mapWallet) ?? []
-        );
-    }
-
     public getCustomNetworks(): TCustomNetwork[] {
         return this.requireClient()
             .getNetworks()
@@ -342,6 +363,12 @@ export class SdkWalletService {
 
     public getActiveNetworkId(): NetworkId {
         return this.requireClient().getCurrentNetworkId();
+    }
+
+    public getNetworksState(): INetworksStateMeta {
+        return SdkWalletService.mapNetworksState(
+            this.requireClient().getNetworksState(),
+        );
     }
 
     public async getPhloTerms(canRefreshSession: () => boolean): Promise<IPhloTerms> {
@@ -422,26 +449,15 @@ export class SdkWalletService {
     public async addCustomNetwork(
         name: NetworkName,
         config: INetworkConfig,
-    ): Promise<TCustomNetwork> {
-        const addedNetworkRecord = (await this.requireClient().addNetwork(
-            name,
-            config,
-        )) as TCustomNetworkRecord;
-
-        return SdkWalletService.mapNetwork(addedNetworkRecord);
+    ): Promise<void> {
+        await this.requireClient().addNetwork(name, config);
     }
 
-    public async updateCustomNetwork(
+    public updateCustomNetwork(
         id: NetworkId,
         update: INetworkUpdate,
-    ): Promise<TCustomNetwork> {
-        const client = this.requireClient();
-
-        await client.updateNetwork(id, update);
-
-        return SdkWalletService.mapNetwork(
-            client.getNetwork(id) as TCustomNetworkRecord,
-        );
+    ): Promise<void> {
+        return this.requireClient().updateNetwork(id, update);
     }
 
     public async removeCustomNetwork(id: NetworkId): Promise<void> {
@@ -451,6 +467,7 @@ export class SdkWalletService {
     }
 
     public lockAll(): void {
+        clearAsiMonitors(this);
         this.requireClient().closeAllWallets();
     }
 
@@ -477,6 +494,22 @@ export class SdkWalletService {
         return this.requireClient().setNetwork(networkId);
     }
 
+    public async getNodeStatus(baseUrl: string): Promise<NodeStatus> {
+        if (!baseUrl) return { connected: false };
+        try {
+            const node = new ValidatorClient({
+                baseUrl, axiosConfig: { timeout: 5000 }, readRateLimiter: this.getReadRateLimiter(),
+            });
+            return { connected: true, body: await node.getApiStatus(), lastSuccessAt: Date.now() };
+        } catch (error) {
+            if (error instanceof ReadRateLimitError) {
+                const { retryAtMs, resumeAtMs, fromResponse } = error;
+                return { connected: false, limit: { retryAtMs, resumeAtMs, fromResponse } };
+            }
+            return { connected: false };
+        }
+    }
+
     public async getBalance(address: string): Promise<string> {
         const client = this.requireClient();
         const { nativeTokenDecimals } = client.getCurrentNetwork().config;
@@ -488,12 +521,23 @@ export class SdkWalletService {
     public async getAvailableBalance(
         walletId: string,
         accountId: string,
+        beforeRead?: (revision: string) => void,
+        schedule?: object,
     ): Promise<string> {
         const client = this.requireClient();
         const network = client.getCurrentNetwork();
+        const revision = getNetworkRevision(SdkWalletService.mapNetwork(network));
         const sourceKey = this.getBridgeSourceKey(client, network, walletId, accountId);
+        // An unresolved ASI lock can outlive its SDK reservation. The journal
+        // keeps that amount unavailable until the source outcome is known.
         const pending = sourceKey ? await readPendingBridgeSource(sourceKey) : [];
-        const atomicBalance = await this.getSpendableBalance(client, network.id, walletId, accountId, pending);
+
+        // The SDK resolves its network at call time, after the journal await.
+        if (client !== this.client || (sourceKey && revision !== getNetworkRevision(this.getActiveNetwork()))) {
+            throw new Error(NETWORK_CONFIGURATION_CHANGED_ERROR);
+        }
+        beforeRead?.(revision);
+        const atomicBalance = await this.getSpendableBalance(client, network.id, walletId, accountId, pending, schedule);
         const { nativeTokenDecimals } = network.config;
         return fromAtomicAmount(atomicBalance, nativeTokenDecimals);
     }
@@ -506,8 +550,10 @@ export class SdkWalletService {
 
     private async getSpendableBalance(
         client: Client, networkId: string, walletId: string, accountId: string, pending: BridgeTransfer[],
+        schedule?: object,
     ): Promise<bigint> {
-        const balance = await client.getAvailableBalance(walletId, accountId);
+        const options = schedule ? { background: true, schedule } : undefined;
+        const balance = await client.getAvailableBalance(walletId, accountId, options);
         if (!pending.length) return balance;
         // Count journal holds whose matching SDK reservation has already expired or settled locally.
         const sdkReservations = await client.getReservations(walletId);
@@ -572,7 +618,22 @@ export class SdkWalletService {
         request: TTransactionReservationRequest,
         password?: string,
     ): Promise<ITransactionReservation> {
-        return this.requireClient().addTransactionReservation(request, password);
+        return this.requireClient().addTransactionReservation(request, password, { deferMonitoring: true });
+    }
+
+    public startReservationMonitoring(walletId: string, reservationId: string): void {
+        this.requireClient().startReservationMonitoring(walletId, reservationId);
+    }
+
+    public getReadRateLimiter() {
+        return this.requireClient().getReadRateLimiter();
+    }
+
+    public matchesBridgeNetwork(networkId: string, item: BridgeTransfer): boolean {
+        const network = SdkWalletService.mapNetwork(this.requireClient().getNetwork(networkId));
+        return network.nodeApiProfile === "rust" && network.observerUrl === item.observerUrl &&
+            network.validatorUrl === item.validatorUrl &&
+            (!item.networkRevision || item.networkRevision === getNetworkRevision(network));
     }
 
     public removeTransactionReservation(
@@ -632,7 +693,7 @@ export class SdkWalletService {
     public watchDeploy(
         deployId: string,
         callbacks?: IDeployWatchCallbacks,
-        options?: IDeployWatchOptions,
+        options?: IClientDeployWatchOptions,
     ): IDeployWatchHandle {
         return this.requireClient().watchDeploy(deployId, callbacks, options);
     }
@@ -698,5 +759,17 @@ export class SdkWalletService {
         return this.requireClient()
             .getEventBus()
             .on(ClientEvent.NETWORK_BUSY_CHANGED, listener);
+    }
+
+    public onNetworksChanged(
+        listener: (networksState: INetworksStateMeta) => void,
+    ): TUnsubscribe {
+        return this.requireClient()
+            .getEventBus()
+            .on(
+                ClientEvent.NETWORKS_CHANGED,
+                (networksState: INetworksState) =>
+                    listener(SdkWalletService.mapNetworksState(networksState)),
+            );
     }
 }

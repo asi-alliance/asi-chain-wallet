@@ -10,6 +10,10 @@ type StoredRoute = Omit<BridgeRoute, "source" | "destination"> & {
     destination: StoredChain;
 };
 
+export type AsiOutcome =
+    | { status: "Finalized"; blockHash: string }
+    | { status: "Rejected" | "Expired" | "Failed" };
+
 export interface BridgeTransfer {
     id: string;
     owner: string;
@@ -27,11 +31,13 @@ export interface BridgeTransfer {
     status: BridgeTransferStatus;
     createdAt: number;
     detail?: string;
+    networkRevision?: string;
     observerUrl?: string;
     validatorUrl?: string;
     reservationId?: string;
     reservedAmount?: string;
     deployExpiresAfter?: number;
+    asiOutcome?: AsiOutcome;
     evmNonce?: number;
     evmStartBlock?: string;
 }
@@ -184,6 +190,14 @@ export function readPendingBridgeSource(sourceKey: string): Promise<BridgeTransf
     return transaction<BridgeTransfer[]>("readonly", (store, finish) => pendingForSource(store, sourceKey, finish), () => []);
 }
 
+export function readPendingAsiReservations(): Promise<BridgeTransfer[]> {
+    return transaction<BridgeTransfer[]>("readonly", (store, finish) => {
+        const request = store.getAll();
+        request.onsuccess = () => finish(request.result.filter((item: BridgeTransfer) =>
+            item.reservationId && !item.asiOutcome && awaitingSource(item.status) && item.status !== "prepared"));
+    }, () => []);
+}
+
 export async function saveBridgeTransfer(transfer: BridgeTransfer, exclusiveSource = false) {
     const saved = await transaction<boolean>("readwrite", (store, finish) => {
         if (!exclusiveSource) {
@@ -200,10 +214,29 @@ export async function saveBridgeTransfer(transfer: BridgeTransfer, exclusiveSour
     window.dispatchEvent(new Event(bridgeActivityEvent));
 }
 
+// The SDK can finish while the submitter is still saving its acknowledgement.
+// Store only the first verdict, independently of the UI and delivery status.
+export function recordAsiOutcome(item: BridgeTransfer, outcome: AsiOutcome): Promise<AsiOutcome | undefined> {
+    return transaction("readwrite", (store, finish) => {
+        const request = store.get(item.id);
+        request.onsuccess = () => {
+            const current = request.result as BridgeTransfer | undefined;
+            if (!current || current.txId !== item.txId || current.networkRevision !== item.networkRevision ||
+                current.validatorUrl !== item.validatorUrl || current.observerUrl !== item.observerUrl) {
+                finish(undefined);
+                return;
+            }
+            if (!current.asiOutcome) store.put({ ...current, asiOutcome: outcome });
+            finish(current.asiOutcome ?? outcome);
+        };
+    });
+}
+
 export function updateBridgeTransfer(
     transfer: BridgeTransfer,
     changes: Partial<Pick<BridgeTransfer, "status" | "txId" | "bridgeGuid" | "detail" | "destinationTx" | "reservationId">>,
     notify = true,
+    guard?: (current: BridgeTransfer) => boolean,
 ): Promise<boolean> {
     return transaction<boolean>("readwrite", (store, finish) => {
         const request = store.get(transfer.id);
@@ -212,7 +245,7 @@ export function updateBridgeTransfer(
             // A slower lookup from another tab must not overwrite a newer observation.
             if (current?.status === transfer.status && current.txId === transfer.txId &&
                 current.detail === transfer.detail && current.bridgeGuid === transfer.bridgeGuid &&
-                current.destinationTx === transfer.destinationTx) {
+                current.destinationTx === transfer.destinationTx && (!guard || guard(current))) {
                 store.put({ ...current, ...changes });
                 finish(true);
             } else {

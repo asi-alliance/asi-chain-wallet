@@ -1,5 +1,6 @@
 import type { Network } from "types/wallet";
-import type { SignedResult } from "@asichain/asi-wallet-sdk";
+import type { AsiOutcome } from "./activity";
+import { ReadRateLimitError, type ReadRateLimiter, type SignedResult } from "@asichain/asi-wallet-sdk";
 import { bridgeFetch, normalizeTxId, object } from "./api";
 import { readBridgeAmount } from "./amounts";
 import { AsiBridgeChain, isBridgeEvmAddress } from "./routes";
@@ -33,10 +34,10 @@ export interface AsiDeployTerms {
     deployLifespan?: number;
 }
 
-async function getAsiNodeStatus(base: string, chain: AsiBridgeChain, role: "validator" | "observer") {
-    const response = await bridgeFetch(nodeUrl(base, "status"));
-    if (!response.ok) throw new Error(`ASI ${role} status is unavailable.`);
-    const status = object(response.json());
+type AsiNetwork = Pick<Network, "validatorUrl" | "observerUrl" | "shardId">;
+
+function validateNodeStatus(data: unknown, chain: AsiBridgeChain, role: "validator" | "observer") {
+    const status = object(data);
     const validator = role === "validator";
     if (status?.networkId !== "ASItestnet" || typeof status.shardId !== "string" || !status.shardId.trim() ||
         (chain.shardId !== undefined && status.shardId !== chain.shardId) ||
@@ -49,18 +50,34 @@ async function getAsiNodeStatus(base: string, chain: AsiBridgeChain, role: "vali
         maxPhloLimit: status.maxPhloLimit, deployLifespan: status.deployLifespan };
 }
 
-export async function getAsiDeployTerms(
-    network: Pick<Network, "validatorUrl" | "observerUrl" | "shardId">,
-    chain: AsiBridgeChain,
-): Promise<AsiDeployTerms> {
+function checkShard(network: AsiNetwork, chain: AsiBridgeChain) {
     if (network.shardId !== undefined && chain.shardId !== undefined && network.shardId !== chain.shardId) {
         throw new Error("The ASI network and bridge are configured for different shards.");
     }
-    const deployment = chain.shardId === undefined ? { ...chain, shardId: network.shardId } : chain;
+}
+
+// Confirmation and signing always read both nodes, independent of the UI status cache.
+export async function getAsiDeployTerms(network: AsiNetwork, chain: AsiBridgeChain, limiter: ReadRateLimiter) {
+    checkShard(network, chain);
+    const read = async (base: string, role: string) => {
+        const response = await bridgeFetch(nodeUrl(base, "status"), undefined, 15_000,
+            (url, init) => limiter.runRead(url, () => fetch(url, init)));
+        if (!response.ok) throw new Error(`ASI ${role} status is unavailable.`);
+        return response.json();
+    };
     const [validator, observer] = await Promise.all([
-        getAsiNodeStatus(network.validatorUrl, deployment, "validator"),
-        getAsiNodeStatus(network.observerUrl, deployment, "observer"),
+        read(network.validatorUrl, "validator"), read(network.observerUrl, "observer"),
     ]);
+    return asiDeployTerms(network, chain, validator, observer);
+}
+
+export function asiDeployTerms(
+    network: AsiNetwork, chain: AsiBridgeChain, validatorData: unknown, observerData: unknown,
+): AsiDeployTerms {
+    checkShard(network, chain);
+    const deployment = chain.shardId === undefined ? { ...chain, shardId: network.shardId } : chain;
+    const validator = validateNodeStatus(validatorData, deployment, "validator");
+    const observer = validateNodeStatus(observerData, deployment, "observer");
     if (validator.shardId !== observer.shardId) throw new Error("ASI validator and observer report different shards.");
     const price = readBridgeAmount(validator.minPhloPrice);
     const cap = readBridgeAmount(validator.maxPhloLimit ?? DEFAULT_PHLO_LIMIT);
@@ -98,10 +115,14 @@ export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipi
 }`;
 }
 
-export type AsiSubmission = { status: "pending" | "unknown" | "source-failed"; detail?: string };
+export type AsiSubmission = {
+    status: "pending" | "unknown" | "source-failed";
+    detail?: string;
+    rateLimit?: ReadRateLimitError;
+};
 
 export async function submitAsiBridgeLock(
-    validator: string, signed: SignedResult, deployId: string,
+    validator: string, signed: SignedResult, deployId: string, limiter: ReadRateLimiter,
 ): Promise<AsiSubmission> {
     const unknown: AsiSubmission = {
         status: "unknown", detail: "ASI submission was not acknowledged. Check this deploy ID before sending again.",
@@ -109,7 +130,7 @@ export async function submitAsiBridgeLock(
     try {
         const response = await bridgeFetch(nodeUrl(validator, "deploy"), {
             method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed),
-        }, 30_000);
+        }, 30_000, (url, init) => limiter.runWrite(url, () => fetch(url, init)));
         let parsed: unknown;
         try {
             parsed = response.json();
@@ -128,13 +149,30 @@ export async function submitAsiBridgeLock(
             ? /DeployId is:\s*([a-f0-9]+)/i.exec(parsed)?.[1] ?? parsed
             : payload?.deployId ?? payload?.deploy_id;
         return normalizeTxId("asi", ack) === deployId ? { status: "pending" } : unknown;
-    } catch {
-        return unknown;
+    } catch (error) {
+        return error instanceof ReadRateLimitError ? { ...unknown, rateLimit: error } : unknown;
     }
 }
 
-async function nodeRead(base: string, path: string, options?: RequestInit) {
-    const response = await bridgeFetch(nodeUrl(base, path), options);
+export interface AsiRead {
+    limiter: ReadRateLimiter;
+    schedule: object;
+    limits?: Map<string, ReadRateLimitError>;
+    record?: (outcome: AsiOutcome) => Promise<AsiOutcome>;
+}
+
+async function nodeRead({ limiter, schedule, limits }: AsiRead, base: string, path: string, options?: RequestInit) {
+    const pause = limits?.get(base);
+    if (pause && Date.now() < pause.resumeAtMs) {
+        throw new ReadRateLimitError(pause.group, pause.retryAtMs, pause.resumeAtMs, false);
+    }
+    limits?.delete(base);
+    const response = await bridgeFetch(nodeUrl(base, path), options, 15_000,
+        (url, init) => limiter.runRead(url, () => fetch(url, init), { background: true, schedule }))
+        .catch((error) => {
+            if (error instanceof ReadRateLimitError) limits?.set(base, error);
+            throw error;
+        });
     if (response.status === 404) return;
     if (!response.ok) throw new Error("ASI observer is unavailable.");
     return object(response.json());
@@ -169,21 +207,56 @@ export function asiLockResult(data: unknown): { status: "source-confirmed" | "so
     }
 }
 
-export async function getAsiLockStatus(observer: string, deployId: string, expiresAfter?: number) {
+async function queueVerdict(read: AsiRead, validator: string, id: string) {
+    const result = await nodeRead(read, validator, `deploy-finalization-status/${id}`);
+    if (result?.state === "Rejected" || result?.state === "Expired") return { queue: result.state } as const;
+}
+
+function execution(deploy?: Record<string, unknown>): AsiOutcome | undefined {
+    if (typeof deploy?.blockHash !== "string" || !deploy.blockHash.trim()) return;
+    const status = deploy.finalizationState;
+    if (status === "Finalized") return { status, blockHash: deploy.blockHash };
+    if (status === "Failed" || status === "Expired") return { status };
+}
+
+export async function getAsiLockStatus(
+    read: AsiRead, observer: string, deployId: string, expiresAfter?: number, expectedBlock?: string, validator?: string,
+) {
     const id = encodeURIComponent(deployId);
-    const [deployResult, lifecycleResult] = await Promise.allSettled([
-        nodeRead(observer, `deploy/${id}`), nodeRead(observer, `deploy-finalization-status/${id}`),
-    ]);
+    const receipt = nodeRead(read, observer, `deploy/${id}`);
+    const lifecycleRead = nodeRead(read, observer, `deploy-finalization-status/${id}`);
+    const both = Promise.allSettled([receipt, lifecycleRead]);
+    // A queue refusal must not wait on the observer. Once the observer has
+    // finalized a block, even a slow or absent contract result belongs to it.
+    const observed = receipt.then(execution, () => undefined);
+    const queue = validator && !expectedBlock
+        ? queueVerdict(read, validator, id).catch(() => undefined) : undefined;
+    const first = queue ? await Promise.race([queue, observed]) ?? await observed ?? await queue : await observed;
+    if (first && "queue" in first) {
+        const verdict = await read.record?.({ status: first.queue });
+        if (verdict?.status === "Finalized") return;
+        return { status: "source-failed" as const, detail: `ASI deploy status: ${verdict?.status ?? first.queue}.` };
+    }
+    const [deployResult, lifecycleResult] = await both;
+    if (deployResult.status === "rejected" && lifecycleResult.status === "rejected") throw deployResult.reason;
     const deploy = deployResult.status === "fulfilled" ? deployResult.value : undefined;
     const lifecycle = lifecycleResult.status === "fulfilled" ? lifecycleResult.value : undefined;
-    const state = String(lifecycle?.state ?? deploy?.finalizationState ?? "").toLowerCase();
-    if (state === "rejected" || state === "failed" || state === "expired") {
-        return { status: "source-failed" as const, detail: `ASI deploy status: ${state}.` };
+    let outcome = first;
+    if (expectedBlock && (outcome?.status !== "Finalized" || outcome.blockHash !== expectedBlock)) return;
+    if (outcome && (
+        (lifecycle?.latest_block_hash && lifecycle.latest_block_hash !== deploy?.blockHash) ||
+        (lifecycle?.state && lifecycle.state !== outcome.status) ||
+        (outcome.status !== "Finalized" && lifecycle?.state !== outcome.status)
+    )) return;
+    if (outcome && read.record) outcome = await read.record(outcome);
+    if (outcome && outcome.status !== "Finalized") {
+        return { status: "source-failed" as const, detail: `ASI deploy status: ${outcome.status}.` };
     }
+    if (outcome && deploy?.blockHash !== outcome.blockHash) return;
     if (expiresAfter !== undefined && !deploy &&
-        (!lifecycle || (state === "pending" && !lifecycle.latest_block_hash)) &&
+        (!lifecycle || (lifecycle.state === "Pending" && !lifecycle.latest_block_hash)) &&
         deployResult.status === "fulfilled" && lifecycleResult.status === "fulfilled") {
-        const height = (await nodeRead(observer, "status"))?.lastFinalizedBlockNumber;
+        const height = (await nodeRead(read, observer, "status"))?.lastFinalizedBlockNumber;
         if (typeof height === "number" && Number.isSafeInteger(height) && height > expiresAfter) {
             return {
                 status: "source-unverified" as const,
@@ -191,17 +264,11 @@ export async function getAsiLockStatus(observer: string, deployId: string, expir
             };
         }
     }
-    if (!deploy || state !== "finalized" || typeof deploy.blockHash !== "string" ||
-        (lifecycle?.latest_block_hash && lifecycle.latest_block_hash !== deploy.blockHash)) {
-        if (deployResult.status === "rejected" && lifecycleResult.status === "rejected") {
-            throw new Error("ASI deploy status is temporarily unavailable.");
-        }
-        return;
-    }
+    if (!deploy || !outcome) return;
     if (deploy.errored === true) {
         return { status: "source-failed" as const, detail: "ASI deploy execution failed." };
     }
-    const result = asiLockResult(await nodeRead(observer, "data-at-name-by-block-hash", {
+    const result = asiLockResult(await nodeRead(read, observer, "data-at-name-by-block-hash", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             name: { UnforgDeploy: { data: deployId } }, blockHash: deploy.blockHash, usePreStateHash: false,

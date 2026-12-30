@@ -6,28 +6,6 @@ import {
     WalletTypes,
 } from "@asichain/asi-wallet-sdk";
 
-export interface Account {
-    id: string;
-    name: string;
-    address: string;
-    revAddress: string;
-    ethAddress: string;
-    publicKey: string;
-    privateKey?: string;
-    balance: string;
-    isMetamask?: boolean;
-    networkId?: string;
-    createdAt: Date;
-}
-
-export interface Deploy {
-    term: string;
-    phloLimit: number;
-    phloPrice: number;
-    validAfterBlockNumber: number;
-    timestamp: number;
-}
-
 export interface INetworkSettings {
     validatorUrl: string;
     observerUrl: string;
@@ -44,6 +22,11 @@ export interface Network extends INetworkSettings {
     id: string;
     name: string;
     isDefault: boolean;
+}
+
+export interface INetworksStateMeta {
+    networks: Network[];
+    selectedNetwork: Network;
 }
 
 export type TCustomNetworkRecord = Omit<INetworkRecord, "isDefault"> & {
@@ -71,7 +54,10 @@ export interface WalletStoreState {
     selectedAccountId: string | null;
     networks: Network[];
     selectedNetwork: Network;
-    phloTermsRevision: number;
+    networkSettingsWarning: string | null;
+    sessionRevision: number;
+    // Unlike the cache key, this changes even when switching A → B → A.
+    networkGeneration: number;
     deployWatches: Record<string, IDeployWatchState>;
     balanceRefreshRequests: Record<string, string | null | undefined>;
     isLoading: boolean;

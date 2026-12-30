@@ -180,7 +180,7 @@ export const KeyGenerator: React.FC = () => {
             <Alert tone="info">
                 Generate new keypairs or derive addresses from existing private keys.
                 The ETH address is compatible with MetaMask and all Ethereum wallets.
-                The {getAddressLabel()} is specific to the RChain network.
+                Use the {getAddressLabel()} on ASI Chain.
             </Alert>
 
             <Cards>

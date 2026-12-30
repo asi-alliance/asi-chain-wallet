@@ -1,20 +1,7 @@
 import React, { useMemo } from "react";
 import { useSelector } from "react-redux";
 import styled from "styled-components";
-import { RootState } from "store";
-import {
-    selectAccounts,
-    selectIsAccountUnlocked,
-    selectSelectedAccount,
-    selectSelectedNetworkRevision,
-} from "store/WalletsStore";
-import {
-    IAccountQueryArgs,
-    IHistoryQueryArgs,
-    useGetBalanceQuery,
-    useGetTransactionHistoryQuery,
-} from "store/WalletsStore/api";
-import { skipToken } from "@reduxjs/toolkit/query/react";
+import { selectAccounts, selectSelectedAccount } from "store/WalletsStore";
 import {
     Button,
     Card,
@@ -27,7 +14,7 @@ import { useNavigate } from "react-router-dom";
 import { AccountCard } from "components/AccountCard";
 import { buildUrlWithParams } from "utils/navigationUtils";
 import { HistoryIcon, ReceiveIcon, SendIcon } from "components/Icons";
-import { ACCOUNT_DATA_POLLING_INTERVAL_MS } from "constants/polling";
+import { DASHBOARD_BALANCE_INTERVAL_MS } from "constants/polling";
 import { useScreen } from "hooks";
 import { AccountSelector } from "components/AccountSelector";
 
@@ -93,37 +80,8 @@ export const Dashboard: React.FC = () => {
     const navigate = useNavigate();
     const selectedAccount = useSelector(selectSelectedAccount);
     const accounts = useSelector(selectAccounts);
-    const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const isAccountUnlocked = useSelector((state: RootState) =>
-        selectedAccount
-            ? selectIsAccountUnlocked(state, selectedAccount.id)
-            : false,
-    );
-
     // isLaptop is true at mobile widths (≤768px); View All is desktop-only (Current p26/p27).
     const { isLaptop } = useScreen();
-
-    const balanceArgs: IAccountQueryArgs | typeof skipToken =
-        selectedAccount && isAccountUnlocked
-            ? { accountId: selectedAccount.id, networkRevision }
-            : skipToken;
-
-    const historyArgs: IHistoryQueryArgs | typeof skipToken =
-        selectedAccount && isAccountUnlocked
-            ? {
-                  accountId: selectedAccount.id,
-                  networkRevision,
-                  source: "all",
-              }
-            : skipToken;
-
-    // Keep balance/history caches warm for Wallet and Transactions.
-    useGetBalanceQuery(balanceArgs, {
-        pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
-    });
-    useGetTransactionHistoryQuery(historyArgs, {
-        pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
-    });
 
     const accountIdForActions = useMemo(
         () => selectedAccount?.id ?? accounts[0]?.id,
@@ -171,7 +129,11 @@ export const Dashboard: React.FC = () => {
         <div>
             <VisuallyHidden as="h1">Wallet</VisuallyHidden>
             <DashboardContainer>
-                <CustomAccountCard account={selectedAccount} fullMode={false} />
+                <CustomAccountCard
+                    account={selectedAccount}
+                    fullMode={false}
+                    pollingInterval={DASHBOARD_BALANCE_INTERVAL_MS}
+                />
                 <Card>
                     <CardContent>
                         <ContentHeader>

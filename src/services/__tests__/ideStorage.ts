@@ -45,7 +45,31 @@ describe("IDEStorageService examples", () => {
       "token-metadata.rho",
       "registry.rho",
     ]);
-    expect(storage.get(VERSION_KEY)).toBe("1.3");
+    expect(storage.get(VERSION_KEY)).toBe("1.4");
+  });
+
+  it("updates only the original hello example without restoring deleted files", () => {
+    const original = {
+      ...userFile,
+      id: "hello-rho",
+      name: "hello.rho",
+      folderId: "examples-folder",
+      modified: false,
+      content: `new stdout(\`rho:io:stdout\`), deployerId(\`rho:rchain:deployerId\`) in {
+  stdout!("Hello from ASI Wallet!") |
+  deployerId!("Deploy successful")
+}`,
+    };
+    const copy = { ...original, id: "user-copy" };
+    storage.set(FILES_KEY, JSON.stringify([original, copy]));
+    storage.set(VERSION_KEY, "1.3");
+
+    const items = IDEStorageService.loadFiles();
+    expect(items).toEqual([
+      { ...original, content: 'new stdout(`rho:io:stdout`) in {\n  stdout!("Hello from ASI Wallet!")\n}' },
+      copy,
+    ]);
+    expect(IDEStorageService.loadFiles()).toEqual(items);
   });
 
   it("keeps user files and adds the new examples on a version change", () => {
@@ -58,7 +82,7 @@ describe("IDEStorageService examples", () => {
       fileItems(items).find((item) => item.id === "user-file-1")?.content,
     ).toBe("new x in { x!(1) }");
     expect(exampleNames(items)).toContain("counter.rho");
-    expect(storage.get(VERSION_KEY)).toBe("1.3");
+    expect(storage.get(VERSION_KEY)).toBe("1.4");
   });
 
   it.each(["1.2", undefined])("retries a failed migration from version %s", (version) => {
@@ -76,7 +100,7 @@ describe("IDEStorageService examples", () => {
       expect(storage.get(FILES_KEY)).toBe(savedFiles);
       expect(storage.get(VERSION_KEY)).toBe(version);
       expect(IDEStorageService.loadFiles()).toContainEqual(userFile);
-      expect(storage.get(VERSION_KEY)).toBe("1.3");
+      expect(storage.get(VERSION_KEY)).toBe("1.4");
     } finally {
       logError.mockRestore();
     }
@@ -100,8 +124,8 @@ describe("IDEStorageService examples", () => {
     expect(fileItems(items).find((item) => item.name === "hash.rho")?.folderId).toBe(folder.id);
   });
 
-  it.each([undefined, "1.3"])("imports a backup with examples version %s", async (examplesVersion) => {
-    storage.set(VERSION_KEY, "1.3");
+  it.each([undefined, "1.3", "1.4"])("imports a backup with examples version %s", async (examplesVersion) => {
+    storage.set(VERSION_KEY, "1.4");
     const backup = { version: "1.0", examplesVersion, files: [userFile], folders: [] };
     const imported = await IDEStorageService.importWorkspace(
       new File([JSON.stringify(backup)], "workspace.json"),
@@ -111,14 +135,14 @@ describe("IDEStorageService examples", () => {
     expect(exampleNames(imported)).toHaveLength(examplesVersion ? 0 : 6);
   });
 
-  it("does not overwrite an edited example", () => {
+  it.each([true, false])("preserves edited examples with modified=%s", (modified) => {
     const editedHello: IDEFile = {
       id: "hello-rho",
       name: "hello.rho",
       content: "// my version",
       folderId: "examples-folder",
       type: "file",
-      modified: true,
+      modified,
       createdAt: new Date("2026-11-01T10:00:00.000Z"),
       updatedAt: new Date("2026-11-01T10:00:00.000Z"),
     };

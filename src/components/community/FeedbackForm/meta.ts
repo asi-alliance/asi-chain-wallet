@@ -1,5 +1,6 @@
+import { walletEnv } from "config/walletEnv";
 const endpoints = {
-    FEEDBACK: process.env.REACT_APP_FEEDBACK_FORM_URL ?? "",
+    FEEDBACK: walletEnv.REACT_APP_FEEDBACK_FORM_URL ?? "",
 };
 
 const FEEDBACK_FORM_SOURCE = "ASI_CHAIN_WALLET";

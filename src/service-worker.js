@@ -1,13 +1,9 @@
 /* eslint-disable no-restricted-globals */
 
-const CACHE_NAME = 'asi-wallet-v2.1.0-static';
-const urlsToCache = [
-  '/',
-  '/static/css/main.css',
-  '/static/js/bundle.js',
-  '/manifest.json',
-  '/favicon.ico'
-];
+const CACHE_NAME = 'asi-wallet-static-' + self.__SW_BUILD_ID;
+const urlsToCache = self.__SW_PRECACHE_URLS;
+
+const precacheUrls = new Set(urlsToCache.map(path => new URL(path, self.registration.scope).href));
 
 // Install event - cache resources
 self.addEventListener('install', event => {
@@ -27,7 +23,7 @@ self.addEventListener('activate', event => {
     caches.keys().then(cacheNames => {
       return Promise.all(
         cacheNames.map(cacheName => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName.startsWith('asi-wallet-') && cacheName !== CACHE_NAME) {
             console.log('Deleting old cache:', cacheName);
             return caches.delete(cacheName);
           }
@@ -37,10 +33,22 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Fetch event - serve from cache, fallback to network
 self.addEventListener('fetch', event => {
   // Skip cross-origin requests
-  if (!event.request.url.startsWith(self.location.origin)) {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
+      (event.request.mode !== 'navigate' && !precacheUrls.has(url.href) &&
+       !url.pathname.startsWith(new URL('assets/', self.registration.scope).pathname))) {
+    return;
+  }
+
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' }).catch(async () => {
+        const fallback = await caches.match(self.registration.scope, { cacheName: CACHE_NAME });
+        return fallback || Response.error();
+      })
+    );
     return;
   }
 
@@ -71,12 +79,6 @@ self.addEventListener('fetch', event => {
 
           return response;
         });
-      })
-      .catch(() => {
-        // Offline fallback for navigation requests
-        if (event.request.mode === 'navigate') {
-          return caches.match('/');
-        }
       })
   );
 });

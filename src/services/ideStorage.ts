@@ -1,5 +1,7 @@
 // IDE Storage Service for managing Rholang files and folders
 
+import { HELLO_CONTRACT } from "constants/helloContract";
+
 export interface IDEFile {
   id: string;
   name: string;
@@ -25,11 +27,16 @@ export type IDEItem = IDEFile | IDEFolder;
 const EXAMPLES_FOLDER_ID = 'examples-folder';
 const CONTRACTS_FOLDER_ID = 'contracts-folder';
 
+const LEGACY_HELLO_CONTRACT = `new stdout(\`rho:io:stdout\`), deployerId(\`rho:rchain:deployerId\`) in {
+  stdout!("Hello from ASI Wallet!") |
+  deployerId!("Deploy successful")
+}`;
+
 class IDEStorageService {
   private static readonly STORAGE_KEY = 'asi_wallet_ide_files';
   private static readonly WORKSPACE_KEY = 'asi_wallet_ide_workspace';
   private static readonly EXAMPLES_VERSION_KEY = 'asi_wallet_ide_files_version';
-  private static readonly EXAMPLES_VERSION = '1.3'; // Increment when examples change
+  private static readonly EXAMPLES_VERSION = '1.4'; // Increment when examples change
 
   static saveFiles(files: IDEItem[]): boolean {
     try {
@@ -82,13 +89,24 @@ class IDEStorageService {
         return parsed;
       }
 
-      // Keep the user workspace and only add the bundled examples it lacks.
-      const merged = this.addMissingDefaultItems(parsed);
+      const merged = this.migrateExamples(parsed, versionStored);
       return this.saveMigratedFiles(merged) ? merged : parsed;
     } catch (error) {
       console.error('Error loading IDE files:', error);
       return this.getDefaultFiles();
     }
+  }
+
+  private static migrateExamples(items: IDEItem[], version?: string | null): IDEItem[] {
+    const updated = items.map((item) =>
+      item.type === 'file' && item.id === 'hello-rho' && item.name === 'hello.rho'
+        && !item.modified && item.content === LEGACY_HELLO_CONTRACT
+        ? { ...item, content: HELLO_CONTRACT }
+        : item,
+    );
+
+    // Version 1.3 already had the full set. Respect any examples the user deleted.
+    return version === '1.3' ? updated : this.addMissingDefaultItems(updated);
   }
 
   private static addMissingDefaultItems(items: IDEItem[]): IDEItem[] {
@@ -142,10 +160,7 @@ class IDEStorageService {
       {
         id: 'hello-rho',
         name: 'hello.rho',
-        content: `new stdout(\`rho:io:stdout\`), deployerId(\`rho:rchain:deployerId\`) in {
-  stdout!("Hello from ASI Wallet!") |
-  deployerId!("Deploy successful")
-}`,
+        content: HELLO_CONTRACT,
         folderId: EXAMPLES_FOLDER_ID,
         type: 'file',
         modified: false,
@@ -366,7 +381,7 @@ new return, insert(\`rho:registry:insertArbitrary\`) in {
           
           resolve(workspace.examplesVersion === this.EXAMPLES_VERSION
             ? items
-            : this.addMissingDefaultItems(items));
+            : this.migrateExamples(items, workspace.examplesVersion));
         } catch (error) {
           reject(new Error('Failed to parse workspace file'));
         }

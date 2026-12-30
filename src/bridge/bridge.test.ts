@@ -3,7 +3,7 @@ import { getApiRoute, getBridgeDelivery, loadBridgeConfig, matchBridgeMessage, v
 import { asiLockResult, buildAsiBridgeLock, getAsiDeployTerms, getAsiLockStatus, submitAsiBridgeLock } from "./asi";
 import { asiNetworkMatches } from "./routes";
 import type { AsiBridgeChain, BridgeRoute, EvmBridgeChain } from "./routes";
-import type { SignedResult } from "@asichain/asi-wallet-sdk";
+import { ReadRateLimiter, type SignedResult } from "@asichain/asi-wallet-sdk";
 import { parseNetworksEnv } from "config/networksEnv";
 
 const asi: AsiBridgeChain = {
@@ -28,6 +28,8 @@ const response = (body: unknown, status = 200) => ({
     ok: status >= 200 && status < 300,
 });
 const fetchMock = jest.fn();
+const limiter = new ReadRateLimiter();
+const read = { limiter, schedule: {} };
 const originalFetch = global.fetch;
 beforeEach(() => { global.fetch = fetchMock; fetchMock.mockReset(); });
 afterEach(() => { global.fetch = originalFetch; });
@@ -203,13 +205,13 @@ function serveAsiNodes(validatorPrice: string, observerPrice = validatorPrice,
 
 test("takes the fee from the correct network and builds a Native18 lock with a numeric minimum", async () => {
     serveAsiNodes("100000000000");
-    await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toEqual({
+    await expect(getAsiDeployTerms(asiNodes, asi, limiter)).resolves.toEqual({
         shardId: "root", price: 100_000_000_000n, limit: 20_000_000, fee: 2_000_000_000_000_000_000n,
     });
     serveAsiNodes("1");
     await expect(getAsiDeployTerms(asiNodes, {
         ...asi, label: "ASI Internal Dev", networkId: "internal-dev", minPhloPrice: 1n,
-    })).resolves.toEqual({ shardId: "root", price: 1n, limit: 20_000_000, fee: 20_000_000n });
+    }, limiter)).resolves.toEqual({ shardId: "root", price: 1n, limit: 20_000_000, fee: 20_000_000n });
     const term = buildAsiBridgeLock(asi, 1n, evm.token, evm.routeId);
     expect(term).toContain('@(_, Bridge) <- bridgeCh');
     expect(term).toContain('@Bridge!("lockWithMinimum"');
@@ -220,46 +222,46 @@ test("takes the fee from the correct network and builds a Native18 lock with a n
 test("discovers a named shard from both nodes and enforces an optional route pin", async () => {
     const route = { ...asi, shardId: undefined };
     serveAsiNodes("100000000000", "100000000000", "named");
-    await expect(getAsiDeployTerms(asiNodes, route)).resolves.toMatchObject({ shardId: "named" });
-    await expect(getAsiDeployTerms(asiNodes, asi)).rejects.toThrow(/bridge deployment/);
+    await expect(getAsiDeployTerms(asiNodes, route, limiter)).resolves.toMatchObject({ shardId: "named" });
+    await expect(getAsiDeployTerms(asiNodes, asi, limiter)).rejects.toThrow(/bridge deployment/);
     serveAsiNodes("100000000000", "100000000000", "named", "other");
-    await expect(getAsiDeployTerms(asiNodes, route)).rejects.toThrow(/different shards/);
+    await expect(getAsiDeployTerms(asiNodes, route, limiter)).rejects.toThrow(/different shards/);
 });
 
 test("checks the wallet's configured shard alongside the bridge shard", async () => {
     const network = { ...asiNodes, shardId: "named" };
-    await expect(getAsiDeployTerms(network, asi)).rejects.toThrow(/configured for different shards/);
+    await expect(getAsiDeployTerms(network, asi, limiter)).rejects.toThrow(/configured for different shards/);
     expect(fetchMock).not.toHaveBeenCalled();
     const route = { ...asi, shardId: undefined };
     serveAsiNodes("100000000000");
-    await expect(getAsiDeployTerms(network, route)).rejects.toThrow(/bridge deployment/);
+    await expect(getAsiDeployTerms(network, route, limiter)).rejects.toThrow(/bridge deployment/);
 });
 
 test("bounds a large validator limit before converting it to a number", async () => {
     serveAsiNodes("100000000000", undefined, "root", "root", "9007199254740993");
-    await expect(getAsiDeployTerms(asiNodes, asi)).resolves.toMatchObject({ limit: 5_000_000_000 });
+    await expect(getAsiDeployTerms(asiNodes, asi, limiter)).resolves.toMatchObject({ limit: 5_000_000_000 });
 });
 
 test("rejects a validator or observer from the other deployment despite identical network IDs", async () => {
     serveAsiNodes("1", "100000000000");
-    await expect(getAsiDeployTerms(asiNodes, asi)).rejects.toThrow(/validator.*ASI Testnet/);
+    await expect(getAsiDeployTerms(asiNodes, asi, limiter)).rejects.toThrow(/validator.*ASI Testnet/);
     await expect(getAsiDeployTerms(asiNodes, {
         ...asi, label: "ASI Internal Dev", networkId: "internal-dev", minPhloPrice: 1n,
-    })).rejects.toThrow(/observer.*ASI Internal Dev/);
+    }, limiter)).rejects.toThrow(/observer.*ASI Internal Dev/);
 });
 
 test("distinguishes a refused ASI deploy from an ambiguous outcome and does not retry", async () => {
     const signed = { signature: asiDeployId } as SignedResult;
     fetchMock.mockResolvedValueOnce(response({ error: "deploy_queue_full" }, 503));
-    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId)).resolves.toMatchObject({
+    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId, limiter)).resolves.toMatchObject({
         status: "source-failed",
     });
     fetchMock.mockRejectedValueOnce(new Error("client deadline"));
-    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId)).resolves.toMatchObject({
+    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId, limiter)).resolves.toMatchObject({
         status: "unknown",
     });
     fetchMock.mockResolvedValueOnce(response("wrong deploy id"));
-    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId)).resolves.toMatchObject({
+    await expect(submitAsiBridgeLock("https://validator.example", signed, asiDeployId, limiter)).resolves.toMatchObject({
         status: "unknown",
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -270,7 +272,7 @@ test("requires finality and a successful ASI contract result before confirming a
         if (url.includes("deploy-finalization-status")) return response({ state: "Pending" });
         return response({ blockHash: "abc", finalizationState: "Pending" });
     });
-    await expect(getAsiLockStatus("https://observer.example", asiDeployId)).resolves.toBeUndefined();
+    await expect(getAsiLockStatus(read, "https://observer.example", asiDeployId)).resolves.toBeUndefined();
 
     const ok = { expr: [{ ExprMap: { data: {
         status: { ExprString: { data: "ok" } },
@@ -283,7 +285,7 @@ test("requires finality and a successful ASI contract result before confirming a
         if (url.includes("data-at-name-by-block-hash")) return response(ok);
         return response({ blockHash: "abc", finalizationState: "Finalized", errored: false });
     });
-    await expect(getAsiLockStatus("https://observer.example", asiDeployId)).resolves.toEqual({
+    await expect(getAsiLockStatus(read, "https://observer.example", asiDeployId)).resolves.toEqual({
         status: "source-confirmed", bridgeGuid: guid,
     });
     expect(asiLockResult({ exprs: [] })).toBeUndefined();
@@ -296,9 +298,9 @@ test("reports an unverified ASI outcome only after the observer finalized beyond
         if (url.includes("deploy-finalization-status")) return response({ state: "Pending" });
         return response({}, 404);
     });
-    await expect(getAsiLockStatus("https://observer.example", asiDeployId, 400)).resolves.toBeUndefined();
+    await expect(getAsiLockStatus(read, "https://observer.example", asiDeployId, 400)).resolves.toBeUndefined();
     height += 1;
-    await expect(getAsiLockStatus("https://observer.example", asiDeployId, 400)).resolves.toMatchObject({
+    await expect(getAsiLockStatus(read, "https://observer.example", asiDeployId, 400)).resolves.toMatchObject({
         status: "source-unverified",
     });
 });
@@ -447,4 +449,107 @@ test("does not reuse a public API configuration or delivery lookup for Internal 
         .mockResolvedValue(response({ success: true, data: [] }));
     await expect(getBridgeDelivery(internal, evmHash, guid)).resolves.toBeUndefined();
     expect(fetchMock.mock.calls[1][0]).toBe(`/internal-bridge-api/api/v2/messages/${guid}`);
+});
+
+test("POST 429 is ambiguous and pauses validator reads without retrying the submission", async () => {
+    const shared = new ReadRateLimiter();
+    const signed = { signature: asiDeployId } as SignedResult;
+    fetchMock.mockResolvedValueOnce({ ...response({}, 429), headers: { "Retry-After": "60" } });
+    await expect(submitAsiBridgeLock(asiNodes.validatorUrl, signed, asiDeployId, shared))
+        .resolves.toMatchObject({ status: "unknown", rateLimit: {
+            fromResponse: true, retryAtMs: expect.any(Number), resumeAtMs: expect.any(Number),
+        } });
+    serveAsiNodes("100000000000");
+    await expect(getAsiDeployTerms(asiNodes, asi, shared)).rejects.toMatchObject({ fromResponse: false });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        asiNodes.validatorUrl + "/api/deploy", asiNodes.observerUrl + "/api/status",
+    ]);
+});
+
+test.each([
+    ["other block", "other", false, "ok", undefined],
+    ["execution error", "abc", true, "ok", "source-failed"],
+    ["contract error", "abc", false, "error", "source-failed"],
+    ["missing result", "abc", false, "unknown", "source-unverified"],
+    ["success without GUID", "abc", false, "ok", "source-confirmed"],
+] as const)("checks the observer receipt after SDK finalization: %s", async (_, blockHash, errored, status, expected) => {
+    fetchMock.mockImplementation(async (url: string) => {
+        if (url.includes("deploy-finalization-status")) return response({ state: "Finalized", latest_block_hash: blockHash });
+        if (url.includes("data-at-name")) return response({ expr: [{ ExprMap: { data: {
+            status: { ExprString: { data: status } },
+        } } }] });
+        return response({ blockHash, finalizationState: "Finalized", errored });
+    });
+    const receipt = await getAsiLockStatus(read, asiNodes.observerUrl, asiDeployId, undefined, "abc");
+    expect(receipt?.status).toBe(expected);
+    expect(fetchMock).toHaveBeenCalledTimes(errored || blockHash !== "abc" ? 2 : 3);
+});
+
+test.each(["Finalized", "Failed", "Expired"])("conflicting observer blocks cannot commit %s", async (finalizationState) => {
+    fetchMock.mockImplementation(async (url: string) => url.includes("/deploy/")
+        ? response({ finalizationState, blockHash: "A" }) : response({ state: "Finalized", latest_block_hash: "B" }));
+    const record = jest.fn(async (outcome) => outcome);
+    await expect(getAsiLockStatus({ ...read, record }, asiNodes.observerUrl, asiDeployId)).resolves.toBeUndefined();
+    expect(record).not.toHaveBeenCalled();
+});
+
+test.each(["Rejected", "Expired"])("first validator %s settles despite a slow observer", async (state) => {
+    let finish!: () => void;
+    const slow = new Promise((resolve) => {
+        finish = () => resolve(response({ blockHash: "block", finalizationState: "Finalized" }));
+    });
+    fetchMock.mockImplementation((url: string) => url.startsWith(asiNodes.validatorUrl)
+        ? Promise.resolve(response({ state })) : slow);
+    const record = jest.fn(async (outcome) => outcome);
+    try {
+        await expect(getAsiLockStatus({ ...read, record }, asiNodes.observerUrl, asiDeployId,
+            undefined, undefined, asiNodes.validatorUrl)).resolves.toMatchObject({ status: "source-failed" });
+    } finally {
+        finish();
+    }
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith({ status: state });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test("fallback preserves the actual 429 and local pause, keeping the other host available", async () => {
+    jest.useFakeTimers();
+    try {
+        const limits = new Map();
+        const fallback = { limiter: new ReadRateLimiter(), schedule: {}, limits };
+        const check = () => getAsiLockStatus(fallback,
+            asiNodes.observerUrl, asiDeployId, undefined, undefined, asiNodes.validatorUrl);
+        fetchMock.mockImplementation(async (url: string) => url.startsWith(asiNodes.observerUrl)
+            ? { ...response({}, 429), headers: { "retry-after": "60" } } : response({ state: "Pending" }));
+        await expect(check()).rejects.toMatchObject({ fromResponse: true });
+        const pause = limits.get(asiNodes.observerUrl);
+        expect(pause.retryAtMs).toBe(Date.now() + 60_000);
+        jest.advanceTimersByTime(30_000);
+        await expect(check()).rejects.toMatchObject({ fromResponse: false, resumeAtMs: pause.resumeAtMs });
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        fetchMock.mockResolvedValue(response({ state: "Pending" }));
+        jest.advanceTimersByTime(31_000);
+        await expect(check()).resolves.toBeUndefined();
+        expect(fetchMock).toHaveBeenCalledTimes(7);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test("R4 fallback should not persist Failed when the lifecycle reports Finalized in the same block", async () => {
+    fetchMock.mockImplementation(async (url: string) => url.includes("/deploy/")
+        ? response({ finalizationState: "Failed", blockHash: "A" })
+        : response({ state: "Finalized", latest_block_hash: "A" }));
+    const record = jest.fn(async (outcome) => outcome);
+    const result = await getAsiLockStatus({ ...read, record }, asiNodes.observerUrl, asiDeployId);
+    expect({ result, recorded: record.mock.calls }).toEqual({ result: undefined, recorded: [] });
+});
+
+test("R4 fallback should not pin a block when the lifecycle still says Pending", async () => {
+    fetchMock.mockImplementation(async (url: string) => url.includes("/deploy/")
+        ? response({ finalizationState: "Finalized", blockHash: "A" })
+        : response({ state: "Pending", latest_block_hash: "A" }));
+    const record = jest.fn(async (outcome) => outcome);
+    await getAsiLockStatus({ ...read, record }, asiNodes.observerUrl, asiDeployId);
+    expect(record).not.toHaveBeenCalled();
 });
