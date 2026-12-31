@@ -43,6 +43,7 @@ import {
     INetworkUpdate,
     NetworkId,
     NetworkName,
+    Protocol7Result,
     toExactAtomicAmount,
     getErrorMessage,
     IKeyfileImportPreview,
@@ -538,7 +539,7 @@ export const removeCustomNetwork = createAppAsyncThunk<
 );
 
 export const sendTransaction = createAppAsyncThunk<
-    { deployId: string },
+    { deployId: string; native?: Protocol7Result },
     ITransferPayload,
     { rejectValue: IWalletActionError }
 >(
@@ -567,7 +568,7 @@ export const sendTransaction = createAppAsyncThunk<
             accountId,
             networkRevision: selectSelectedNetworkRevision(getState()),
         };
-        let submission: IReservedOperationResult;
+        let submission: IReservedOperationResult | Protocol7Result;
 
         try {
             submission = await walletService.transfer(
@@ -581,6 +582,11 @@ export const sendTransaction = createAppAsyncThunk<
             );
         } catch (error) {
             return rejectWithValue(toWalletActionError(error));
+        }
+
+        // Native transfers have a durable ID and use read-only reconciliation on the Send page.
+        if (!("subscribe" in submission)) {
+            return { deployId: submission.deployId, native: submission };
         }
 
         const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());

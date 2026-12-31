@@ -3,6 +3,7 @@ import {
     INetworkEndpoints,
     INetworkServiceUrls,
     isNativeTokenDecimals,
+    isPhloPrice,
     isNodeApiProfile,
     isSameNetworkConfig,
     MAX_NATIVE_TOKEN_DECIMALS,
@@ -10,9 +11,9 @@ import {
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
 import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
-import type { INetworkSettings, Network } from "../types/wallet";
+import type { INetworkSettings, IProtocol7Settings, Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
-import { readBridgeApiBase } from "./bridgeUrls";
+import { readBridgeApiBase, readHttpUrl } from "./bridgeUrls";
 
 type TNetworkEnvEntry = Record<string, unknown>;
 
@@ -179,6 +180,29 @@ const readNativeTokenDecimals = (
     return decimals;
 };
 
+const readProtocol7 = (entry: TNetworkEnvEntry): IProtocol7Settings | null => {
+    if (!isNotEmptyPlainObject(entry.protocol7)) return null;
+    const { networkId, genesisHash, phloPrice = "1", phloLimit = 20_000 } = entry.protocol7;
+
+    if (
+        entry.nodeApiProfile !== "rust" || entry.nativeTokenDecimals !== 18 ||
+        typeof entry.shardId !== "string" || !entry.shardId.trim() ||
+        typeof networkId !== "string" || !networkId.trim() ||
+        typeof genesisHash !== "string" || !/^[a-f0-9]{64}$/i.test(genesisHash) ||
+        typeof phloPrice !== "string" || !/^[1-9]\d*$/.test(phloPrice) || !isPhloPrice(phloPrice) ||
+        typeof phloLimit !== "number" || !Number.isSafeInteger(phloLimit) || phloLimit < 1 ||
+        BigInt(phloPrice) * BigInt(phloLimit) >= (1n << 64n)
+    ) return null;
+
+    return { networkId: networkId.trim(), genesisHash: genesisHash.toLowerCase(), phloPrice, phloLimit };
+};
+
+const isProtocol7Endpoint = (url: string): boolean => {
+    if (!readHttpUrl(url)) return false;
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+};
+
 export const toSdkNetworkConfig = (
     network: INetworkSettings,
 ): INetworkConfig => ({
@@ -310,6 +334,18 @@ export const parseNetworksEnv = (
             issues,
         );
 
+        const observerUrl = readNetworkUrl(entry, "ReadOnlyURL", networkId, issues);
+        const protocol7 = readProtocol7(entry);
+        if (entry.protocol7 !== undefined &&
+            (!protocol7 || !isProtocol7Endpoint(validatorUrl) || !isProtocol7Endpoint(observerUrl))) {
+            issues.push({
+                level: "error",
+                networkId,
+                message: "Invalid Protocol 7 configuration. Check Rust endpoints, 18 decimals, network ID, shard, genesis hash and phlo settings.",
+            });
+            return;
+        }
+
         if (!validatorUrl) {
             issues.push({
                 level: "warning",
@@ -319,13 +355,6 @@ export const parseNetworksEnv = (
 
             return;
         }
-
-        const observerUrl = readNetworkUrl(
-            entry,
-            "ReadOnlyURL",
-            networkId,
-            issues,
-        );
 
         if (!observerUrl) {
             issues.push({
@@ -342,7 +371,7 @@ export const parseNetworksEnv = (
             issues,
         );
 
-        if (!indexerUrl) {
+        if (!indexerUrl && !protocol7) {
             issues.push({
                 level: "warning",
                 networkId,
@@ -388,6 +417,7 @@ export const parseNetworksEnv = (
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
             shardId: shardId?.trim(),
             nativeTokenDecimals,
+            ...(protocol7 && { protocol7 }),
             isDefault: true,
         });
     });
@@ -396,13 +426,13 @@ export const parseNetworksEnv = (
 
     const hasCompleteNetwork = networks.some(
         (network: Network) =>
-            network.validatorUrl && network.observerUrl && network.indexerUrl,
+            network.validatorUrl && network.observerUrl && (network.indexerUrl || network.protocol7),
     );
 
     if (!hasCompleteNetwork) {
         issues.push({
             level: "error",
-            message: `NETWORKS contains no fully configured network: at least one entry needs valid http(s) ValidatorURL, ReadOnlyURL and IndexerURL and, if set, nativeTokenDecimals from 0 to ${MAX_NATIVE_TOKEN_DECIMALS}`,
+            message: `NETWORKS contains no fully configured network. Provide valid ValidatorURL, ReadOnlyURL and IndexerURL with nativeTokenDecimals from 0 to ${MAX_NATIVE_TOKEN_DECIMALS}, or a valid Protocol 7 entry.`,
         });
     }
 

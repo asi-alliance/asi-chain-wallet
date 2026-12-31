@@ -139,6 +139,19 @@ const deployWidgetsByMode: Record<DeployPageMods, TDeployModeWidget> = {
 };
 
 export const Deploy: React.FC = () => {
+    const network = useSelector(selectSelectedNetwork);
+    if (network.protocol7) {
+        return <DeployContainer>
+            <Card><CardContent>
+                Contract deployment is unavailable in this wallet on Protocol 7.
+            </CardContent></Card>
+        </DeployContainer>;
+    }
+
+    return <ContractDeploy />;
+};
+
+const ContractDeploy: React.FC = () => {
     const navigate = useNavigate();
     const selectedAccountId = useSelector(selectSelectedAccountId);
     const selectedAccount = useSelector((state: RootState) =>

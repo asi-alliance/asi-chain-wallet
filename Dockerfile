@@ -6,6 +6,7 @@ WORKDIR /app
 
 # Install dependencies for node-gyp, canvas, and USB support
 RUN apk add --no-cache \
+    git \
     make \
     g++ \
     cairo-dev \

@@ -41,7 +41,7 @@ cd asi-chain-wallet
 npm ci
 ```
 
-The lockfile includes the published ASI Wallet SDK.
+The lockfile pins the ASI Wallet SDK by Git commit.
 
 ### 3. Configure The Environment
 
@@ -63,7 +63,8 @@ The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 
 
 ## Working With The SDK
 
-- `package.json` requests `@asichain/asi-wallet-sdk` version `^2.4.0`. The lockfile pins 2.4.0.
+- `package.json` and the lockfile pin a commit of `@asichain/asi-wallet-sdk` for [Protocol 7](CONFIGURATION.md#protocol-7-native-payments). Install with Git available and npm lifecycle scripts enabled so that the SDK can prepare its distribution.
+- Protocol 7 uses `Protocol7Client.getFeeAllowance` for the maximum fee, the existing confirmation and password flow for signing, and `reconcile` for status checks. The usual SDK reservation and history paths apply to other networks.
 - To try unreleased SDK changes, build the SDK in a local checkout of [asi-chain-wallet-sdk](https://github.com/asi-alliance/asi-chain-wallet-sdk) (`npm run build`) and point the wallet at it temporarily, for example with `npm link`. Restart the dev server after every SDK rebuild, and do not commit a `package.json` that references a local path.
 - The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [vite.config.mts](vite.config.mts) stubs `node-persist`. Keep that alias when touching the Vite configuration.
 - The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations, history and deploy pricing. Before adding an application-side workaround, check whether the SDK already exposes the capability.
@@ -231,7 +232,7 @@ Close other ASI Wallet tabs using the same origin. The waiting tab continues aut
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 
-`vite.config.mts` validates `NETWORKS` before compilation and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[vite.config]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+`vite.config.mts` validates `NETWORKS` before compilation and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. Supply valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. The [Protocol 7 profile](CONFIGURATION.md#protocol-7-native-payments) needs only the two node URLs alongside its chain settings. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[vite.config]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 
 ### The app shows a configuration message instead of the UI
 

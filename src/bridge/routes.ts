@@ -166,7 +166,7 @@ export const bridgeRouteById = (environment: BridgeEnvironment, id: string) =>
 export const routePair = (route: BridgeRoute) => `${route.source.routeId}:${route.destination.routeId}`;
 
 export function asiNetworkMatches(chain: AsiBridgeChain, network: Network): boolean {
-    return bridgeNetworkIds.includes(chain.networkId) && network.id === chain.networkId && network.isDefault &&
+    return !network.protocol7 && bridgeNetworkIds.includes(chain.networkId) && network.id === chain.networkId && network.isDefault &&
         network.nativeTokenDecimals === chain.decimals && network.nodeApiProfile === "rust" &&
         !!network.validatorUrl && !!network.observerUrl;
 }

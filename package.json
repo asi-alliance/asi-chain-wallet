@@ -25,7 +25,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@asichain/asi-wallet-sdk": "^2.4.0",
+    "@asichain/asi-wallet-sdk": "git+https://github.com/asi-alliance/asi-chain-wallet-sdk.git#22f213ed44c2912bf787261533b207ca66b308c1",
     "@monaco-editor/react": "^4.7.0",
     "@rainbow-me/rainbowkit": "^2.2.11",
     "@reduxjs/toolkit": "^1.9.5",

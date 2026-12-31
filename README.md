@@ -131,7 +131,9 @@ For an ASI lock, check the deploy ID in Bridge activity. The wallet saves the so
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.4.0` in `package.json`; 2.4.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations use `@asichain/asi-wallet-sdk` pinned by commit in [package.json](package.json). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+
+Enable [Protocol 7 native payments](CONFIGURATION.md#protocol-7-native-payments) per built-in network for exact 18-decimal ASI balances, confirmed transfers and recovery by deploy ID. Other networks keep their existing behavior.
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, the validator phlo terms and their checks, node refusal reasons, explore, deploy status watching, transaction history, the network registry with node API profiles, custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -175,7 +177,7 @@ The wallet requests 50 records. SDK 2.4.0 applies the limit separately to transf
 
 ### Local Development
 
-The ASI Wallet SDK is installed from the npm registry together with the other dependencies.
+Run `npm ci` with Git available to install the pinned SDK commit and all other dependencies.
 
 ```bash
 # 1. Clone the repository
