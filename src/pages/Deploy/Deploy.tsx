@@ -25,6 +25,7 @@ import { DeployLiteModeWidget } from "components/DeployLiteModeWidget";
 import { DeployProModeWidget } from "components/DeployProModeWidget";
 import { useScreen } from "hooks/";
 import {
+    getDefaultDeployPhloLimit,
     getPhloLimitError,
     getPhloPriceError,
     getPhloSettingsError,
@@ -100,7 +101,6 @@ enum DeployPageMods {
     PRO = "pro",
 }
 
-const DEFAULT_PHLO_LIMIT = "20000000";
 const PHLO_TERMS_LOADING_MESSAGE = "Reading the validator minimum.";
 const PHLO_TERMS_UNAVAILABLE_ERROR =
     "Failed to load the validator phlo terms for the selected network.";
@@ -145,7 +145,7 @@ export const Deploy: React.FC = () => {
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
     );
     const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
-    const { nodeApiProfile } = useSelector(selectSelectedNetwork);
+    const { nodeApiProfile, rustCanary = false } = useSelector(selectSelectedNetwork);
     const phloTermsRevision = useSelector(selectPhloTermsRevision);
     const {
         currentData: phloTerms,
@@ -159,7 +159,10 @@ export const Deploy: React.FC = () => {
         DeployPageMods.LITE,
     );
     const [hasOpenedPro, setHasOpenedPro] = useState(false);
-    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT);
+    const [limitInput, setLimitInput] = useState<{ rustCanary: boolean; value: string }>();
+    const phloLimit = limitInput?.rustCanary === rustCanary
+        ? limitInput.value
+        : getDefaultDeployPhloLimit(rustCanary, phloTerms?.maxPhloLimit);
     const [proPhloPrice, setProPhloPrice] = useState<IProPhloPrice | null>(
         null,
     );
@@ -274,7 +277,7 @@ export const Deploy: React.FC = () => {
                                                 value={phloLimit}
                                                 error={phloLimitError}
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
+                                                onChange={(event) => setLimitInput({ rustCanary, value: event.target.value })}
                                                 type="number"
                                             />
                                             <Input

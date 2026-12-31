@@ -35,6 +35,7 @@ export class AsiLockMonitor {
     ) {
         this.read = {
             limiter: service.getReadRateLimiter(), schedule: {}, limits: new Map(),
+            rustCanary: item.rustCanary,
             record: (outcome) => this.record(outcome),
         };
         this.deadline = item.createdAt + DEPLOY_PENDING_EXPIRATION_TIME;

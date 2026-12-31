@@ -108,7 +108,7 @@ Validators can require a minimum phlo price above 1 and cap the phlo limit; the 
 - **Send.** The amount check, **Max** and the confirmation fee use the SDK transfer gas reserve. The Rust profile uses the maximum phlo charge as its reserve. The Scala profile uses the SDK's fixed reserve. Send and Max stay unavailable until the terms are loaded, and a load failure is shown on the page. The confirmation keeps the reserve it was opened with.
 - **Deploy, Lite mode.** The deploy is signed with the validator minimum phlo price, shown read-only.
 - **Deploy, Pro mode.** The price starts at the minimum and accepts a higher whole number. It returns to the minimum when the network changes.
-- **Phlo limit.** The default limit is 20,000,000. It is not reduced to the validator maximum automatically: a higher limit is reported on the field together with the node maximum.
+- **Phlo limit.** The default limit is 20,000,000. The form flags values above the validator maximum. On networks with `rustCanary: true`, the initial limit is the lower of 765,000 and the validator maximum.
 - **Checks.** The phlo limit and price are checked with the SDK `validatePhloSettings`, so the form shows the same messages the SDK uses when it signs. The confirmed price is the one that is signed and the one the cost and balance check use.
 - **Node refusals.** When the node refuses a transaction, the wallet shows the node's reason for some errors and a standard message for others. For some temporary refusals it suggests retrying later. If the submission outcome is unknown, the wallet asks the user to check transaction history before retrying.
 
@@ -117,7 +117,7 @@ Validators can require a minimum phlo price above 1 and cap the phlo limit; the 
 Bridge shows the directions that match both the [local configuration](CONFIGURATION.md#bridge-configuration) and the Bridge API. Transfers require a built-in ASI network (`testnet` or `internal-dev`) with the Rust API and 18 decimals, a configured ASI shard, a Sepolia or Base Sepolia route and `REACT_APP_BRIDGE_ENABLED=true`.
 
 1. Select the ASI network and direction. Connect an injected EVM wallet and check both account addresses.
-2. **From ASI**, review the amount and fee before signing the lock. The wallet checks the validator and read-only node against the configured shard. It uses the validator minimum phlo price and caps the requested 5,000,000,000 phlo at the validator maximum (20,000,000 if omitted).
+2. **From ASI**, review the amount and fee before signing the lock. The wallet checks the validator and read-only node against the configured shard. It uses the validator minimum phlo price and caps the requested 5,000,000,000 phlo (765,000 for `rustCanary`) at the validator maximum (20,000,000 if omitted).
 3. **From EVM**, select **Approve ASI** if the token allowance is insufficient. After confirmation, check the refreshed allowance and select **Lock** on the source chain. **Stop waiting** ends approval tracking only. The approval can still confirm.
 4. Follow the source transaction and destination delivery separately in Bridge activity. **Disconnect EVM wallet** ends the connection. Reconnect after a reload or disconnection to perform another wallet action.
 
@@ -131,7 +131,9 @@ For an ASI lock, check the deploy ID in Bridge activity. The wallet saves the so
 
 ## Built on the ASI Wallet SDK
 
-Wallet operations are served by `@asichain/asi-wallet-sdk`, installed from the npm registry (`^2.4.0` in `package.json`; 2.4.0 is the minimum). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+Wallet operations use `@asichain/asi-wallet-sdk` at the Git revision pinned in [package.json](package.json) and [package-lock.json](package-lock.json). The client is created once in [src/sdk/SdkClientProvider.tsx](src/sdk/SdkClientProvider.tsx) and wrapped for the app by [src/sdk/SdkWalletService.ts](src/sdk/SdkWalletService.ts).
+
+For a compatible cost-accounted Rust network, opt in with `"nodeApiProfile": "rust", "rustCanary": true` in its [NETWORKS entry](CONFIGURATION.md#entry-format). This selects the SDK's canary balance, transfer and deploy handling. Bridge locks keep the full minimum amount and use the deployer as authorization. Other networks retain their standard behavior.
 
 The SDK provides mnemonic generation and validation, wallet creation, opening and closing, account derivation, renaming and removal, keyfile export, preview and import, address and amount conversion, available balance (net of reservations), transfers, deploys, the validator phlo terms and their checks, node refusal reasons, explore, deploy status watching, transaction history, the network registry with node API profiles, custom networks and busy-network events, and the session policy with auto-lock.
 
@@ -175,7 +177,7 @@ The wallet requests 50 records. SDK 2.4.0 applies the limit separately to transf
 
 ### Local Development
 
-The ASI Wallet SDK is installed from the npm registry together with the other dependencies.
+Install Git and Node.js 22. npm fetches and builds the pinned SDK during installation.
 
 ```bash
 # 1. Clone the repository
@@ -377,7 +379,7 @@ If you encounter a problem that is not listed, please open a new issue and provi
 ## Quick Troubleshooting
 
 - **No Bridge routes appear**. Check the network ID and contracts against [Bridge configuration](CONFIGURATION.md#bridge-configuration). Confirm that the Bridge API lists the requested direction and does not mark either bridge application as unavailable.
-- **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+- **`npm start` or `npm run build` stops with `[config-overrides] Invalid NETWORKS env config`**: `NETWORKS` is missing, is not valid JSON, contains no fully configured network, or contains duplicate networks (same endpoints, `nodeApiProfile`, `rustCanary` and `nativeTokenDecimals`, or same name). The message names the problem and the conflicting ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 - **The app renders a configuration message instead of the UI**: the bundle was built without the build-time check and `NETWORKS` fails validation. The exact reason is in the message and in the `[NETWORKS env]` console output.
 - **Dependency installation fails or the SDK cannot be resolved.** Run `npm ci --legacy-peer-deps` on Node.js 22.
 - **Send, Max or Deploy is unavailable while loading fees**: wait for the wallet to load the validator phlo terms. If loading fails, select **Retry loading transfer fee** on Send or **Retry loading phlo terms** on Deploy. See [DEVELOPMENT.md](DEVELOPMENT.md#troubleshooting).

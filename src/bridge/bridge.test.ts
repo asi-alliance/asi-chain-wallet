@@ -219,6 +219,22 @@ test("takes the fee from the correct network and builds a Native18 lock with a n
     expect(() => buildAsiBridgeLock(asi, 1n, "invalid", evm.routeId)).toThrow();
 });
 
+test("a canary lock binds the deployer and preserves the exact minimum amount", async () => {
+    serveAsiNodes("100000000000");
+    const network = { ...asiNodes, rustCanary: true };
+    await expect(getAsiDeployTerms(network, asi, limiter)).resolves.toMatchObject({
+        limit: 765_000, fee: 76_500_000_000_000_000n,
+    });
+    serveAsiNodes("100000000000", undefined, "root", "root", 600_000);
+    await expect(getAsiDeployTerms(network, asi, limiter)).resolves.toMatchObject({ limit: 600_000 });
+    const term = buildAsiBridgeLock(asi, 9007199254740993n, evm.token, evm.routeId, true);
+    expect(term).toContain('bridge!("lockWithMinimum", (fromAddr, 9007199254740993n');
+    expect(term).toContain('(*deployId).toString().hexToBytes(), 9007199254740993n), *deployerId, *ret)');
+    expect(term).not.toContain("deployerAuthKey");
+    expect(term).not.toContain("rho:vault:system");
+    expect(() => buildAsiBridgeLock(asi, 1n, "invalid", evm.routeId, true)).toThrow();
+});
+
 test("discovers a named shard from both nodes and enforces an optional route pin", async () => {
     const route = { ...asi, shardId: undefined };
     serveAsiNodes("100000000000", "100000000000", "named");
@@ -483,6 +499,31 @@ test.each([
     const receipt = await getAsiLockStatus(read, asiNodes.observerUrl, asiDeployId, undefined, "abc");
     expect(receipt?.status).toBe(expected);
     expect(fetchMock).toHaveBeenCalledTimes(errored || blockHash !== "abc" ? 2 : 3);
+});
+
+test.each([
+    ["unexecuted", { status: "ordered" }, undefined],
+    ["another block", { blockHash: "other" }, undefined],
+    ["another deploy", { deployId: "other" }, undefined],
+    ["unknown result", { receipt: {} }, undefined],
+    ["execution failure", { receipt: { outcome: "UserFailure" } }, "source-failed"],
+    ["executed", {}, "source-confirmed"],
+] as const)("checks execution when recovering a canary lock without an SDK verdict: %s", async (_, changes, expected) => {
+    fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith("/receipt")) return response({
+            status: "executed", deployId: asiDeployId, blockHash: "abc", receipt: { outcome: "Completed" }, ...changes,
+        });
+        if (url.includes("deploy-finalization-status")) return response({ state: "Finalized", latest_block_hash: "abc" });
+        if (url.includes("data-at-name")) return response({ expr: [{ ExprMap: { data: {
+            status: { ExprString: { data: "ok" } },
+        } } }] });
+        return response({ blockHash: "abc", finalizationState: "Finalized" });
+    });
+    const record = jest.fn(async (outcome) => outcome);
+    const result = await getAsiLockStatus({ ...read, rustCanary: true, record }, asiNodes.observerUrl, asiDeployId);
+    expect(result?.status).toBe(expected);
+    expect(record).toHaveBeenCalledTimes(expected ? 1 : 0);
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("data-at-name"))).toBe(expected === "source-confirmed");
 });
 
 test.each(["Finalized", "Failed", "Expired"])("conflicting observer blocks cannot commit %s", async (finalizationState) => {

@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from "axios";
-import type { SignedResult } from "@asichain/asi-wallet-sdk";
+import { SignerService, type SignedResult } from "@asichain/asi-wallet-sdk";
 
 
 export class RChainService {
@@ -56,10 +56,13 @@ export class RChainService {
     }
 
     async submitDeploy(signedDeploy: SignedResult): Promise<void> {
+        const request = signedDeploy.deployId !== undefined || signedDeploy.deployDataProtoBase64 !== undefined
+            ? SignerService.canaryDeployRequest(signedDeploy)
+            : signedDeploy;
         try {
             let result;
             try {
-                result = await this.postDeploy(signedDeploy);
+                result = await this.postDeploy(request);
             } catch (error: any) {
                 console.error("Deploy failed to send:", error);
 

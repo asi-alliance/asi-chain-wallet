@@ -17,6 +17,7 @@
     "analyze": "source-map-explorer 'build/static/js/*.js'",
     "TA": "node index.js",
     "test": "react-scripts test",
+    "test:cost-accounting": "npm test -- --watchAll=false --runInBand --runTestsByPath src/config/__tests__/networksEnv.ts src/sdk/costAccounting.test.ts src/services/__tests__/rchain.ts src/bridge/bridge.test.ts src/bridge/bridgeLock.test.ts",
     "wdio": "wdio run ./wdio.conf.js",
     "TA-lambda": "wdio wdio.lambdatest.conf.js",
     "test:lt:android": "npx wdio wdio.android.conf.js",
@@ -25,7 +26,7 @@
     "test:lt:web:homePage": "npx wdio wdio.web.conf.js --suite homePageTests"
   },
   "dependencies": {
-    "@asichain/asi-wallet-sdk": "^2.4.0",
+    "@asichain/asi-wallet-sdk": "git+https://github.com/asi-alliance/asi-chain-wallet-sdk.git#dbb39cf6e00a23f1128a2475ba1e7811581f9017",
     "@monaco-editor/react": "^4.7.0",
     "@rainbow-me/rainbowkit": "^2.2.11",
     "@reduxjs/toolkit": "^1.9.5",

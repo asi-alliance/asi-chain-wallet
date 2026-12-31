@@ -39,6 +39,7 @@ import {
     INetworkUpdate,
     NetworkId,
     NetworkName,
+    SignerService,
     toExactAtomicAmount,
     getErrorMessage,
     IKeyfileImportPreview,
@@ -664,7 +665,7 @@ export const bridgeLock = ({
         throw new Error("Insufficient ASI balance including the maximum fee.");
     }
 
-    const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId);
+    const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId, network.rustCanary);
     const revision = getState().walletsStore.networkGeneration;
     const signed = await walletService.signBridgeDeploy(network.id, {
         walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
@@ -673,8 +674,11 @@ export const bridgeLock = ({
         dispatch(walletsApi.util.invalidateTags([{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }]));
     });
     assertCurrent();
-    const deployId = normalizeTxId("asi", signed.signature);
-    if (!deployId || signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
+    // Validate the signed bytes and deploy ID before creating a reservation or journal entry.
+    const webDeploy = network.rustCanary ? SignerService.canaryDeployRequest(signed) : signed;
+    const deployId = normalizeTxId("asi", network.rustCanary ? signed.deployId : signed.signature);
+    if (!deployId || (network.rustCanary && signed.data.term !== term) ||
+        signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
         signed.data.shardId !== updatedTerms.shardId) {
         throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
     }
@@ -684,6 +688,7 @@ export const bridgeLock = ({
         ...newBridgeTransfer(withAsiShard(route, updatedTerms.shardId), account.address, atomicAmount, account.address, recipient, deployId),
         status: "prepared" as const,
         networkRevision,
+        rustCanary: network.rustCanary,
         observerUrl: network.observerUrl,
         validatorUrl: network.validatorUrl,
         reservedAmount: pendingAmount.toString(),
@@ -715,7 +720,7 @@ export const bridgeLock = ({
         throw error;
     }
 
-    const { rateLimit, ...outcome } = await submitAsiBridgeLock(network.validatorUrl, signed, deployId, walletService.getReadRateLimiter());
+    const { rateLimit, ...outcome } = await submitAsiBridgeLock(network.validatorUrl, webDeploy, deployId, walletService.getReadRateLimiter());
     if (outcome.status === "source-failed") {
         // The journal may already have seen execution while the POST was in flight.
         if (!await updateBridgeTransfer(current, outcome, true, (row) => !row.asiOutcome)) return;

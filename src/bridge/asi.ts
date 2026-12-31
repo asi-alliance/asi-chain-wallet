@@ -1,6 +1,6 @@
 import type { Network } from "types/wallet";
 import type { AsiOutcome } from "./activity";
-import { ReadRateLimitError, type ReadRateLimiter, type SignedResult } from "@asichain/asi-wallet-sdk";
+import { ReadRateLimitError, RUST_CANARY_PHLO_LIMIT, type ReadRateLimiter, type SignedResult } from "@asichain/asi-wallet-sdk";
 import { bridgeFetch, normalizeTxId, object } from "./api";
 import { readBridgeAmount } from "./amounts";
 import { AsiBridgeChain, isBridgeEvmAddress } from "./routes";
@@ -34,7 +34,7 @@ export interface AsiDeployTerms {
     deployLifespan?: number;
 }
 
-type AsiNetwork = Pick<Network, "validatorUrl" | "observerUrl" | "shardId">;
+type AsiNetwork = Pick<Network, "validatorUrl" | "observerUrl" | "shardId" | "rustCanary">;
 
 function validateNodeStatus(data: unknown, chain: AsiBridgeChain, role: "validator" | "observer") {
     const status = object(data);
@@ -84,7 +84,8 @@ export function asiDeployTerms(
     if (!cap) {
         throw new Error("ASI validator reported invalid phlo settings.");
     }
-    const limit = cap < BigInt(REQUESTED_PHLO_LIMIT) ? Number(cap) : REQUESTED_PHLO_LIMIT;
+    const requested = network.rustCanary ? RUST_CANARY_PHLO_LIMIT : REQUESTED_PHLO_LIMIT;
+    const limit = cap < BigInt(requested) ? Number(cap) : requested;
     const deployLifespan = validator.deployLifespan;
     const terms: AsiDeployTerms = { shardId: validator.shardId, price, limit, fee: readBridgeAmount(price * BigInt(limit)) };
     if (typeof deployLifespan === "number" && Number.isSafeInteger(deployLifespan) && deployLifespan > 0) {
@@ -93,10 +94,32 @@ export function asiDeployTerms(
     return terms;
 }
 
-export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipient: string, destination: number): string {
+export function buildAsiBridgeLock(
+    chain: AsiBridgeChain, amount: bigint, recipient: string, destination: number, rustCanary = false,
+): string {
     if (!isBridgeEvmAddress(recipient) || !Number.isSafeInteger(destination) || destination < 0 ||
         !/^rho:id:[a-z0-9]+$/i.test(chain.bridgeUri) || readBridgeAmount(amount) === 0n) {
         throw new Error("Invalid ASI bridge lock.");
+    }
+    const args = `(fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
+                (*deployId).toString().hexToBytes(), ${amount}n)`;
+    if (rustCanary) {
+        return `new deployId(\`rho:system:deployId\`),
+    deployerId(\`rho:system:deployerId\`), rl(\`rho:registry:lookup\`),
+    VaultAddress(\`rho:vault:address\`), entryCh, bridgeCh, fromAddrCh, ret in {
+    rl!(\`${chain.bridgeUri}\`, *entryCh) |
+    for (entry <- entryCh) {
+        match *entry {
+            (_, bridge) => bridgeCh!(bridge)
+            _ => bridgeCh!(*entry)
+        }
+    } |
+    VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
+    for (bridge <- bridgeCh; @fromAddr <- fromAddrCh) {
+        bridge!("lockWithMinimum", ${args}, *deployerId, *ret) |
+        for (@result <- ret) { deployId!(result) }
+    }
+}`;
     }
     return `new deployId(\`rho:system:deployId\`),
     deployerId(\`rho:system:deployerId\`), rl(\`rho:registry:lookup\`),
@@ -107,8 +130,7 @@ export function buildAsiBridgeLock(chain: AsiBridgeChain, amount: bigint, recipi
         VaultAddress!("fromDeployerId", *deployerId, *fromAddrCh) |
         @SystemVault!("deployerAuthKey", *deployerId, *fromAuthKeyCh) |
         for (@fromAddr <- fromAddrCh; fromAuthKey <- fromAuthKeyCh) {
-            @Bridge!("lockWithMinimum", (fromAddr, ${amount}n, ${JSON.stringify(recipient)}, ${destination},
-                (*deployId).toString().hexToBytes(), ${amount}n), *fromAuthKey, *ret) |
+            @Bridge!("lockWithMinimum", ${args}, *fromAuthKey, *ret) |
             for (@result <- ret) { deployId!(result) }
         }
     }
@@ -157,6 +179,7 @@ export async function submitAsiBridgeLock(
 export interface AsiRead {
     limiter: ReadRateLimiter;
     schedule: object;
+    rustCanary?: boolean;
     limits?: Map<string, ReadRateLimitError>;
     record?: (outcome: AsiOutcome) => Promise<AsiOutcome>;
 }
@@ -248,6 +271,19 @@ export async function getAsiLockStatus(
         (lifecycle?.state && lifecycle.state !== outcome.status) ||
         (outcome.status !== "Finalized" && lifecycle?.state !== outcome.status)
     )) return;
+    // The SDK verifies execution before reporting a finalized block. Journal recovery
+    // without an SDK verdict must check the same receipt before releasing any funds.
+    if (read.rustCanary && !expectedBlock && outcome?.status === "Finalized") {
+        if (lifecycle?.state !== "Finalized" || lifecycle.latest_block_hash !== outcome.blockHash) return;
+        const evidence = await nodeRead(read, observer, `deploy/offered/${id}/receipt`);
+        if (evidence?.deployId !== deployId || evidence.status !== "executed" || evidence.blockHash !== outcome.blockHash) return;
+        const verdict = object(evidence.receipt)?.outcome;
+        if (verdict !== "Completed") {
+            if (typeof verdict !== "string" ||
+                !["NotRun", "UserFailure", "Exhausted", "Conflicted", "Overdrawn", "Voided"].includes(verdict)) return;
+            outcome = { status: "Failed" };
+        }
+    }
     if (outcome && read.record) outcome = await read.record(outcome);
     if (outcome && outcome.status !== "Finalized") {
         return { status: "source-failed" as const, detail: `ASI deploy status: ${outcome.status}.` };

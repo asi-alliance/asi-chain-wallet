@@ -41,7 +41,7 @@ cd asi-chain-wallet
 npm ci --legacy-peer-deps
 ```
 
-The `--legacy-peer-deps` flag is required: the dependency tree does not resolve with strict peer dependencies. The SDK is installed from the npm registry together with the other dependencies, see [Working With The SDK](#working-with-the-sdk).
+The dependency tree requires `--legacy-peer-deps`. Install Git before running npm so that it can fetch the [pinned SDK](#working-with-the-sdk).
 
 ### 3. Configure The Environment
 
@@ -63,7 +63,8 @@ The wallet is served at `http://localhost:3000` with hot reload. Use `PORT=3001 
 
 ## Working With The SDK
 
-- `package.json` requests `@asichain/asi-wallet-sdk` version `^2.4.0`. The lockfile pins 2.4.0.
+- `package.json` and `package-lock.json` pin the same full Git commit of `@asichain/asi-wallet-sdk`. npm runs its `prepare` script to build the SDK. No sibling checkout is required.
+- Set `rustCanary` only on compatible Rust [network entries](CONFIGURATION.md#entry-format). The SDK signs and validates the deploy and the wallet sends the four public deploy fields to `/api/deploy`. The signature is the deploy ID. Local protobuf data stays out of the request.
 - To try unreleased SDK changes, build the SDK in a local checkout of [asi-chain-wallet-sdk](https://github.com/asi-alliance/asi-chain-wallet-sdk) (`npm run build`) and point the wallet at it temporarily, for example with `npm link`. Restart the dev server after every SDK rebuild, and do not commit a `package.json` that references a local path.
 - The SDK statically imports `node-persist` for its Node storage backend. In the browser it uses IndexedDB, so [config-overrides.js](config-overrides.js) aliases `node-persist` to `false`. Keep that alias when touching the webpack configuration.
 - The SDK is the source of truth for wallet behaviour: session policy, auto-lock, key storage, reservations, history and deploy pricing. Before adding an application-side workaround, check whether the SDK already exposes the capability.
@@ -91,6 +92,7 @@ Working scripts:
 | `npm run knip` | `knip` | Checks unused files, exports and dependencies using [knip.json](knip.json) |
 | `npm run gate` | `npm run type-check && npm run lint && npm run knip` | Runs static checks in order. Run tests and the build separately. |
 | `npm test -- --watchAll=false --runInBand` | `react-scripts test` | Runs all unit tests once without watch mode |
+| `npm run test:cost-accounting` | Focused Jest suites | Checks network selection, wallet and bridge behavior, and validator requests without a live node |
 | `npm run serve` | `npx serve -s build` | Serves an existing build |
 | `npm run analyze` | `source-map-explorer 'build/static/js/*.js'` | Requires a build with source maps |
 | `npm run deploy:gh` | `gh-pages -d build` | Publishes `build/` to GitHub Pages |
@@ -150,7 +152,7 @@ docker build -t asi-chain-wallet .
 docker run -d -p 3000:80 asi-chain-wallet    # wallet at http://localhost:3000
 ```
 
-The Dockerfile uses Node.js 18 in its build stage, while the CI gate uses Node.js 22. The build stage runs `npm install --legacy-peer-deps` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
+The Dockerfile and CI gate use Node.js 22. The build stage runs `npm ci --legacy-peer-deps` and `npm run build`, then nginx serves `build/` on port 80. The bundle is built with the `.env` from the build context, or with `.env.example` when there is none, so fill in `.env` before building.
 
 `start-wallet.sh` is outdated. It builds and looks for an `asi-wallet-v2` image and container, while `docker-compose.yml` now runs the published image under a different name.
 
@@ -209,6 +211,8 @@ Workflows live in `.github/workflows/`.
 
 ### Pull Request Tests
 
+[cost-accounting.yml](.github/workflows/cost-accounting.yml) uses Node.js 22 and the committed lockfile for pull requests targeting `main` or `dev`. It runs the type checker and focused tests, then builds with a local canary network configuration.
+
 [tests.yml](.github/workflows/tests.yml) runs Jest on Node.js 24 for pull requests targeting `dev`. To reproduce its dependency resolution, run `npm install --legacy-peer-deps --no-audit --no-fund --package-lock=false` before the [unit tests](#unit-tests).
 
 ### Development Deployment
@@ -260,7 +264,7 @@ Close other ASI Wallet tabs using the same origin. The waiting tab continues aut
 
 ### `npm start` or `npm run build` fails with `Invalid NETWORKS env config`
 
-`config-overrides.js` validates `NETWORKS` before webpack starts and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
+`config-overrides.js` validates `NETWORKS` before webpack starts and throws if the variable is missing, is invalid JSON, contains no fully configured network, or contains duplicates. A fully configured network needs valid `ValidatorURL`, `ReadOnlyURL` and `IndexerURL` values. An invalid `nativeTokenDecimals` excludes the entry even when all three URLs are valid. Duplicates share the same endpoints, `nodeApiProfile`, `rustCanary` and `nativeTokenDecimals` or the same name (ignoring case). The error lines prefixed with `[config-overrides]` name the problem and the conflicting network ids. See [CONFIGURATION.md](CONFIGURATION.md#validation-rules).
 
 ### The app shows a configuration message instead of the UI
 

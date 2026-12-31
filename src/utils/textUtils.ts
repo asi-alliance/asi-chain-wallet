@@ -1,3 +1,15 @@
+import { validateAccountName as validateSdkName } from "@asichain/asi-wallet-sdk";
+
+// Keep the wallet's interactive name rules separate from the SDK's keyfile limits.
+export const validateAccountName = (name: string) => {
+    const result = validateSdkName(name, 30);
+    if (!result.isValid) return result;
+    if (/[<>:"/\\|?*]/.test(name)) {
+        return { isValid: false, error: "Account name contains invalid characters" };
+    }
+    return result;
+};
+
 /**
  * Truncates text to a specified length, adding ellipsis in the middle
  * @param text - The text to truncate

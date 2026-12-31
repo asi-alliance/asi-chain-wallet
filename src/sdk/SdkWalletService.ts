@@ -5,6 +5,7 @@ import {
     Client,
     DEFAULT_PHLO_LIMIT,
     DEFAULT_PHLO_PRICE,
+    RUST_CANARY_PHLO_LIMIT,
     decodeBase16,
     encodeBase16,
     IDeployRequest,
@@ -49,6 +50,7 @@ import { clearAsiMonitors, getAsiLockMonitor } from "bridge/asiMonitor";
 import { asiBridgeSourceKey, BridgeTransfer, readPendingAsiReservations, readPendingBridgeSource, withBridgeSourceLock } from "bridge/activity";
 import { bridgeNetworkIds } from "bridge/routes";
 import { getNetworkRevision, NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
+import { validateAccountName } from "../utils/textUtils";
 import { toSdkNetworkConfig } from "config/networksEnv";
 import {
     IPhloTerms,
@@ -65,6 +67,11 @@ export interface NodeStatus {
     body?: unknown;
     lastSuccessAt?: number;
     limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
+}
+
+function assertAccountName(name: string): void {
+    const validation = validateAccountName(name);
+    if (!validation.isValid) throw new Error(validation.error);
 }
 
 export class SdkWalletService {
@@ -135,6 +142,7 @@ export class SdkWalletService {
             explorerUrl: record.config.ExplorerURL,
             faucetUrl: record.config.FaucetURL,
             nodeApiProfile: record.config.nodeApiProfile,
+            rustCanary: record.config.rustCanary,
             shardId: record.config.shardId,
             nativeTokenDecimals: record.config.nativeTokenDecimals,
             isDefault: record.isDefault,
@@ -179,6 +187,7 @@ export class SdkWalletService {
         mnemonic: string;
         password: string;
     }): Promise<IUnlockedWalletMeta> {
+        assertAccountName(name);
         const wallet = await this.requireClient().createHDWallet(
             { mnemonic, accountName: name },
             password,
@@ -196,6 +205,7 @@ export class SdkWalletService {
         privateKeyHex: string;
         password: string;
     }): Promise<IUnlockedWalletMeta> {
+        assertAccountName(name);
         const clean = SdkWalletService.normalizePrivateKeyHex(privateKeyHex);
 
         if (!SdkWalletService.isPrivateKeyHexValid(clean)) {
@@ -223,6 +233,7 @@ export class SdkWalletService {
     }): Promise<{ wallet: IUnlockedWalletMeta; accountId: string }> {
         const client: Client = this.requireClient();
 
+        assertAccountName(name);
         const { accountId } = await client.deriveAccount(
             walletId,
             name,
@@ -475,11 +486,12 @@ export class SdkWalletService {
         return this.requireClient().removeAccount(walletId, accountId);
     }
 
-    public renameAccount(
+    public async renameAccount(
         walletId: string,
         accountId: string,
         name: string,
     ): Promise<void> {
+        assertAccountName(name);
         return this.requireClient().renameAccount(walletId, accountId, name);
     }
 
@@ -670,8 +682,11 @@ export class SdkWalletService {
             async (client) => {
                 const price = phloPrice ?? await client.getMinPhloPrice();
                 const maxLimit = phloLimit === undefined ? await client.getMaxPhloLimit() : null;
-                const limit = phloLimit ?? (maxLimit === null || maxLimit >= BigInt(DEFAULT_PHLO_LIMIT)
-                    ? DEFAULT_PHLO_LIMIT
+                const defaultLimit = client.getCurrentNetwork().config.rustCanary
+                    ? RUST_CANARY_PHLO_LIMIT
+                    : DEFAULT_PHLO_LIMIT;
+                const limit = phloLimit ?? (maxLimit === null || maxLimit >= BigInt(defaultLimit)
+                    ? defaultLimit
                     : Number(maxLimit));
                 return BigInt(limit) * BigInt(price);
             },

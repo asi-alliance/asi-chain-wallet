@@ -142,7 +142,7 @@ export interface INetworkFormValues {
 
 type TNetworkUrlField = keyof Omit<
     INetworkSettings,
-    "nodeApiProfile" | "nativeTokenDecimals" | "shardId"
+    "nodeApiProfile" | "rustCanary" | "nativeTokenDecimals" | "shardId"
 >;
 
 export type TNetworkFormFieldKey =
@@ -220,6 +220,7 @@ export const normalizeNetworkFormValues = ({
         explorerUrl: config.explorerUrl?.trim() || undefined,
         faucetUrl: config.faucetUrl?.trim() || undefined,
         nodeApiProfile: config.nodeApiProfile,
+        rustCanary: config.rustCanary,
         shardId: config.shardId,
         nativeTokenDecimals: config.nativeTokenDecimals,
     },

@@ -116,6 +116,7 @@ Use lowercase IDs for new entries and set the display label in `name`. IDs are c
 | `FaucetURL` | No | HTTP(S) link to show in the menu when this network is selected |
 | `BridgeBackendURL` | For bridge access | Bridge API base for the built-in `testnet` and `internal-dev` networks. See [Bridge Configuration](#bridge-configuration) |
 | `nodeApiProfile` | Recommended | Node API dialect, `rust` or the legacy `scala` (validated by the SDK). Defaults to the Wallet default, `rust` |
+| `rustCanary` | No | Set to `true` only for a cost-accounted Rust node. Omitted or `false` preserves standard SDK signing and vault access. |
 | `shardId` | No | Signing shard for standard transfers and deploys. The SDK uses this value when the validator omits its shard and checks for a match when the validator reports it |
 | `nativeTokenDecimals` | No | Decimals of the native token, an integer from 0 to 18. Defaults to 8 (`NATIVE_TOKEN_DECIMALS_AMOUNT` in the SDK) |
 | `name` | No | Display name. Defaults to the id |
@@ -133,7 +134,8 @@ Errors are fatal: `npm start` and `npm run build` stop in `config-overrides.js`,
 - `NETWORKS` is not a non-empty JSON object mapping ids to configurations
 - **No entry is fully configured**: at least one network needs valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and a valid `nativeTokenDecimals` when specified
 - **Invalid shard** — omit `shardId` or supply a non-blank string.
-- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
+- **Invalid canary settings** — `rustCanary` must be a boolean. Enabling it requires an explicit `"nodeApiProfile": "rust"` in the same entry.
+- **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile`, `rustCanary` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
 - **Duplicate names**: two or more loaded entries have the same display name (`name`, or the id when `name` is absent), compared ignoring case. The message lists the name and the ids of the conflicting networks
 
 Warnings keep the app running and are reported per network:
@@ -150,7 +152,7 @@ Network URLs must use `http` or `https` and contain a host. `BridgeBackendURL` a
 
 ### Network Model In The App
 
-In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile` and `nativeTokenDecimals`.
+In application code a network is `Network` from [src/types/wallet.ts](src/types/wallet.ts), whose fields map onto the SDK ones: `validatorUrl` to `ValidatorURL` (deploys), `observerUrl` to `ReadOnlyURL` (read-only queries), `indexerUrl` to `IndexerURL` (GraphQL history), plus `nodeApiProfile`, `rustCanary` and `nativeTokenDecimals`.
 
 The selected network id is persisted in `localStorage` under `asi_wallet_selected_network` by `WalletPreferencesStorage` ([src/services/walletPreferences.ts](src/services/walletPreferences.ts)) and restored by `getInitialNetwork()` on the next start. When no network survived validation, `UNCONFIGURED_NETWORK` is selected and the UI shows `Network is not configured`.
 

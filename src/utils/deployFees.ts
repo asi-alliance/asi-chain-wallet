@@ -5,6 +5,7 @@ import {
     MAX_CLASSIC_PHLO_PRICE,
     MAX_UINT256,
     NodeApiProfile,
+    RUST_CANARY_PHLO_LIMIT,
     validatePhloSettings,
 } from "@asichain/asi-wallet-sdk";
 import { IPhloTerms } from "types/wallet";
@@ -13,6 +14,13 @@ import { compareDecimalAmounts, TDecimalAmountOrder } from "./decimalAmounts";
 const MAX_PHLO_PRICE_BY_PROFILE: Readonly<Record<NodeApiProfile, bigint>> = {
     [NodeApiProfile.RUST]: MAX_UINT256,
     [NodeApiProfile.SCALA]: MAX_CLASSIC_PHLO_PRICE,
+};
+
+export const getDefaultDeployPhloLimit = (rustCanary: boolean, maximum?: string | null): string => {
+    if (!rustCanary) return "20000000";
+    return maximum && BigInt(maximum) < BigInt(RUST_CANARY_PHLO_LIMIT)
+        ? maximum
+        : RUST_CANARY_PHLO_LIMIT.toString();
 };
 
 const toPhloPriceBounds = (

@@ -192,6 +192,7 @@ export const toSdkNetworkConfig = (
     ExplorerURL: network.explorerUrl,
     FaucetURL: network.faucetUrl,
     nodeApiProfile: network.nodeApiProfile,
+    rustCanary: network.rustCanary,
     shardId: network.shardId,
     nativeTokenDecimals: network.nativeTokenDecimals,
 });
@@ -236,7 +237,7 @@ const validateNetworksUniqueness = (
         (group: Network[]) => {
             issues.push({
                 level: "error",
-                message: `NETWORKS contains networks with the same URLs, nodeApiProfile and nativeTokenDecimals: ${formatNetworkIds(group)}`,
+                message: `NETWORKS contains networks with the same URLs, nodeApiProfile, rustCanary and nativeTokenDecimals: ${formatNetworkIds(group)}`,
             });
         },
     );
@@ -361,7 +362,16 @@ export const parseNetworksEnv = (
             return;
         }
 
-        const { shardId } = entry;
+        const { shardId, rustCanary } = entry;
+        if (rustCanary !== undefined && typeof rustCanary !== "boolean") {
+            issues.push({ level: "error", networkId, message: "rustCanary must be a boolean when set" });
+            return;
+        }
+        // A missing or invalid profile normally falls back to Rust. Never use that fallback for canary signing.
+        if (rustCanary && (typeof entry.nodeApiProfile !== "string" || entry.nodeApiProfile.trim() !== NodeApiProfile.RUST)) {
+            issues.push({ level: "error", networkId, message: 'rustCanary requires an explicit nodeApiProfile of "rust"' });
+            return;
+        }
         if (shardId !== undefined && (typeof shardId !== "string" || !shardId.trim())) {
             issues.push({
                 level: "error",
@@ -386,6 +396,7 @@ export const parseNetworksEnv = (
                 readNetworkUrl(entry, "FaucetURL", networkId, issues) ||
                 undefined,
             nodeApiProfile: readNodeApiProfile(entry, networkId, issues),
+            rustCanary,
             shardId: shardId?.trim(),
             nativeTokenDecimals,
             isDefault: true,

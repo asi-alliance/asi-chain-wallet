@@ -9,6 +9,7 @@ export const getNetworkRevision = ({
     observerUrl,
     indexerUrl,
     nodeApiProfile,
+    rustCanary,
     shardId,
     nativeTokenDecimals,
 }: Network): string =>
@@ -20,4 +21,6 @@ export const getNetworkRevision = ({
         nodeApiProfile,
         shardId,
         nativeTokenDecimals,
+        // Preserve existing IDs for reservations on standard networks.
+        ...(rustCanary ? ["rust-canary"] : []),
     ]);

@@ -32,6 +32,7 @@ export interface BridgeTransfer {
     createdAt: number;
     detail?: string;
     networkRevision?: string;
+    rustCanary?: boolean;
     observerUrl?: string;
     validatorUrl?: string;
     reservationId?: string;

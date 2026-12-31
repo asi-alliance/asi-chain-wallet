@@ -14,6 +14,7 @@ export interface INetworkSettings {
     explorerUrl?: string;
     faucetUrl?: string;
     nodeApiProfile: NodeApiProfile;
+    rustCanary?: boolean;
     shardId?: string;
     nativeTokenDecimals: number;
 }

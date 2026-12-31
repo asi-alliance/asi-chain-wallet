@@ -1,11 +1,12 @@
 # Build stage
-FROM node:18-alpine as builder
+FROM node:22-alpine AS builder
 
 # Set working directory
 WORKDIR /app
 
 # Install dependencies for node-gyp, canvas, and USB support
 RUN apk add --no-cache \
+    git \
     make \
     g++ \
     cairo-dev \
@@ -21,7 +22,7 @@ RUN apk add --no-cache \
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 
 # Copy source code
 COPY . .

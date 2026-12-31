@@ -1,0 +1,25 @@
+name: Cost-accounting compatibility
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wallet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npm run type-check
+      - run: npm run test:cost-accounting
+      - run: npm run build
+        env:
+          CI: 'false'
+          NETWORKS: '{"Local":{"name":"Local","ValidatorURL":"http://127.0.0.1:40403","ReadOnlyURL":"http://127.0.0.1:40453","IndexerURL":"http://127.0.0.1:8080/v1/graphql","nodeApiProfile":"rust","rustCanary":true,"nativeTokenDecimals":18}}'

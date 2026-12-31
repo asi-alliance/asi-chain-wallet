@@ -1,5 +1,5 @@
 import { configureStore, Middleware } from "@reduxjs/toolkit";
-import { DeployStatus, ReadRateLimitError, ReadRateLimiter, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { DeployStatus, ReadRateLimitError, ReadRateLimiter, SignerService, WalletTypes } from "@asichain/asi-wallet-sdk";
 import walletsStore, { selectSelectedNetworkRevision } from "store/WalletsStore";
 import { invalidateAccountReads, walletsApi, WalletsApiTags } from "store/WalletsStore/api";
 import { getAsiDeployTerms, submitAsiBridgeLock } from "./asi";
@@ -30,7 +30,7 @@ jest.mock("./activity", () => ({
     updateBridgeTransfer: jest.fn(),
 }));
 
-const setup = () => {
+const setup = (rustCanary = false) => {
     (updateBridgeTransfer as jest.Mock).mockResolvedValue(true);
     const initial = walletsStore(undefined, { type: "init" });
     const limiter = new ReadRateLimiter();
@@ -55,7 +55,7 @@ const setup = () => {
         reducer: { walletsStore, walletsApi: walletsApi.reducer, auth: () => ({ activeSignerId: "signer" }) },
         preloadedState: {
             walletsStore: {
-                ...initial, selectedAccountId: "account",
+                ...initial, selectedNetwork: { ...initial.selectedNetwork, rustCanary }, selectedAccountId: "account",
                 wallets: [{
                     id: "wallet", signerId: "signer", isUnlocked: true, type: WalletTypes.HD,
                     accounts: [{ id: "account", address: "sender", index: 0, name: "Sender", publicKey: "test" }],
@@ -74,6 +74,35 @@ const setup = () => {
     });
     return { store, lock, walletService, invalidations, networkRevision };
 };
+
+test("a canary lock posts only the verified request and persists the profile for recovery", async () => {
+    const { store, lock, walletService } = setup(true);
+    const request = {
+        signature: "mock", sigAlgorithm: "secp256k1", deployer: "fixture",
+        data: { term: "mock", shardId: "root", phloLimit: 1, phloPrice: "1" },
+    };
+    const signed = { ...request, deployId: "mock", deployDataProtoBase64: "local" };
+    jest.spyOn(walletService, "signBridgeDeploy").mockResolvedValue(signed);
+    const verify = jest.spyOn(SignerService, "canaryDeployRequest").mockReturnValue(request);
+    try {
+        (submitAsiBridgeLock as jest.Mock).mockResolvedValue({ status: "pending" });
+        await store.dispatch(lock);
+        expect(verify).toHaveBeenCalledWith(signed);
+        expect(saveBridgeTransfer).toHaveBeenCalledWith(expect.objectContaining({ rustCanary: true }), true);
+        expect((submitAsiBridgeLock as jest.Mock).mock.calls[0][1]).toEqual(request);
+    } finally {
+        verify.mockRestore();
+    }
+});
+
+test("a canary lock rejects an unverified SDK response before reserving funds", async () => {
+    const { store, lock, walletService } = setup(true);
+    const reserve = jest.spyOn(walletService, "addTransactionReservation");
+    await expect(store.dispatch(lock)).rejects.toThrow();
+    expect(saveBridgeTransfer).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
+    expect(submitAsiBridgeLock).not.toHaveBeenCalled();
+});
 
 test("a rate limit on the final terms check prevents signing with previously confirmed fees", async () => {
     const { store, lock, walletService } = setup();

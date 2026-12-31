@@ -3,7 +3,7 @@ version: 0.2
 phases:
   install:
     runtime-versions:
-      nodejs: 16
+      nodejs: 22
     commands:
       - |
           cat <<EOF > .env
@@ -26,7 +26,7 @@ phases:
           else
             echo "❌ WARNING: NETWORKS is not valid JSON"
           fi
-      - npm install
+      - npm ci --legacy-peer-deps
       - echo "Install phase complete..."
 
   build:
