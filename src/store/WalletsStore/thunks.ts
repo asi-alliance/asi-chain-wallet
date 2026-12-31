@@ -1,15 +1,29 @@
 import {
+    balanceRefreshRequired,
+    deployWatchStarted,
     deployStatusChanged,
+    deployWatchFailed,
     deployWatchUnresolved,
     IAccountDefaultUpdateFieldsPayload,
+    selectAccounts,
+    selectActiveWallet,
+    selectIsNetworkSettingsLocked,
+    selectSelectedAccount,
+    selectSelectedNetworkRevision,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
+import { monitorAsiLock, stopAsiLock } from "bridge/asiMonitor";
+import { normalizeTxId, validateBridgeQuote } from "bridge/api";
+import { buildAsiBridgeLock, getAsiDeployTerms, submitAsiBridgeLock, AsiDeployTerms } from "bridge/asi";
 import {
-    BRIDGE_LOCK_MAX_GAS_COST,
-    BRIDGE_LOCK_PHLO_LIMIT,
-    BRIDGE_LOCK_PHLO_PRICE,
-    RChainService,
-} from "services/rchain";
+    BridgeTransfer,
+    bridgeSourceKey,
+    newBridgeTransfer,
+    requireClearBridgeSource,
+    saveBridgeTransfer,
+    updateBridgeTransfer,
+} from "bridge/activity";
+import { asiNetworkMatches, AsiBridgeChain, BridgeEnvironment, bridgeRouteById, bridgeWritesEnabled, withAsiShard } from "bridge/routes";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -20,27 +34,36 @@ import {
 import {
     Address,
     DeployStatus,
-    IDeployStatusResult,
-    IDeployWatchCallbacks,
+    IReservedOperationResult,
     INetworkConfig,
     INetworkUpdate,
     NetworkId,
     NetworkName,
-    SignedResult,
+    SignerService,
+    toExactAtomicAmount,
     getErrorMessage,
     IKeyfileImportPreview,
     IWalletKeyfile,
 } from "@asichain/asi-wallet-sdk";
-import { SdkWalletService } from "sdk";
+import {
+    getDeployVerdictMessage,
+    IWalletActionError,
+    toWalletActionError,
+} from "sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import { RootState } from "store";
 import { createAppAsyncThunk, TAppThunk } from "store/appThunk";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
-import { walletsApi, WalletsApiTags } from "./api";
+import { MAX_BALANCE_READS, retainBalance } from "./balanceReads";
+import { getAccountKey, IAccountQueryArgs, invalidateAccountReads, walletsApi, WalletsApiTags } from "./api";
 import {
+    getNetworkRevision,
     getUnlockedAccountFromWalletsMeta,
     getUnlockedWalletAndAccountFromWalletsMeta,
 } from "./helpers";
+
+const NETWORK_SETTINGS_LOCKED_ERROR: string =
+    "Network settings cannot be changed while an operation is awaiting confirmation";
 
 const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this transfer before it was finalized";
@@ -48,45 +71,45 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
 
-interface IDeployWatchCallbacksOptions {
-    deployId: string;
-    dispatch: (action: AnyAction) => void;
-    invalidateAccountData: () => void;
-    fallbackUnresolvedMessage: string;
+function trackSubmission(
+    { deployId, subscribe }: IReservedOperationResult,
+    dispatch: (action: AnyAction) => void,
+    invalidate: () => void,
+    fallback: string,
+) {
+    dispatch(deployWatchStarted(deployId));
+    // A completed reservation replays its result inside subscribe, before it returns.
+    let finished = false;
+    let unsubscribe: (() => void) | undefined;
+    const finish = (action: AnyAction) => {
+        if (finished) return;
+        finished = true;
+        dispatch(action);
+        invalidate();
+        unsubscribe?.();
+    };
+    const fail = (error: Error) => {
+        const verdict = getDeployVerdictMessage(error);
+        finish(verdict
+            ? deployWatchFailed({ deployId, reason: verdict })
+            : deployWatchUnresolved({ deployId, reason: getErrorMessage(error, fallback) }));
+    };
+    unsubscribe = subscribe({
+        onStatus: ({ status }) => {
+            if (!finished && status !== DeployStatus.FINALIZED) {
+                dispatch(deployStatusChanged({
+                    deployId, status: status === DeployStatus.CHECK_ERROR ? DeployStatus.DEPLOYING : status,
+                }));
+            }
+        },
+        onConfirmed: () => finish(deployStatusChanged({ deployId, status: DeployStatus.FINALIZED })),
+        onVerdict: fail,
+        onError: fail,
+    });
+    if (finished) unsubscribe();
+    else invalidate();
+    return { deployId };
 }
-
-const buildDeployWatchCallbacks = ({
-    deployId,
-    dispatch,
-    invalidateAccountData,
-    fallbackUnresolvedMessage,
-}: IDeployWatchCallbacksOptions): IDeployWatchCallbacks => ({
-    onStatus: (result: IDeployStatusResult) =>
-        dispatch(
-            deployStatusChanged({
-                deployId,
-                status:
-                    result.status === DeployStatus.CHECK_ERROR
-                        ? DeployStatus.DEPLOYING
-                        : result.status,
-            }),
-        ),
-    onConfirmed: () => {
-        dispatch(
-            deployStatusChanged({ deployId, status: DeployStatus.FINALIZED }),
-        );
-        invalidateAccountData();
-    },
-    onError: (error: Error) => {
-        dispatch(
-            deployWatchUnresolved({
-                deployId,
-                reason: getErrorMessage(error, fallbackUnresolvedMessage),
-            }),
-        );
-        invalidateAccountData();
-    },
-});
 
 export const loadWalletsFromStorage = createAppAsyncThunk(
     "wallets-store/loadWalletsFromStorage",
@@ -125,19 +148,6 @@ export interface IAccountRemovePayload {
 
 export interface IAccountUpdateNamePayload extends IAccountDefaultUpdateFieldsPayload {
     name: string;
-}
-
-export interface IAccountUpdateNameResponse {
-    account: IAccountMeta;
-    name: string;
-}
-
-export interface IAccountDefaultGetFieldsPayload {
-    accountId: string;
-}
-
-export interface IAccountGetBalanceResponse extends IAccountDefaultGetFieldsPayload {
-    balance: string;
 }
 
 export interface ITransferPayload {
@@ -196,6 +206,10 @@ export const selectAccount = createAppAsyncThunk<
         );
 
         return account.id;
+    },
+    {
+        condition: (accountId, { getState }) =>
+            getState().walletsStore.selectedAccountId !== accountId,
     },
 );
 
@@ -431,27 +445,15 @@ export const updateCustomNetwork = createAppAsyncThunk<
     "walletsStore/updateCustomNetwork",
     async (
         { id, update }: IUpdateNetworkPayload,
-        { dispatch, getState, rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
+        if (selectIsNetworkSettingsLocked(getState(), id)) {
+            return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
+        }
+
         try {
-            const updatedNetwork = await walletService.updateCustomNetwork(
-                id,
-                update,
-            );
-
-            if (
-                update.config &&
-                getState().walletsStore.selectedNetwork.id === id
-            ) {
-                dispatch(
-                    walletsApi.util.invalidateTags([
-                        WalletsApiTags.BALANCE,
-                        WalletsApiTags.HISTORY,
-                    ]),
-                );
-            }
-
-            return updatedNetwork;
+            // The fulfilled reducer switches cache keys when the revision changes.
+            return await walletService.updateCustomNetwork(id, update);
         } catch (error) {
             return rejectWithValue(
                 getErrorMessage(error, "Failed to update custom network"),
@@ -468,8 +470,12 @@ export const removeCustomNetwork = createAppAsyncThunk<
     "walletsStore/removeCustomNetwork",
     async (
         { id }: ICustomNetworkDefaultGetFieldsPayload,
-        { rejectWithValue, extra: { walletService } },
+        { getState, rejectWithValue, extra: { walletService } },
     ) => {
+        if (selectIsNetworkSettingsLocked(getState(), id)) {
+            return rejectWithValue(NETWORK_SETTINGS_LOCKED_ERROR);
+        }
+
         try {
             await walletService.removeCustomNetwork(id);
 
@@ -492,12 +498,13 @@ export const removeCustomNetwork = createAppAsyncThunk<
 
 export const sendTransaction = createAppAsyncThunk<
     { deployId: string },
-    ITransferPayload
+    ITransferPayload,
+    { rejectValue: IWalletActionError }
 >(
     "wallets-store/sendTransaction",
     async (
         { walletId, accountId, to, amount, password }: ITransferPayload,
-        { getState, dispatch, extra: { walletService } },
+        { getState, dispatch, rejectWithValue, extra: { walletService } },
     ) => {
         if (to.trim().toLowerCase().startsWith("0x")) {
             throw new Error("Sending to Ethereum addresses is not supported");
@@ -515,38 +522,36 @@ export const sendTransaction = createAppAsyncThunk<
             );
         }
 
-        const { deployId, subscribe } = await walletService.transfer(
-            {
-                walletId,
-                accountId,
-                to,
-                amount,
-            },
-            password,
-        );
-
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
-            );
+        const balanceArgs = {
+            accountId,
+            networkRevision: selectSelectedNetworkRevision(getState()),
         };
+        let submission: IReservedOperationResult;
 
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
-            }),
+        try {
+            submission = await walletService.transfer(
+                {
+                    walletId,
+                    accountId,
+                    to,
+                    amount,
+                },
+                password,
+            );
+        } catch (error) {
+            return rejectWithValue(toWalletActionError(error));
+        }
+
+        const { requestId } = walletsApi.endpoints.getBalance.select(balanceArgs)(getState());
+        dispatch(
+            balanceRefreshRequired({ ...balanceArgs, requestId: requestId ?? null }),
         );
 
-        invalidateAccountData();
-
-        return { deployId };
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, balanceArgs.networkRevision)),
+            FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE,
+        );
     },
 );
 
@@ -555,12 +560,14 @@ export interface IDeployContractPayload {
     accountId: string;
     term: string;
     phloLimit: number;
+    phloPrice: string;
     password?: string;
 }
 
 export const deployContract = createAppAsyncThunk<
     { deployId: string },
-    IDeployContractPayload
+    IDeployContractPayload,
+    { rejectValue: IWalletActionError }
 >(
     "wallets-store/deployContract",
     async (
@@ -569,9 +576,10 @@ export const deployContract = createAppAsyncThunk<
             accountId,
             term,
             phloLimit,
+            phloPrice,
             password,
         }: IDeployContractPayload,
-        { getState, dispatch, extra: { walletService } },
+        { getState, dispatch, rejectWithValue, extra: { walletService } },
     ) => {
         const deployerAccount: IUnlockedAccountMeta | null =
             getUnlockedAccountFromWalletsMeta(
@@ -585,145 +593,154 @@ export const deployContract = createAppAsyncThunk<
             );
         }
 
-        const { deployId, subscribe } = await walletService.deploy(
-            { walletId, accountId, term, phloLimit },
-            password,
-        );
+        const networkRevision = selectSelectedNetworkRevision(getState());
+        let submission: IReservedOperationResult;
 
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
+        try {
+            submission = await walletService.deploy(
+                { walletId, accountId, term, phloLimit, phloPrice },
+                password,
             );
-        };
+        } catch (error) {
+            return rejectWithValue(toWalletActionError(error));
+        }
 
-        subscribe(
-            buildDeployWatchCallbacks({
-                deployId,
-                dispatch,
-                invalidateAccountData,
-                fallbackUnresolvedMessage:
-                    FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
-            }),
+        return trackSubmission(
+            submission, dispatch,
+            () => dispatch(invalidateAccountReads(accountId, networkRevision)),
+            FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE,
         );
-
-        invalidateAccountData();
-
-        return { deployId };
     },
 );
+
+export const readAsiTerms = (network: Network, chain: AsiBridgeChain): TAppThunk<Promise<AsiDeployTerms>> =>
+    (_dispatch, _state, { walletService }) => getAsiDeployTerms(network, chain, walletService.getReadRateLimiter());
 
 export interface IBridgeLockPayload {
     walletId: string;
     accountId: string;
+    routeId: string;
+    environment: BridgeEnvironment;
     recipient: string;
-    amount: string;
-    destChainId: number;
-    bridgeUri: string;
+    atomicAmount: bigint;
+    terms: AsiDeployTerms;
+    networkRevision: string;
     password?: string;
-    network: Network;
+    assertSelection: () => void;
 }
 
-export const bridgeLock = createAppAsyncThunk<
-    { deployId: string },
-    IBridgeLockPayload
->(
-    "wallets-store/bridgeLock",
-    async (
-        {
-            walletId,
-            accountId,
-            recipient,
-            amount,
-            destChainId,
-            bridgeUri,
-            password,
-            network,
-        }: IBridgeLockPayload,
-        { dispatch, extra: { walletService } },
-    ) => {
-        const rchain = new RChainService(
-            network.validatorUrl,
-            network.observerUrl,
-            undefined,
-            undefined,
-            network.indexerUrl,
-        );
-
-        const atomicAmount: bigint = SdkWalletService.toAtomicAmount(amount);
-
-        const lockTerm: string = rchain.buildBridgeLockTerm(
-            atomicAmount.toString(),
-            recipient,
-            destChainId,
-            bridgeUri,
-        );
-
-        const signedLock: SignedResult = await walletService.signDeploy(
-            {
-                walletId,
-                accountId,
-                term: lockTerm,
-                phloLimit: BRIDGE_LOCK_PHLO_LIMIT,
-                phloPrice: BRIDGE_LOCK_PHLO_PRICE,
-            },
-            password,
-        );
-
-        const deployId: string = signedLock.deployId;
-
-        const reservation = await walletService.addTransactionReservation(
-            {
-                walletId,
-                accountId,
-                kind: "deploy",
-                deployId,
-                term: lockTerm,
-                pendingAmount:
-                    atomicAmount +
-                    BRIDGE_LOCK_MAX_GAS_COST,
-                gasCost: BRIDGE_LOCK_MAX_GAS_COST,
-            },
-            password,
-        );
-
-        try {
-            await rchain.submitDeploy(signedLock);
-        } catch (error: unknown) {
-            await walletService.removeTransactionReservation(
-                walletId,
-                reservation.id,
-            ).catch((releaseError: unknown) =>
-                console.error(
-                    "bridgeLock: failed to release the reservation of the rejected deploy:",
-                    releaseError,
-                ),
-            );
-
-            throw error;
+export const bridgeLock = ({
+    walletId, accountId, routeId, environment, recipient, atomicAmount, terms, networkRevision, password, assertSelection,
+}: IBridgeLockPayload): TAppThunk<Promise<void>> => async (dispatch, getState, { walletService }) => {
+    const route = bridgeRouteById(environment, routeId);
+    const network = getState().walletsStore.selectedNetwork;
+    const account = selectSelectedAccount(getState());
+    if (!bridgeWritesEnabled || route?.source.kind !== "asi" || !account ||
+        !asiNetworkMatches(route.source, network)) {
+        throw new Error("The selected ASI network does not match this bridge deployment.");
+    }
+    const assertCurrent = () => {
+        const state = getState();
+        if (selectSelectedNetworkRevision(state) !== networkRevision ||
+            selectActiveWallet(state)?.id !== walletId || selectSelectedAccount(state)?.id !== accountId) {
+            throw new Error("The ASI account or network changed. Review the transfer and try again.");
         }
+        assertSelection();
+    };
+    assertCurrent();
+    await requireClearBridgeSource(bridgeSourceKey(route, account.address));
+    const [balance, updatedTerms] = await Promise.all([
+        walletService.getAvailableBalance(walletId, accountId),
+        dispatch(readAsiTerms(network, route.source)),
+        validateBridgeQuote(route, atomicAmount),
+    ]);
+    assertCurrent();
+    if (terms.shardId !== updatedTerms.shardId) {
+        throw new Error("The ASI shard changed. Review the transfer before signing.");
+    }
+    if (terms.limit !== updatedTerms.limit || terms.price !== updatedTerms.price) {
+        throw new Error("The ASI fee changed. Review the updated transfer fee before signing.");
+    }
+    if (toExactAtomicAmount(balance, route.source.decimals) < atomicAmount + terms.fee) {
+        throw new Error("Insufficient ASI balance including the maximum fee.");
+    }
 
-        const invalidateAccountData = (): void => {
-            dispatch(
-                walletsApi.util.invalidateTags([
-                    { type: WalletsApiTags.BALANCE, id: accountId },
-                    { type: WalletsApiTags.HISTORY, id: accountId },
-                ]),
-            );
-        };
+    const term = buildAsiBridgeLock(route.source, atomicAmount, recipient, route.destination.routeId, network.rustCanary);
+    const revision = getState().walletsStore.networkGeneration;
+    const signed = await walletService.signBridgeDeploy(network.id, {
+        walletId, accountId, term, phloLimit: terms.limit, phloPrice: terms.price, shardId: updatedTerms.shardId,
+    }, password).finally(() => {
+        // Signing can replace the SDK session even on the same network or on failure.
+        dispatch(walletsApi.util.invalidateTags([{ type: WalletsApiTags.PHLO_TERMS, id: String(revision) }]));
+    });
+    assertCurrent();
+    // Validate the signed bytes and deploy ID before creating a reservation or journal entry.
+    const webDeploy = network.rustCanary ? SignerService.canaryDeployRequest(signed) : signed;
+    const deployId = normalizeTxId("asi", network.rustCanary ? signed.deployId : signed.signature);
+    if (!deployId || (network.rustCanary && signed.data.term !== term) ||
+        signed.data.phloPrice !== terms.price.toString() || signed.data.phloLimit !== terms.limit ||
+        signed.data.shardId !== updatedTerms.shardId) {
+        throw new Error("The SDK returned an incompatible ASI deploy. Check the Native18 SDK version.");
+    }
+    const invalidate = () => dispatch(invalidateAccountReads(accountId, networkRevision));
+    const pendingAmount = atomicAmount + terms.fee;
+    const transfer = {
+        ...newBridgeTransfer(withAsiShard(route, updatedTerms.shardId), account.address, atomicAmount, account.address, recipient, deployId),
+        status: "prepared" as const,
+        networkRevision,
+        rustCanary: network.rustCanary,
+        observerUrl: network.observerUrl,
+        validatorUrl: network.validatorUrl,
+        reservedAmount: pendingAmount.toString(),
+        deployExpiresAfter: updatedTerms.deployLifespan === undefined ? undefined
+            : signed.data.validAfterBlockNumber + updatedTerms.deployLifespan,
+    };
 
-        walletService.watchDeploy(deployId, {
-            onConfirmed: invalidateAccountData,
-            onError: invalidateAccountData,
-        });
+    await saveBridgeTransfer(transfer, true);
+    invalidate();
+    let current: BridgeTransfer = transfer;
+    let reservationId: string | undefined;
+    try {
+        assertCurrent();
+        const reservation = await walletService.addTransactionReservation({
+            walletId, accountId, kind: "deploy", deployId, term,
+            pendingAmount, gasCost: terms.fee,
+        }, password);
+        reservationId = reservation.id;
+        const submitting = { status: "unknown" as const, reservationId };
+        // Notify the activity reader after the POST. A restart can still recover this claim.
+        if (!await updateBridgeTransfer(transfer, submitting, false)) {
+            throw new Error("This bridge submission was interrupted before sending.");
+        }
+        current = { ...current, ...submitting };
+        assertCurrent();
+    } catch (error) {
+        await updateBridgeTransfer(current, { status: "source-failed", detail: "ASI lock was not submitted." })
+            .finally(() => dispatch(releaseAsiBridgeReservation(walletId, accountId, reservationId, networkRevision)));
+        throw error;
+    }
 
-        invalidateAccountData();
+    const { rateLimit, ...outcome } = await submitAsiBridgeLock(network.validatorUrl, webDeploy, deployId, walletService.getReadRateLimiter());
+    if (outcome.status === "source-failed") {
+        // The journal may already have seen execution while the POST was in flight.
+        if (!await updateBridgeTransfer(current, outcome, true, (row) => !row.asiOutcome)) return;
+        dispatch(stopAsiLock(current, network.id));
+        await dispatch(releaseAsiBridgeReservation(walletId, accountId, current.reservationId, networkRevision));
+        throw new Error(outcome.detail);
+    }
+    // An ambiguous POST may already be in the queue. Never submit it a second time.
+    if (!await updateBridgeTransfer(current, outcome)) return;
+    walletService.startReservationMonitoring(walletId, reservationId);
+    dispatch(monitorAsiLock(current, network.id)).start(rateLimit);
+    invalidate();
+};
 
-        return { deployId };
-    },
-);
+export const releaseAsiBridgeReservation = (walletId: string, accountId: string, reservationId?: string, networkRevision?: string):
+    TAppThunk<Promise<void>> => async (dispatch, _getState, { walletService }) => {
+    // The SDK may have already settled this reservation.
+    if (reservationId) await walletService.removeTransactionReservation(walletId, reservationId).catch(() => undefined);
+    dispatch(invalidateAccountReads(accountId, networkRevision));
+};
 
 export interface IExportWalletKeyfilePayload {
     walletId: string;
@@ -758,7 +775,74 @@ export const exploreDeploy =
     (_dispatch, _getState, { walletService }) =>
         walletService.exploreDeploy(term);
 
+export const getActiveNetworkRevision =
+    (): TAppThunk<string> =>
+    (_dispatch, _getState, { walletService }) =>
+        getNetworkRevision(walletService.getActiveNetwork());
+
 export const checkWalletUnlocked =
     (walletId: string): TAppThunk<boolean> =>
     (_dispatch, _getState, { walletService }) =>
         walletService.isWalletUnlocked(walletId);
+
+export const refreshBalanceOnce = (args: IAccountQueryArgs): TAppThunk<Promise<void>> =>
+    async (dispatch) => {
+        const release = retainBalance(getAccountKey(args), { manual: true });
+        try {
+            // Create missing entries, then detach so invalidation only
+            // refetches for mounted views.
+            const request = dispatch(walletsApi.endpoints.getBalance.initiate(args, { forceRefetch: true }));
+            request.unsubscribe();
+            await request;
+        } finally {
+            release();
+        }
+    };
+
+export const refreshAccountBalances = (): TAppThunk<Promise<void>> =>
+    async (dispatch, getState) => {
+        const state = getState();
+        const networkRevision = selectSelectedNetworkRevision(state);
+        const wallet = selectActiveWallet(state);
+        if (!wallet) return;
+        const accounts = wallet.accounts;
+        let next = 0;
+        const worker = async () => {
+            while (next < accounts.length) {
+                const current = getState();
+                if (
+                    document.hidden ||
+                    current.walletsStore.sessionRevision !== state.walletsStore.sessionRevision ||
+                    selectActiveWallet(current)?.id !== wallet.id ||
+                    current.walletsStore.networkGeneration !== state.walletsStore.networkGeneration
+                ) {
+                    return;
+                }
+
+                const accountId = accounts[next++].id;
+                if (!selectAccounts(current).some((account) => account.id === accountId)) continue;
+                const args = { accountId, networkRevision };
+                const selectRead = walletsApi.endpoints.getBalance.select(args);
+                const read = selectRead(current);
+                // Compare request IDs instead of timestamps: a selection and a
+                // batch can refresh the same account within one millisecond.
+                const initial = selectRead(state);
+                if (read.isLoading) {
+                    await dispatch(walletsApi.util.getRunningQueryThunk("getBalance", args));
+                    continue;
+                }
+                if (read.requestId && (initial.isLoading || read.requestId !== initial.requestId)) continue;
+                await dispatch(refreshBalanceOnce(args));
+            }
+        };
+        // A selection can start a row's read before a worker reaches it.
+        // Keep that read alive for the batch even if the view then unmounts.
+        const releases = accounts.map(({ id }) =>
+            retainBalance(getAccountKey({ accountId: id, networkRevision })),
+        );
+        try {
+            await Promise.all(Array.from({ length: MAX_BALANCE_READS }, worker));
+        } finally {
+            releases.forEach((release) => release());
+        }
+    };

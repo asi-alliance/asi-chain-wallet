@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useNodeStatus } from "store/WalletsStore/api";
+import React, { useCallback, useState } from "react";
 import styled, { useTheme } from "styled-components";
 import { useSelector } from "react-redux";
 import { useLocation } from "react-router-dom";
@@ -8,7 +9,7 @@ import { DesktopNavComponent } from "./DesktopNavComponent";
 import { MobileNavDrawerComponent } from "./MobileNavDrawerComponent";
 import { getNavItems } from "./navItems";
 import { useMediaQuery } from "hooks";
-import { selectAccounts, selectSelectedNetworkId } from "store/WalletsStore";
+import { selectAccounts } from "store/WalletsStore";
 
 const Container = styled.div`
     min-height: 100vh;
@@ -39,59 +40,19 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     const observerUrl = useSelector(
         (state: RootState) => state.walletsStore.selectedNetwork.observerUrl,
     );
-    const selectedNetworkId = useSelector(selectSelectedNetworkId);
     const hasAccounts = useSelector(
         (state: RootState) => selectAccounts(state).length > 0,
     );
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-    const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
-    const [networkStatus, setNetworkStatus] = useState<
-        "connected" | "disconnected" | "checking"
-    >("checking");
+    const status = useNodeStatus(observerUrl);
+    const node = status.currentData;
+    const networkStatus = node?.limit ? "limited"
+        : !node || status.isFetching ? "checking"
+        : node.connected ? "connected" : "disconnected";
 
     const openMobileMenu = useCallback(() => setMobileMenuOpen(true), []);
     const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
-
-    useEffect(() => {
-        let active = true;
-        let latestCheck = 0;
-        const checkNetwork = async () => {
-            const checkId = ++latestCheck;
-            if (!observerUrl) {
-                setNetworkStatus("disconnected");
-                return;
-            }
-
-            setNetworkStatus("checking");
-            try {
-                const response = await fetch(observerUrl + "/api/status", {
-                    method: "GET",
-                    headers: { Accept: "application/json" },
-                    signal: AbortSignal.timeout(5000),
-                });
-                if (active && checkId === latestCheck) {
-                    setNetworkStatus(response.ok ? "connected" : "disconnected");
-                }
-            } catch {
-                if (active && checkId === latestCheck) {
-                    setNetworkStatus("disconnected");
-                }
-            } finally {
-                if (active && checkId === latestCheck) {
-                    setLastRefresh(new Date());
-                }
-            }
-        };
-
-        checkNetwork();
-        const interval = setInterval(checkNetwork, 60000); // Check every minute
-
-        return () => {
-            active = false;
-            clearInterval(interval);
-        };
-    }, [observerUrl, selectedNetworkId]);
 
     const isNavCollapsed = useMediaQuery(
         `(max-width: ${theme.breakpoints.navigation})`,
@@ -109,7 +70,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
             <DesktopNavComponent
                 navItems={navItems}
                 networkStatus={networkStatus}
-                lastRefresh={lastRefresh}
+                lastRefresh={node?.lastSuccessAt}
             />
 
             <MobileNavDrawerComponent

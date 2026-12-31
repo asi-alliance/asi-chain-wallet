@@ -1,3 +1,4 @@
+import { isValidUrl } from "@asichain/asi-wallet-sdk";
 import { WalletPreferencesStorage } from "services/walletPreferences";
 import {
     IAccountMeta,
@@ -8,37 +9,29 @@ import {
     IWalletMeta,
     WalletStoreState,
 } from "types/wallet";
-import { Transaction } from "types/transactions";
-import { TransactionStatus } from "@asichain/asi-wallet-sdk";
 
 export interface IUnlockedWalletAndAccountPathFromMeta {
     wallet: IUnlockedWalletMeta;
     account: IUnlockedAccountMeta;
 }
 
-export interface ITransactionStatusUpdate {
-    deployId: string;
-    status: TransactionStatus;
-    error?: string;
-}
+export { getNetworkRevision } from "utils/networkRevision";
 
-export const updateTransactionStatus = (
-    transactions: Transaction[],
-    { deployId, status, error }: ITransactionStatusUpdate,
-): void => {
-    const targetTransaction: Transaction | undefined = transactions.find(
-        (transaction: Transaction) => transaction.deployId === deployId,
-    );
+export const getNetworkExternalLinks = (
+    explorerUrl?: string,
+    faucetUrl?: string,
+): { label: string; path: string }[] => {
+    const links: { label: string; path: string }[] = [];
 
-    if (!targetTransaction) {
-        return;
+    if (typeof explorerUrl === "string" && isValidUrl(explorerUrl)) {
+        links.push({ label: "Explorer", path: explorerUrl });
     }
 
-    targetTransaction.status = status;
-
-    if (error) {
-        targetTransaction.error = error;
+    if (typeof faucetUrl === "string" && isValidUrl(faucetUrl)) {
+        links.push({ label: "Faucet", path: faucetUrl });
     }
+
+    return links;
 };
 
 export const getUnlockedWalletAndAccountFromWalletsMeta = (
@@ -122,6 +115,11 @@ export const applyActiveWalletSession = (
     state: WalletStoreState,
     { wallet, selectedAccountId }: IActiveWalletSession,
 ): void => {
+    const active = state.wallets.find((item) => item.isUnlocked);
+    if (active && (active.id !== wallet.id || active.signerId !== wallet.signerId)) {
+        state.sessionRevision += 1;
+        state.balanceRefreshRequests = {};
+    }
     addWalletToWalletsStore(state.wallets, wallet);
     lockOtherWallets(state.wallets, wallet.signerId);
     state.selectedAccountId = selectedAccountId;

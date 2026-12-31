@@ -1,6 +1,6 @@
 import { utils } from 'ethers';
 
-const RCHAIN_ADDRESS_START_STRING: string = "1111";
+const ASI_ADDRESS_PREFIX: string = "1111";
 const ETH_ADDRESS_START_STRING: string = "0x";
 const ADDRESS_MINIMUM_LENGTH: number = 52;
 const ADDRESS_MAXIMUM_LENGTH: number = 57;
@@ -10,7 +10,7 @@ export interface IInputWithValidation {
     validationMessages: string[];
 }
 
-const validateRChainAddress = (
+const validateAsiAddress = (
     value: string
 ): IInputWithValidation => {
     const currentValue = value.trim();
@@ -20,9 +20,9 @@ const validateRChainAddress = (
         return { validationMessages, isValid: false };
     }
 
-    if (!currentValue.startsWith(RCHAIN_ADDRESS_START_STRING)) {
+    if (!currentValue.startsWith(ASI_ADDRESS_PREFIX)) {
         validationMessages.push(
-            `Your input must start with ${RCHAIN_ADDRESS_START_STRING}`
+            `Your input must start with ${ASI_ADDRESS_PREFIX}`
         );
     }
 
@@ -71,27 +71,23 @@ const addressValidation = (value: string): IInputWithValidation => {
         return { isValid: false, validationMessages: ['Address is required'] };
     }
 
-    if (trimmedValue.startsWith(RCHAIN_ADDRESS_START_STRING)) {
-        return validateRChainAddress(trimmedValue);
+    if (trimmedValue.startsWith(ASI_ADDRESS_PREFIX)) {
+        return validateAsiAddress(trimmedValue);
     } else if (trimmedValue.startsWith(ETH_ADDRESS_START_STRING)) {
         return validateEthAddress(trimmedValue);
-    } else {
-        const rchainResult = validateRChainAddress(trimmedValue);
-        const ethResult = validateEthAddress(trimmedValue);
-        
-        if (rchainResult.isValid) {
-        return rchainResult;
-        } else if (ethResult.isValid) {
-        return ethResult;
-        } else {
-        return {
-            isValid: false,
-            validationMessages: [
-                `Address format not recognized: RChain addresses start with "1111"`
-            ]
-        };
-        }
     }
+
+    const ethResult = validateEthAddress(trimmedValue);
+    if (ethResult.isValid) {
+        return ethResult;
+    }
+
+    return {
+        isValid: false,
+        validationMessages: [
+            `ASI Chain addresses start with "${ASI_ADDRESS_PREFIX}".`
+        ]
+    };
 }
 
 export default addressValidation;

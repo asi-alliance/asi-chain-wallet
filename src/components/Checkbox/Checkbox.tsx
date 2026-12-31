@@ -40,13 +40,14 @@ const CheckboxBox = styled.span`
     &::after {
         content: "";
         position: absolute;
-        top: 2px;
-        left: 5px;
-        width: 4px;
-        height: 8px;
+        top: 50%;
+        left: 50%;
+        box-sizing: border-box;
+        width: 6px;
+        height: 10px;
         border: solid ${({ theme }) => theme.text.inverse};
         border-width: 0 2px 2px 0;
-        transform: rotate(45deg) scale(0);
+        transform: translate(-50%, -60%) rotate(45deg) scale(0);
         transition: transform ${({ theme }) => theme.motion.fast}
             ${({ theme }) => theme.motion.easing};
     }
@@ -69,7 +70,7 @@ const CheckboxInput = styled.input`
     }
 
     &:checked + ${CheckboxBox}::after {
-        transform: rotate(45deg) scale(1);
+        transform: translate(-50%, -60%) rotate(45deg) scale(1);
     }
 
     &:focus-visible + ${CheckboxBox} {

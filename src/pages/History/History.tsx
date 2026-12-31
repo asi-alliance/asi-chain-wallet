@@ -6,7 +6,7 @@ import { RootState } from "store";
 import {
     selectIsAccountUnlocked,
     selectSelectedAccount,
-    selectSelectedNetworkId,
+    selectSelectedNetworkRevision,
 } from "store/WalletsStore/";
 import {
     IHistoryQueryArgs,
@@ -23,10 +23,7 @@ import {
 import { Transaction } from "types/transactions";
 import { DownloadIcon } from "components/Icons";
 import { AccountSelector } from "components/AccountSelector";
-import {
-    ACCOUNT_DATA_POLLING_INTERVAL_MS,
-    ACCOUNT_DATA_POLLING_INTERVAL_SECONDS,
-} from "constants/polling";
+import { HISTORY_INTERVAL_MS } from "constants/polling";
 import { useHistoryFilters, useMediaQuery, useScreen } from "hooks";
 import { FilterLabel } from "styles/sharedStyledComponents";
 import { HistoryFilter } from "./components/HistoryFilter";
@@ -210,7 +207,7 @@ const HISTORY_REFRESH_ERROR =
 
 export const History: React.FC = () => {
     const selectedAccount = useSelector(selectSelectedAccount);
-    const networkId = useSelector(selectSelectedNetworkId);
+    const networkRevision = useSelector(selectSelectedNetworkRevision);
     const isAccountUnlocked = useSelector((state: RootState) =>
         selectedAccount
             ? selectIsAccountUnlocked(state, selectedAccount.id)
@@ -231,7 +228,7 @@ export const History: React.FC = () => {
         selectedAccount && isAccountUnlocked
             ? {
                   accountId: selectedAccount.id,
-                  networkId,
+                  networkRevision,
                   // Status is filtered on the transaction model, so every source stays loaded.
                   source: "all",
               }
@@ -243,7 +240,7 @@ export const History: React.FC = () => {
         isError,
         fulfilledTimeStamp,
     } = useGetTransactionHistoryQuery(historyArgs, {
-        pollingInterval: ACCOUNT_DATA_POLLING_INTERVAL_MS,
+        pollingInterval: HISTORY_INTERVAL_MS,
     });
 
     const hasLoadedTransactions = transactions !== EMPTY_TRANSACTIONS;
@@ -290,7 +287,7 @@ export const History: React.FC = () => {
                     <RefreshText>
                         <RefreshTextLine>
                             Auto-refresh: every{" "}
-                            {ACCOUNT_DATA_POLLING_INTERVAL_SECONDS}s
+                            {HISTORY_INTERVAL_MS / 1000}s
                         </RefreshTextLine>
                         <RefreshTextLine>
                             {isFetching && <RefreshSpinner aria-hidden="true" />}

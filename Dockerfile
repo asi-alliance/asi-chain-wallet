@@ -1,11 +1,12 @@
 # Build stage
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 # Set working directory
-WORKDIR /app/asi-chain-wallet
+WORKDIR /app
 
 # Install dependencies for node-gyp, canvas, and USB support
 RUN apk add --no-cache \
+    git \
     make \
     g++ \
     cairo-dev \
@@ -17,15 +18,11 @@ RUN apk add --no-cache \
     libusb-dev \
     linux-headers
 
-COPY --from=sdk_source /package.json /package-lock.json /app/asi-chain-wallet-sdk/
-RUN cd /app/asi-chain-wallet-sdk && npm ci
-COPY --from=sdk_source /dist /app/asi-chain-wallet-sdk/dist
-
 # Copy package files
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 
 # Copy source code
 COPY . .
@@ -43,7 +40,7 @@ FROM nginx:alpine
 RUN apk add --no-cache gettext
 
 # Copy built files from builder stage
-COPY --from=builder /app/asi-chain-wallet/build /usr/share/nginx/html
+COPY --from=builder /app/build /usr/share/nginx/html
 
 # Copy nginx configuration template
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template

@@ -2,12 +2,14 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
-import { DEFAULT_PHLO_LIMIT, DEFAULT_PHLO_PRICE, isIntegerInRange } from "@asichain/asi-wallet-sdk";
 import { RootState } from "store";
 import {
     selectAccountById,
     selectSelectedAccountId,
+    selectSelectedNetwork,
+    selectPhloTermsRevision,
 } from "store/WalletsStore";
+import { useGetPhloTermsQuery } from "store/WalletsStore/api";
 import { selectIsNetworkOperationPending } from "store/NetworkActivity";
 import {
     Card,
@@ -22,6 +24,12 @@ import { ISelectOption } from "components/Select/Select";
 import { DeployLiteModeWidget } from "components/DeployLiteModeWidget";
 import { DeployProModeWidget } from "components/DeployProModeWidget";
 import { useScreen } from "hooks/";
+import {
+    getDefaultDeployPhloLimit,
+    getPhloLimitError,
+    getPhloPriceError,
+    getPhloSettingsError,
+} from "utils/deployFees";
 
 const DeployContainer = styled.div`
     width: 100%;
@@ -33,7 +41,7 @@ const ModePanel = styled.div<{ $active: boolean }>`
 
 const DeployHeader = styled.div`
     display: flex;
-    align-items: end;
+    align-items: flex-start;
     width: 100%;
     flex-wrap: wrap;
     gap: ${({ theme }) => theme.spacing["3xl"]};
@@ -56,7 +64,7 @@ const FormRow = styled.div`
     display: flex;
     flex-wrap: wrap;
     gap: ${({ theme }) => theme.spacing.xl};
-    align-items: end;
+    align-items: flex-start;
 
     @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
         flex-direction: column;
@@ -70,12 +78,36 @@ const Label = styled.label`
     margin-bottom: ${({ theme }) => theme.control.labelGap};
     font-size: ${({ theme }) => theme.typography.size.sm};
     font-weight: 500;
+    line-height: ${({ theme }) => theme.typography.lineHeight.sm};
     color: ${({ theme }) => theme.text.primary};
+`;
+
+const DeployHeaderActions = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: ${({ theme }) => theme.spacing["3xl"]};
+    padding-top: ${({ theme }) =>
+        `calc(${theme.typography.lineHeight.sm} + ${theme.control.labelGap})`};
+
+    @media (max-width: ${({ theme }) => theme.breakpoints.laptop}) {
+        flex-direction: column;
+        width: 100%;
+        padding-top: 0;
+    }
 `;
 
 enum DeployPageMods {
     LITE = "lite",
     PRO = "pro",
+}
+
+const PHLO_TERMS_LOADING_MESSAGE = "Reading the validator minimum.";
+const PHLO_TERMS_UNAVAILABLE_ERROR =
+    "Failed to load the validator phlo terms for the selected network.";
+
+interface IProPhloPrice {
+    phloTermsRevision: number;
+    value: string;
 }
 
 const deployPageModsOptions: ISelectOption[] = [
@@ -113,13 +145,27 @@ export const Deploy: React.FC = () => {
         selectedAccountId ? selectAccountById(state, selectedAccountId) : null,
     );
     const isChainOperationPending = useSelector(selectIsNetworkOperationPending);
+    const { nodeApiProfile, rustCanary = false } = useSelector(selectSelectedNetwork);
+    const phloTermsRevision = useSelector(selectPhloTermsRevision);
+    const {
+        currentData: phloTerms,
+        isError: isPhloTermsError,
+        isFetching: isPhloTermsFetching,
+        refetch: refetchPhloTerms,
+    } = useGetPhloTermsQuery(phloTermsRevision);
     const { isTablet } = useScreen();
 
     const [selectedMode, setSelectedMode] = useState<DeployPageMods>(
         DeployPageMods.LITE,
     );
     const [hasOpenedPro, setHasOpenedPro] = useState(false);
-    const [phloLimit, setPhloLimit] = useState(DEFAULT_PHLO_LIMIT.toString());
+    const [limitInput, setLimitInput] = useState<{ rustCanary: boolean; value: string }>();
+    const phloLimit = limitInput?.rustCanary === rustCanary
+        ? limitInput.value
+        : getDefaultDeployPhloLimit(rustCanary, phloTerms?.maxPhloLimit);
+    const [proPhloPrice, setProPhloPrice] = useState<IProPhloPrice | null>(
+        null,
+    );
     const modeFocusPendingRef = useRef(false);
 
     useLayoutEffect(() => {
@@ -128,16 +174,42 @@ export const Deploy: React.FC = () => {
         document.getElementById(`deploy-mode-selector-${selectedMode}-button`)?.focus();
     }, [selectedMode]);
 
-    const phloPrice = DEFAULT_PHLO_PRICE.toString();
+    const minPhloPrice: string =
+        phloTerms && !isPhloTermsError ? phloTerms.minPhloPrice : "";
+    const proModePhloPrice: string =
+        proPhloPrice?.phloTermsRevision === phloTermsRevision
+            ? proPhloPrice.value
+            : minPhloPrice;
+    const phloTermsMessage: string = isPhloTermsError
+        ? PHLO_TERMS_UNAVAILABLE_ERROR
+        : PHLO_TERMS_LOADING_MESSAGE;
 
-    const numericPhloLimit = Number(phloLimit.trim());
-    const phloLimitError = isIntegerInRange(
-        numericPhloLimit,
-        1,
-        Number.MAX_SAFE_INTEGER,
-    )
-        ? undefined
-        : "Enter a whole Phlo Limit greater than zero.";
+    const phloLimitError: string | undefined =
+        phloTerms && !isPhloTermsError
+            ? getPhloLimitError(phloLimit, phloTerms, nodeApiProfile)
+            : undefined;
+
+    const getModePhloPrice = (mode: string): string =>
+        mode === DeployPageMods.PRO ? proModePhloPrice : minPhloPrice;
+
+    const getPhloPriceFieldError = (
+        modePhloPrice: string,
+    ): string | undefined => {
+        if (isPhloTermsError) {
+            return PHLO_TERMS_UNAVAILABLE_ERROR;
+        }
+
+        if (!phloTerms) return undefined;
+
+        return phloLimitError
+            ? getPhloPriceError(modePhloPrice, phloTerms, nodeApiProfile)
+            : getPhloSettingsError(
+                  phloLimit,
+                  modePhloPrice,
+                  phloTerms,
+                  nodeApiProfile,
+              );
+    };
 
     const changeMode = (mode: string): void => {
         if (isChainOperationPending || mode === selectedMode) return;
@@ -173,7 +245,7 @@ export const Deploy: React.FC = () => {
                     >
                         <ModeWidget
                             phloLimit={phloLimit}
-                            phloPrice={phloPrice}
+                            phloPrice={getModePhloPrice(mode)}
                             isActive={selectedMode === mode}
                         >
                             <Card>
@@ -205,7 +277,7 @@ export const Deploy: React.FC = () => {
                                                 value={phloLimit}
                                                 error={phloLimitError}
                                                 fullWidth={isTablet}
-                                                onChange={(event) => setPhloLimit(event.target.value)}
+                                                onChange={(event) => setLimitInput({ rustCanary, value: event.target.value })}
                                                 type="number"
                                             />
                                             <Input
@@ -213,14 +285,45 @@ export const Deploy: React.FC = () => {
                                                 className="deploy-phlo-price-input text-3"
                                                 wrapperStyle={{ marginBottom: 0, minWidth: "200px" }}
                                                 label="Phlo Price"
-                                                title="Phlo price is fixed by the network configuration"
-                                                value={phloPrice}
+                                                value={getModePhloPrice(mode)}
+                                                error={getPhloPriceFieldError(
+                                                    getModePhloPrice(mode),
+                                                )}
+                                                helperText={
+                                                    minPhloPrice
+                                                        ? `Validator minimum: ${minPhloPrice}`
+                                                        : phloTermsMessage
+                                                }
                                                 fullWidth={isTablet}
-                                                type="number"
-                                                readOnly
+                                                type="text"
+                                                inputMode="numeric"
+                                                readOnly={
+                                                    mode === DeployPageMods.LITE
+                                                }
+                                                disabled={
+                                                    !minPhloPrice ||
+                                                    isChainOperationPending
+                                                }
+                                                onChange={(event) =>
+                                                    setProPhloPrice({
+                                                        phloTermsRevision,
+                                                        value: event.target.value,
+                                                    })
+                                                }
                                             />
                                         </FormRow>
-                                        <ModeWidget.Actions />
+                                        <DeployHeaderActions>
+                                            {isPhloTermsError && (
+                                                <Button
+                                                    variant="secondary"
+                                                    disabled={isPhloTermsFetching}
+                                                    onClick={() => void refetchPhloTerms()}
+                                                >
+                                                    Retry loading phlo terms
+                                                </Button>
+                                            )}
+                                            <ModeWidget.Actions />
+                                        </DeployHeaderActions>
                                     </DeployHeader>
                                     <ModeWidget.Board />
                                 </CardContent>

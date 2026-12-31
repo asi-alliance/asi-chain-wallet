@@ -1,4 +1,5 @@
 const webpack = require('webpack');
+const { createRequire } = require('module');
 
 require('ts-node').register({
   transpileOnly: true,
@@ -140,6 +141,7 @@ module.exports = function override(config, env) {
     ...config.resolve.fallback,
     crypto: require.resolve('crypto-browserify'),
     stream: require.resolve('stream-browserify'),
+    string_decoder: createRequire(require.resolve('stream-browserify')).resolve('string_decoder/'),
     assert: require.resolve('assert'),
     buffer: require.resolve('buffer'),
     process: require.resolve('process/browser'),
@@ -171,8 +173,6 @@ module.exports = function override(config, env) {
     new webpack.DefinePlugin({
       'process.env.NETWORKS': JSON.stringify(process.env.NETWORKS || '{}'),
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || env),
-      'process.env.REACT_APP_EXPLORER_URL': JSON.stringify(process.env.REACT_APP_EXPLORER_URL || env),
-      'process.env.REACT_APP_FAUCET_URL': JSON.stringify(process.env.REACT_APP_FAUCET_URL || env),
     }),
   ];
   
@@ -231,7 +231,7 @@ module.exports = function override(config, env) {
           enforce: true
         },
         crypto: {
-          test: /[\\/]node_modules[\\/](crypto-js|elliptic|ethereumjs-util|blakejs|blake2b|js-sha3)[\\/]/,
+          test: /[\\/]node_modules[\\/](crypto-js|elliptic|blakejs|blake2b|js-sha3)[\\/]/,
           name: 'crypto',
           priority: 20,
           enforce: true

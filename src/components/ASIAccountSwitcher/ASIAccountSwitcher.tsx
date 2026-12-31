@@ -8,7 +8,6 @@ import {
     selectSelectedNetworkId,
 } from "store/WalletsStore";
 import { selectAccount } from "store/WalletsStore/thunks";
-import { walletsApi, WalletsApiTags } from "store/WalletsStore/api";
 import {
     selectIsNetworkBusy,
     selectIsNetworkOperationPending,
@@ -47,22 +46,10 @@ export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
         [accounts],
     );
 
-    const refreshBalances = () => {
-        dispatch(
-            walletsApi.util.invalidateTags(
-                accounts.map((account) => ({
-                    type: WalletsApiTags.BALANCE,
-                    id: account.id,
-                })),
-            ),
-        );
-    };
-
     const handleSelect = (accountId: string) => {
-        if (isNetworkBusy || isNetworkOperationPending) return;
+        if (accountId === selectedAccountId || isNetworkBusy || isNetworkOperationPending) return;
 
         dispatch(selectAccount(accountId));
-        refreshBalances();
     };
 
     return (
@@ -70,7 +57,6 @@ export const ASIAccountSwitcher: React.FC<IASIAccountSwitcherProps> = (
             accounts={accountViews}
             selectedId={selectedAccountId ?? undefined}
             onSelect={handleSelect}
-            onOpen={refreshBalances}
             disabled={isNetworkBusy || isNetworkOperationPending}
             {...props}
         />
