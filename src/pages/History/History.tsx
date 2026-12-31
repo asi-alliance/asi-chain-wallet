@@ -6,6 +6,7 @@ import { RootState } from "store";
 import {
     selectIsAccountUnlocked,
     selectSelectedAccount,
+    selectSelectedNetwork,
     selectSelectedNetworkRevision,
 } from "store/WalletsStore/";
 import {
@@ -206,6 +207,19 @@ const HISTORY_REFRESH_ERROR =
     "Could not refresh. Showing the last loaded transactions.";
 
 export const History: React.FC = () => {
+    const network = useSelector(selectSelectedNetwork);
+    if (network.protocol7) {
+        return <HistoryContainer>
+            <Card><CardContent>
+                Native transfer history is unavailable on Protocol 7. Check pending deploys on the Send page.
+            </CardContent></Card>
+        </HistoryContainer>;
+    }
+
+    return <TransactionHistory />;
+};
+
+const TransactionHistory: React.FC = () => {
     const selectedAccount = useSelector(selectSelectedAccount);
     const networkRevision = useSelector(selectSelectedNetworkRevision);
     const isAccountUnlocked = useSelector((state: RootState) =>

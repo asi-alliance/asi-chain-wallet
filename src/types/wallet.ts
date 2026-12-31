@@ -6,6 +6,13 @@ import {
     WalletTypes,
 } from "@asichain/asi-wallet-sdk";
 
+export interface IProtocol7Settings {
+    networkId: string;
+    genesisHash: string;
+    phloPrice: string;
+    phloLimit: number;
+}
+
 export interface INetworkSettings {
     validatorUrl: string;
     observerUrl: string;
@@ -19,6 +26,7 @@ export interface INetworkSettings {
 }
 
 export interface Network extends INetworkSettings {
+    protocol7?: IProtocol7Settings;
     id: string;
     name: string;
     isDefault: boolean;

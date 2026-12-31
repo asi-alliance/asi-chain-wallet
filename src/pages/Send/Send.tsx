@@ -3,7 +3,7 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import QrScanner from "qr-scanner";
-import { Address, DeployStatus } from "@asichain/asi-wallet-sdk";
+import { Address, DeployStatus, fromAtomicAmount, Protocol7Result } from "@asichain/asi-wallet-sdk";
 import { skipToken } from "@reduxjs/toolkit/query/react";
 import { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
@@ -12,6 +12,7 @@ import {
     selectBalanceRefreshRequest,
     selectDeployWatch,
     selectSelectedAccount,
+    selectSelectedNetwork,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
     selectPhloTermsRevision,
@@ -59,6 +60,7 @@ import {
     isPositiveTokenAmount,
 } from "utils/balanceUtils";
 import addressValidation from "utils/AddressValidation";
+import { useNativeTransfer } from "./useNativeTransfer";
 
 const BALANCE_UNAVAILABLE_ERROR =
     "Failed to load balance for the selected network. Sending is unavailable.";
@@ -107,6 +109,29 @@ interface ITransferStatusInput {
     failedReason: string;
     unresolvedReason: string;
 }
+
+const nativeStatus: Record<Protocol7Result["status"], ITransferStatus> = {
+    pending: {
+        tone: "pending",
+        title: "Native transfer pending",
+        text: "The signed deploy is waiting for finalization. Check its status before sending again.",
+    },
+    unknown: {
+        tone: "warning",
+        title: "Native transfer status unknown",
+        text: "This transfer may still complete. Check the same deploy ID again without resending.",
+    },
+    confirmed: {
+        tone: "success",
+        title: "Native transfer finalized",
+        text: "The transfer completed on chain. Your balance is being refreshed.",
+    },
+    failed: {
+        tone: "warning",
+        title: "Native transfer failed",
+        text: "This deploy failed on chain. Your balance is being refreshed.",
+    },
+};
 
 const getTransferStatus = ({
     isConfirmed,
@@ -321,6 +346,8 @@ export const Send: React.FC = () => {
     const dispatch = useAppDispatch();
     const navigate = useNavigate();
     const selectedAccount = useSelector(selectSelectedAccount);
+    const network = useSelector(selectSelectedNetwork);
+    const native = useNativeTransfer(network, selectedAccount);
     const selectedWallet = useSelector((state: RootState) =>
         selectedAccount
             ? selectWalletByAccountId(state, selectedAccount.id)
@@ -367,7 +394,8 @@ export const Send: React.FC = () => {
         balanceRefreshRequest === undefined;
     const [recipient, setRecipient] = useState("");
     const [amount, setAmount] = useState("");
-    const [txHash, setTxHash] = useState("");
+    const [legacyHash, setLegacyHash] = useState("");
+    const txHash = network.protocol7 ? native.result?.deployId ?? "" : legacyHash;
     const [validationError, setValidationError] = useState("");
     const [maxError, setMaxError] = useState("");
     const [amountPasteError, setAmountPasteError] = useState("");
@@ -386,7 +414,7 @@ export const Send: React.FC = () => {
     const scannerGenerationRef = useRef(0);
 
     const deployWatch = useSelector((state: RootState) =>
-        txHash ? selectDeployWatch(state, txHash) : null,
+        legacyHash ? selectDeployWatch(state, legacyHash) : null,
     );
     const isTransactionConfirmed =
         deployWatch?.status === DeployStatus.FINALIZED;
@@ -400,12 +428,12 @@ export const Send: React.FC = () => {
             : null;
 
     useEffect(() => {
-        if (!txHash) return;
+        if (!legacyHash) return;
 
         return () => {
-            dispatch(deployWatchCleared(txHash));
+            dispatch(deployWatchCleared(legacyHash));
         };
-    }, [dispatch, txHash]);
+    }, [dispatch, legacyHash]);
 
     useEffect(() => {
         // Invalidation can be skipped while a pre-submission query is running.
@@ -437,11 +465,12 @@ export const Send: React.FC = () => {
                 }),
             ).unwrap();
         },
-        onSuccess: ({ deployId }) => {
+        onSuccess: ({ deployId, native: outcome }) => {
             pasteGenerationRef.current += 1;
             amountPasteGenerationRef.current += 1;
             setPendingTransfer(null);
-            setTxHash(deployId);
+            if (outcome) native.submitted(outcome);
+            setLegacyHash(network.protocol7 ? "" : deployId);
             setRecipient("");
             setAmount("");
             setValidationError("");
@@ -654,6 +683,7 @@ export const Send: React.FC = () => {
 
     const handleSend = (): void => {
         if (
+            native.pending || native.unavailable ||
             isSending ||
             confirmationInFlightRef.current ||
             !validateForm() ||
@@ -839,7 +869,7 @@ export const Send: React.FC = () => {
     };
 
 
-    const transferStatus: ITransferStatus = getTransferStatus({
+    const transferStatus: ITransferStatus = native.result ? nativeStatus[native.result.status] : getTransferStatus({
         isConfirmed: isTransactionConfirmed,
         failedReason,
         unresolvedReason,
@@ -849,9 +879,19 @@ export const Send: React.FC = () => {
         <SendContainer>
             <SendCard>
                 <CardHeader>
-                    <CardTitle>Send ASI</CardTitle>
+                    <CardTitle>{network.protocol7 ? "Send ASI · Protocol 7" : "Send ASI"}</CardTitle>
                 </CardHeader>
                 <CardContent>
+                    {network.protocol7 && (
+                        <StatusText>
+                            {network.name} · Native ASI · {network.shardId} shard
+                        </StatusText>
+                    )}
+                    {native.unavailable && (
+                        <FormError role="alert">
+                            Sending is unavailable. Use a secure browser with Web Locks and readable transfer storage.
+                        </FormError>
+                    )}
                     {txHash && (
                         <StatusBanner
                             $tone={transferStatus.tone}
@@ -867,7 +907,7 @@ export const Send: React.FC = () => {
                             </StatusHeading>
                             <StatusText>{transferStatus.text}</StatusText>
                             <HashValue>Deploy ID: {txHash}</HashValue>
-                            {unresolvedReason && (
+                            {!network.protocol7 && unresolvedReason && (
                                 <StatusText>{unresolvedReason}</StatusText>
                             )}
                             {txHashCopyStatus === "failed" && (
@@ -876,6 +916,16 @@ export const Send: React.FC = () => {
                                 </FormError>
                             )}
                             <StatusActions>
+                                {native.pending && (
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        onClick={() => void native.check()}
+                                        disabled={isSending || native.checking}
+                                    >
+                                        Check status
+                                    </Button>
+                                )}
                                 <Button
                                     type="button"
                                     variant="secondary"
@@ -1052,6 +1102,8 @@ export const Send: React.FC = () => {
                                 type="submit"
                                 loading={isSending}
                                 disabled={
+                                    native.pending ||
+                                    native.unavailable ||
                                     isFormFrozen ||
                                     !recipient.trim() ||
                                     !amount.trim() ||
@@ -1120,10 +1172,14 @@ export const Send: React.FC = () => {
                 senderName={pendingTransfer?.accountName ?? ""}
                 maxFee={confirmationGasReserve}
                 nativeTokenDecimals={confirmationDecimals}
-                feeLabel={getGasFeeRangeLabel(
-                    confirmationGasReserve,
-                    confirmationDecimals,
-                )}
+                networkLabel={network.protocol7
+                    ? `${network.protocol7.networkId} · ${network.shardId} · Protocol 7`
+                    : undefined}
+                feeDetailLabel={network.protocol7 ? "Maximum fee" : undefined}
+                totalLabel={network.protocol7 ? "Maximum total" : undefined}
+                feeLabel={network.protocol7
+                    ? fromAtomicAmount(confirmationGasReserve, confirmationDecimals)
+                    : getGasFeeRangeLabel(confirmationGasReserve, confirmationDecimals)}
                 loading={isSending}
             />
 

@@ -1,4 +1,4 @@
-import { validateAccountName } from "@asichain/asi-wallet-sdk";
+import { validateAccountName } from "./textUtils";
 
 describe("account name validation", () => {
   it("accepts a readable account name", () => {

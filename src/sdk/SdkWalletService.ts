@@ -34,6 +34,7 @@ import {
     NetworkId,
     NetworkName,
     PRIVATE_KEY_LENGTH,
+    Protocol7Result,
     ClientEvent,
     fromAtomicAmount,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
@@ -51,6 +52,9 @@ import { asiBridgeSourceKey, BridgeTransfer, readPendingAsiReservations, readPen
 import { bridgeNetworkIds } from "bridge/routes";
 import { getNetworkRevision, NETWORK_CONFIGURATION_CHANGED_ERROR } from "utils/networkRevision";
 import { toSdkNetworkConfig } from "config/networksEnv";
+import { NETWORKS } from "constants/networks";
+import { validateAccountName } from "utils/textUtils";
+import { protocol7Client, sendNative } from "./protocol7";
 import {
     INetworksStateMeta,
     IPhloTerms,
@@ -67,6 +71,11 @@ export interface NodeStatus {
     body?: unknown;
     lastSuccessAt?: number;
     limit?: Pick<ReadRateLimitError, "resumeAtMs" | "retryAtMs" | "fromResponse">;
+}
+
+function assertAccountName(name: string): void {
+    const validation = validateAccountName(name);
+    if (!validation.isValid) throw new Error(validation.error);
 }
 
 export class SdkWalletService {
@@ -127,7 +136,11 @@ export class SdkWalletService {
     private static mapNetwork<T extends boolean>(
         record: INetworkRecord & { isDefault: T },
     ): Omit<Network, "isDefault"> & { isDefault: T } {
+        const protocol7 = record.isDefault
+            ? NETWORKS.find((network) => network.id === record.id)?.protocol7
+            : undefined;
         return {
+            ...(protocol7 && { protocol7 }),
             id: record.id,
             name: record.name,
             validatorUrl: record.config.ValidatorURL,
@@ -191,6 +204,7 @@ export class SdkWalletService {
         mnemonic: string;
         password: string;
     }): Promise<IUnlockedWalletMeta> {
+        assertAccountName(name);
         const wallet = await this.requireClient().createHDWallet(
             { mnemonic, accountName: name },
             password,
@@ -208,6 +222,7 @@ export class SdkWalletService {
         privateKeyHex: string;
         password: string;
     }): Promise<IUnlockedWalletMeta> {
+        assertAccountName(name);
         const clean = SdkWalletService.normalizePrivateKeyHex(privateKeyHex);
 
         if (!SdkWalletService.isPrivateKeyHexValid(clean)) {
@@ -235,6 +250,7 @@ export class SdkWalletService {
     }): Promise<{ wallet: IUnlockedWalletMeta; accountId: string }> {
         const client: Client = this.requireClient();
 
+        assertAccountName(name);
         const { accountId } = await client.deriveAccount(
             walletId,
             name,
@@ -373,6 +389,15 @@ export class SdkWalletService {
 
     public async getPhloTerms(canRefreshSession: () => boolean): Promise<IPhloTerms> {
         const client: Client = this.requireClient();
+        const network = this.getActiveNetwork();
+        if (network.protocol7) {
+            const allowance = await protocol7Client(network).getFeeAllowance();
+            return {
+                minPhloPrice: network.protocol7.phloPrice,
+                maxPhloLimit: String(network.protocol7.phloLimit),
+                transferGasReserve: allowance.toString(),
+            };
+        }
         const api = ApiClientManager.getInstance();
         let session = api.getNetworkSession();
         const validator = api.getValidatorClient();
@@ -482,11 +507,12 @@ export class SdkWalletService {
         return this.requireClient().removeAccount(walletId, accountId);
     }
 
-    public renameAccount(
+    public async renameAccount(
         walletId: string,
         accountId: string,
         name: string,
     ): Promise<void> {
+        assertAccountName(name);
         return this.requireClient().renameAccount(walletId, accountId, name);
     }
 
@@ -512,8 +538,11 @@ export class SdkWalletService {
 
     public async getBalance(address: string): Promise<string> {
         const client = this.requireClient();
-        const { nativeTokenDecimals } = client.getCurrentNetwork().config;
-        const atomicBalance = await client.getBalance(address as Address);
+        const network = this.getActiveNetwork();
+        const { nativeTokenDecimals } = network;
+        const atomicBalance = network.protocol7
+            ? await protocol7Client(network).getBalance(address)
+            : await client.getBalance(address as Address);
 
         return fromAtomicAmount(atomicBalance, nativeTokenDecimals);
     }
@@ -526,7 +555,12 @@ export class SdkWalletService {
     ): Promise<string> {
         const client = this.requireClient();
         const network = client.getCurrentNetwork();
-        const revision = getNetworkRevision(SdkWalletService.mapNetwork(network));
+        const current = SdkWalletService.mapNetwork(network);
+        const revision = getNetworkRevision(current);
+        if (current.protocol7) {
+            beforeRead?.(revision);
+            return this.getBalance(client.getAccount(walletId, accountId).getAddress());
+        }
         const sourceKey = this.getBridgeSourceKey(client, network, walletId, accountId);
         // An unresolved ASI lock can outlive its SDK reservation. The journal
         // keeps that amount unavailable until the source outcome is known.
@@ -590,6 +624,9 @@ export class SdkWalletService {
         accountId: string,
         options?: ITransactionsHistoryOptions,
     ): Promise<Transaction[]> {
+        if (this.getActiveNetwork().protocol7) {
+            return Promise.reject(new Error("Native transfer history is unavailable on Protocol 7."));
+        }
         return this.requireClient().getTransactionsHistory(
             walletId,
             accountId,
@@ -603,7 +640,7 @@ export class SdkWalletService {
         password?: string,
     ): Promise<SignedResult> {
         const client = this.requireClient();
-        if (client.getCurrentNetworkId() !== networkId) {
+        if (client.getCurrentNetworkId() !== networkId || this.getActiveNetwork().protocol7) {
             throw new Error("The ASI network changed. Review the transfer and try again.");
         }
         const api = ApiClientManager.getInstance();
@@ -631,7 +668,7 @@ export class SdkWalletService {
 
     public matchesBridgeNetwork(networkId: string, item: BridgeTransfer): boolean {
         const network = SdkWalletService.mapNetwork(this.requireClient().getNetwork(networkId));
-        return network.nodeApiProfile === "rust" && network.observerUrl === item.observerUrl &&
+        return !network.protocol7 && network.nodeApiProfile === "rust" && network.observerUrl === item.observerUrl &&
             network.validatorUrl === item.validatorUrl &&
             (!item.networkRevision || item.networkRevision === getNetworkRevision(network));
     }
@@ -658,8 +695,17 @@ export class SdkWalletService {
             amount,
         }: Omit<ITransferRequest, "amount"> & { amount: string },
         password?: string,
-    ): Promise<IReservedOperationResult> {
+    ): Promise<IReservedOperationResult | Protocol7Result> {
         const client = this.requireClient();
+        const network = this.getActiveNetwork();
+        if (network.protocol7) {
+            const revision = getNetworkRevision(network);
+            return sendNative(client, network, { walletId, accountId, to, amount }, () => {
+                if (client !== this.client || getNetworkRevision(this.getActiveNetwork()) !== revision) {
+                    throw new Error(NETWORK_CONFIGURATION_CHANGED_ERROR);
+                }
+            }, password);
+        }
         const atomicAmount = client.toExactAtomicAmount(amount);
         return this.submitWithBridgeReservations(walletId, accountId,
             (client) => atomicAmount + client.getTransferGasReserve(),
@@ -671,6 +717,9 @@ export class SdkWalletService {
         { walletId, accountId, term, phloLimit, phloPrice }: IDeployRequest,
         password?: string,
     ): Promise<IReservedOperationResult> {
+        if (this.getActiveNetwork().protocol7) {
+            return Promise.reject(new Error("Contract deployment is unavailable on Protocol 7."));
+        }
         return this.submitWithBridgeReservations(
             walletId,
             accountId,

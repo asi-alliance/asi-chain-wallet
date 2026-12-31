@@ -1,4 +1,7 @@
-import { Address, IDeployWatchCallbacks, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { Address, Client, IDeployWatchCallbacks, Protocol7Client, WalletTypes } from "@asichain/asi-wallet-sdk";
+import { parseNetworksEnv } from "config/networksEnv";
+import { sendNative } from "sdk/protocol7";
+import type { Network } from "../../../types/wallet";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -46,8 +49,9 @@ const submitDraft = async (deployId = "first-deploy") => {
     await screen.findByText(`Deploy ID: ${deployId}`);
 };
 
-const renderSend = () => {
-    const initial = walletsReducer(undefined, { type: "test/init" });
+const renderSend = (network?: Network) => {
+    const defaults = walletsReducer(undefined, { type: "test/init" });
+    const initial = network ? { ...defaults, selectedNetwork: network, networks: [network] } : defaults;
     const subscribe = jest.fn<void, [IDeployWatchCallbacks]>();
     const walletService = {
         getAvailableBalance: jest.fn().mockResolvedValue("10"),
@@ -102,6 +106,66 @@ const renderSend = () => {
         },
     };
 };
+
+test("confirms a native payment once and resumes by ID after reopening Send", async () => {
+    const [network] = parseNetworksEnv(JSON.stringify({
+        native: {
+            ValidatorURL: "https://node.example/validator",
+            ReadOnlyURL: "https://node.example/observer",
+            nodeApiProfile: "rust", nativeTokenDecimals: 18, shardId: "root",
+            protocol7: { networkId: "payments", genesisHash: "ab".repeat(32) },
+        },
+    })).networks;
+    const deployId = "ab".repeat(70);
+    const storage = new Map<string, string>();
+    jest.mocked(localStorage.getItem).mockImplementation((key) => storage.get(key) ?? null);
+    jest.mocked(localStorage.setItem).mockImplementation((key, value) => { storage.set(key, value); });
+    jest.mocked(localStorage.removeItem).mockImplementation((key) => { storage.delete(key); });
+    Object.defineProperty(navigator, "locks", {
+        configurable: true, value: { request: async (...args: any[]) => args[args.length - 1]({}) },
+    });
+    const send = jest.spyOn(Protocol7Client.prototype, "send").mockImplementation(async (_, request) => {
+        expect(request.amount).toBe(1n);
+        await request.onSigned(deployId);
+        return { deployId, status: "unknown" };
+    });
+    const check = jest.spyOn(Protocol7Client.prototype, "reconcile")
+        .mockResolvedValueOnce({ deployId, status: "unknown" })
+        .mockResolvedValue({ deployId, status: "confirmed" });
+    let view = renderSend(network);
+    const client = { getAccount: () => ({ getAddress: () => account.address }) } as unknown as Client;
+    view.walletService.transfer.mockImplementation((request) => sendNative(client, network, request, () => {}));
+
+    try {
+        fillDraft("0.000000000000000001");
+        await waitFor(() => expect(sendButton()).toBeEnabled());
+        fireEvent.click(sendButton());
+        expect(await screen.findByText("Maximum fee")).toBeInTheDocument();
+        expect(screen.getByText("payments · root · Protocol 7")).toBeInTheDocument();
+        expect(send).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm & Send" }));
+        await screen.findByText(`Deploy ID: ${deployId}`);
+        await screen.findByText("Native transfer status unknown");
+        await waitFor(() => expect(screen.getByRole("button", { name: "Check status" })).toBeEnabled());
+        view.dispose();
+        view = renderSend(network);
+        fillDraft("1");
+        fireEvent.click(await screen.findByRole("button", { name: "Check status" }));
+        await screen.findByText("Native transfer status unknown");
+        expect(sendButton()).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "Check status" }));
+        await screen.findByText("Native transfer finalized");
+        await waitFor(() => expect(sendButton()).toBeEnabled());
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(check.mock.calls).toEqual([[deployId], [deployId]]);
+        expect(view.walletService.transfer).not.toHaveBeenCalled();
+        expect(view.subscribe).not.toHaveBeenCalled();
+    } finally {
+        view.dispose();
+        jest.restoreAllMocks();
+        Reflect.deleteProperty(navigator, "locks");
+    }
+});
 
 test("explains the ASI Chain prefix for an unrecognized recipient", async () => {
     const { dispose } = renderSend();

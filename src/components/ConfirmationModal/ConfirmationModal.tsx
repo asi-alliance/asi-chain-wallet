@@ -109,6 +109,7 @@ interface TransactionConfirmationProps {
     maxFee: bigint;
     nativeTokenDecimals: number;
     feeLabel: string;
+    networkLabel?: string;
     feeDetailLabel?: string;
     totalLabel?: string;
     loading?: boolean;
@@ -128,6 +129,7 @@ export const TransactionConfirmationModal: React.FC<
     maxFee,
     nativeTokenDecimals,
     feeLabel,
+    networkLabel,
     feeDetailLabel = "Commission amount can be :",
     totalLabel = "Total Cost:",
     loading = false,
@@ -176,6 +178,12 @@ export const TransactionConfirmationModal: React.FC<
             </WarningText>
 
             <TransactionDetails>
+                {networkLabel && (
+                    <DetailRow>
+                        <DetailLabel>Network</DetailLabel>
+                        <DetailValue>{networkLabel}</DetailValue>
+                    </DetailRow>
+                )}
                 <DetailRow>
                     <DetailLabel>From Account:</DetailLabel>
                     <DetailValue>{senderName}</DetailValue>

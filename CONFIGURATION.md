@@ -103,7 +103,8 @@ Use lowercase IDs for new entries and set the display label in `name`. IDs are c
 | --- | --- | --- |
 | `ValidatorURL` | Yes | Validator HTTP API: deploys, transfers and the validator phlo terms |
 | `ReadOnlyURL` | Yes for a complete network | Read-only node: balances, explore and status checks |
-| `IndexerURL` | Yes for a complete network | Indexer GraphQL endpoint: transaction history |
+| `IndexerURL` | Except on Protocol 7 | GraphQL endpoint for transaction history |
+| `protocol7` | No | [Native payments](#protocol-7-native-payments) for a built-in Rust network |
 | `ExplorerURL` | No | HTTP(S) link to show in the menu when this network is selected |
 | `FaucetURL` | No | HTTP(S) link to show in the menu when this network is selected |
 | `BridgeBackendURL` | For bridge access | Bridge API base for the built-in `testnet` and `internal-dev` networks. See [Bridge Configuration](#bridge-configuration) |
@@ -116,6 +117,34 @@ Use lowercase IDs for new entries and set the display label in `name`. IDs are c
 
 `nativeTokenDecimals` drives amount parsing and formatting for that network. Amounts are exact integers in the smallest unit, up to uint256, so a network with 18 decimals is handled without rounding. The Bridge page requires 18 decimals.
 
+### Protocol 7 native payments
+
+Set `protocol7` on a built-in network in `NETWORKS` to enable native ASI balances and transfers. Omit it for the existing flow, including on 18-decimal networks. Replace the sample network ID, shard and genesis block hash with values verified independently by the network operator. Node base URLs can include a path prefix. Omit the final `/api` and use HTTPS, or HTTP on loopback for local fixtures.
+
+```json
+{
+  "payments": {
+    "ValidatorURL": "https://node.example/validator",
+    "ReadOnlyURL": "https://node.example/observer",
+    "nodeApiProfile": "rust",
+    "shardId": "root",
+    "nativeTokenDecimals": 18,
+    "protocol7": {
+      "networkId": "payments",
+      "genesisHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "phloPrice": "1",
+      "phloLimit": 20000
+    }
+  }
+}
+```
+
+The outer key selects the wallet network. The inner `networkId` must match node status. The SDK checks the node role, readiness, protocol, accounting version, ASI decimals, shard, network ID and genesis. The two optional fee parameters above show the defaults. Supply a positive decimal **string** for the atomic price and a positive safe integer for the limit. The maximum fee is their product in atomic units and must fit uint64. If the validator rejects those bounds, sending stays unavailable.
+
+On **Send**, review the amount and maximum fee before confirming. The browser needs Web Locks and writable local storage. Before submitting, the wallet records the signed deploy ID for the sender and genesis. If submission or finalization is uncertain, return to **Send** in the same browser and origin. The wallet checks once after five seconds. Use **Check status** for another read of the original ID. The wallet blocks another payment from that address until the SDK reports a final outcome. Keep this storage intact and avoid submitting from a second device while the outcome is unknown.
+
+History, contract deployment and bridge transfers are unavailable for this profile. Native transfers do not depend on an indexer or produce synthetic history entries.
+
 ### Validation Rules
 
 Errors are fatal: `npm start` and `npm run build` stop in `vite.config.mts`, and if a bundle was built without that check, the SDK client is not created and the application shows the reason instead of failing deep inside the SDK.
@@ -123,7 +152,8 @@ Errors are fatal: `npm start` and `npm run build` stop in `vite.config.mts`, and
 - `NETWORKS` is missing or empty
 - `NETWORKS` is not valid JSON (the parser message is included)
 - `NETWORKS` is not a non-empty JSON object mapping ids to configurations
-- **No entry is fully configured**: at least one network needs valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and a valid `nativeTokenDecimals` when specified
+- **No entry is fully configured**. Supply a valid Protocol 7 entry or a network with valid `http(s)` values for `ValidatorURL`, `ReadOnlyURL` and `IndexerURL`, and valid `nativeTokenDecimals` when specified.
+- A network explicitly requests Protocol 7 with an invalid profile, chain identity, endpoint or fee setting.
 - **Invalid shard** — omit `shardId` or supply a non-blank string.
 - **Duplicate endpoints**: two or more loaded entries have the same `ValidatorURL`, `ReadOnlyURL`, `IndexerURL`, `nodeApiProfile` and `nativeTokenDecimals` (compared after validation and fallbacks). The message lists the ids of the conflicting networks
 - **Duplicate names**: two or more loaded entries have the same display name (`name`, or the id when `name` is absent), compared ignoring case. The message lists the name and the ids of the conflicting networks
@@ -184,6 +214,7 @@ Before rebuilding an existing deployment, move these values into the correspondi
 | --- | --- | --- |
 | Wallets, signers, accounts, custom networks | IndexedDB, managed by the SDK | SDK database, encrypted signer material |
 | Selected network | `localStorage` | `asi_wallet_selected_network` |
+| Pending Protocol 7 deploy ID | `localStorage` | `asi-wallet:p7:<genesisHash>:<sender>` |
 | Selected account per wallet | `localStorage` | `asi_wallet_selected_accounts` |
 | IDE files and workspace (Deploy Pro mode) | `localStorage` | `asi_wallet_ide_files`, `asi_wallet_ide_workspace` |
 | Login audit log | IndexedDB via the storage adapter | Up to 100 entries under the hashed key `asi_wallet_login_audit_v1` |

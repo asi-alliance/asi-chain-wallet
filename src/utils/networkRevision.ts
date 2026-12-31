@@ -11,6 +11,7 @@ export const getNetworkRevision = ({
     nodeApiProfile,
     shardId,
     nativeTokenDecimals,
+    protocol7,
 }: Network): string =>
     JSON.stringify([
         id,
@@ -20,4 +21,5 @@ export const getNetworkRevision = ({
         nodeApiProfile,
         shardId,
         nativeTokenDecimals,
+        ...(protocol7 ? [protocol7] : []),
     ]);
